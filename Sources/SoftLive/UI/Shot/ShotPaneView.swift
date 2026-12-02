@@ -2,7 +2,8 @@ import AppKit
 import KeyboardShortcuts
 import SwiftUI
 
-/// Control Center `Shot` tab: quick capture triggers, shortcut presets & recorders, output & beautify defaults, and permission status.
+/// Control Center `Shot` tab: quick capture/record triggers, shortcut presets & recorders,
+/// capture, recording & beautify defaults, and permission status.
 struct ShotPaneView: View {
     let shot: ShotController
     let preferences: Preferences
@@ -12,22 +13,34 @@ struct ShotPaneView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: ControlCenterForm.groupSpacing) {
-            ControlCenterForm.group(title: L10n.tr("快速截图", "Quick Capture")) {
-                HStack(spacing: 10) {
+            ControlCenterForm.group(title: L10n.tr("快速捕获", "Quick Capture")) {
+                let recordingState = shot.recordingState
+                let canStartScreenshot = !recordingState.isActiveSession
+                let recordAction = recordQuickAction(for: recordingState)
+
+                HStack(spacing: 8) {
                     quickActionCard(
                         id: "area",
                         symbol: "viewfinder",
                         title: L10n.tr("区域 / 窗口截图", "Area / Window"),
-                        isEnabled: true
+                        isEnabled: canStartScreenshot
                     ) {
                         shot.startCapture()
                     }
 
                     quickActionCard(
+                        id: "record",
+                        symbol: recordAction.symbol,
+                        title: recordAction.title,
+                        isEnabled: recordAction.isEnabled,
+                        action: recordAction.action
+                    )
+
+                    quickActionCard(
                         id: "repeat",
                         symbol: "arrow.counterclockwise",
                         title: L10n.tr("复用上次选区", "Repeat Last"),
-                        isEnabled: shot.lastSelection != nil
+                        isEnabled: canStartScreenshot && shot.lastSelection != nil
                     ) {
                         shot.repeatLastCapture()
                     }
@@ -66,8 +79,8 @@ struct ShotPaneView: View {
                                 .foregroundStyle(SoftLiveTheme.accent)
                             Text(
                                 L10n.tr(
-                                    "请先开启下方系统拦截，或在系统设置中取消原 ⌘⇧4",
-                                    "Enable interception below or uncheck macOS ⌘⇧4"
+                                    "请先开启下方系统拦截，或在系统设置中取消原 ⌘⇧4/5",
+                                    "Enable interception below or uncheck macOS ⌘⇧4/5"
                                 )
                             )
                             .font(.system(size: 11.5, weight: .regular))
@@ -98,6 +111,13 @@ struct ShotPaneView: View {
                 ControlCenterForm.rowDivider
 
                 shortcutRecorderRow(
+                    L10n.tr("屏幕录制", "Screen Recording"),
+                    name: .shotRecordScreen
+                )
+
+                ControlCenterForm.rowDivider
+
+                shortcutRecorderRow(
                     L10n.tr("复用上次选区", "Repeat Last Selection"),
                     name: .shotRepeatLast
                 )
@@ -110,9 +130,9 @@ struct ShotPaneView: View {
                 )
             }
 
-            ControlCenterForm.group(title: L10n.tr("截图与输出", "Capture & Output")) {
+            ControlCenterForm.group(title: L10n.tr("采集与输出", "Capture & Output")) {
                 ControlCenterForm.menuPickerRow(
-                    L10n.tr("截后默认动作", "After Capture"),
+                    L10n.tr("完成后默认动作", "After Capture"),
                     options: ShotAfterCaptureAction.allCases,
                     selection: ControlCenterForm.binding(preferences, \.shotAfterCaptureAction),
                     label: { $0.displayName }
@@ -138,7 +158,7 @@ struct ShotPaneView: View {
                 ControlCenterForm.rowDivider
 
                 ControlCenterForm.toggleRow(
-                    L10n.tr("截图时隐藏 SoftLive 悬浮窗", "Hide SoftLive Overlays"),
+                    L10n.tr("采集时隐藏 SoftLive 悬浮窗", "Hide SoftLive Overlays"),
                     isOn: ControlCenterForm.binding(preferences, \.shotExcludeSoftLiveWindows)
                 )
 
@@ -163,6 +183,70 @@ struct ShotPaneView: View {
                 }
             }
 
+            ControlCenterForm.group(title: L10n.tr("录屏与导出", "Recording & Export")) {
+                ControlCenterForm.row(L10n.tr("默认格式", "Default Format")) {
+                    ControlCenterForm.segmentedPicker(
+                        options: ShotRecordingFormat.allCases,
+                        selection: ControlCenterForm.binding(preferences, \.shotRecordFormat),
+                        label: { $0.displayName }
+                    )
+                }
+
+                ControlCenterForm.rowDivider
+
+                ControlCenterForm.row(L10n.tr("视频编码", "Video Codec")) {
+                    ControlCenterForm.segmentedPicker(
+                        options: ShotVideoCodec.allCases,
+                        selection: ControlCenterForm.binding(preferences, \.shotRecordCodec),
+                        label: { $0.displayName }
+                    )
+                }
+
+                ControlCenterForm.rowDivider
+
+                ControlCenterForm.row(L10n.tr("录制帧率", "Frame Rate")) {
+                    ControlCenterForm.segmentedPicker(
+                        options: ShotRecordingFPS.allCases,
+                        selection: ControlCenterForm.binding(preferences, \.shotRecordFPS),
+                        label: { $0.displayName }
+                    )
+                }
+
+                ControlCenterForm.rowDivider
+
+                ControlCenterForm.row(L10n.tr("GIF 帧率", "GIF Frame Rate")) {
+                    ControlCenterForm.segmentedPicker(
+                        options: ShotGIFFPS.allCases,
+                        selection: ControlCenterForm.binding(preferences, \.shotRecordGIFFPS),
+                        label: { $0.displayName }
+                    )
+                }
+
+                ControlCenterForm.rowDivider
+
+                ControlCenterForm.row(L10n.tr("GIF 分辨率", "GIF Size")) {
+                    ControlCenterForm.segmentedPicker(
+                        options: ShotGIFScale.allCases,
+                        selection: ControlCenterForm.binding(preferences, \.shotRecordGIFScale),
+                        label: { $0.displayName }
+                    )
+                }
+
+                ControlCenterForm.rowDivider
+
+                ControlCenterForm.toggleRow(
+                    L10n.tr("默认录制系统声音", "Record System Audio"),
+                    isOn: ControlCenterForm.binding(preferences, \.shotRecordSystemAudio)
+                )
+
+                ControlCenterForm.rowDivider
+
+                ControlCenterForm.toggleRow(
+                    L10n.tr("默认录制麦克风", "Record Microphone"),
+                    isOn: microphoneToggleBinding
+                )
+            }
+
             ControlCenterForm.group(title: L10n.tr("美化套壳", "Beautify")) {
                 ControlCenterForm.toggleRow(
                     L10n.tr("默认开启美化套壳", "Enable Beautify by Default"),
@@ -178,7 +262,6 @@ struct ShotPaneView: View {
                     label: { $0.displayName }
                 )
                 .disabled(!preferences.shotDefaultBeautify)
-                .allowsHitTesting(preferences.shotDefaultBeautify)
                 .opacity(preferences.shotDefaultBeautify ? 1 : 0.48)
             }
 
@@ -199,11 +282,16 @@ struct ShotPaneView: View {
 
                 ControlCenterForm.rowDivider
 
+                microphonePermissionRow
+
+                ControlCenterForm.rowDivider
+
                 accessibilityPermissionRow
             }
         }
         .onAppear {
             shot.refreshPermissionStatus()
+            _ = shot.checkMicrophonePermission()
             shot.refreshAccessibilityStatus()
             activePreset = ShotShortcuts.currentPreset()
         }
@@ -220,6 +308,26 @@ struct ShotPaneView: View {
         )
     }
 
+    private var microphoneToggleBinding: Binding<Bool> {
+        Binding(
+            get: { preferences.shotRecordMicrophone },
+            set: { enabled in
+                guard enabled else {
+                    preferences.shotRecordMicrophone = false
+                    return
+                }
+                if shot.checkMicrophonePermission() {
+                    preferences.shotRecordMicrophone = true
+                    return
+                }
+                Task {
+                    let granted = await shot.requestMicrophonePermission()
+                    preferences.shotRecordMicrophone = granted
+                }
+            }
+        )
+    }
+
     private static func presetLabel(_ preset: ShotShortcutPreset?) -> String {
         guard let preset else {
             return L10n.tr("自定义", "Custom")
@@ -227,8 +335,27 @@ struct ShotPaneView: View {
         return "\(preset.displayName) (\(preset.summary))"
     }
 
+    private var microphonePermissionRow: some View {
+        let wantsMic = preferences.shotRecordMicrophone
+        let granted = shot.hasMicrophonePermission
+        return permissionRow(
+            title: L10n.tr("麦克风", "Microphone"),
+            dotColor: granted ? .green : (wantsMic ? SoftLiveTheme.warning : Color.secondary.opacity(0.45)),
+            statusText: granted ? L10n.tr("已授权", "Granted") : L10n.tr("未授权", "Not Granted"),
+            isWarning: wantsMic && !granted,
+            showGrant: !granted,
+            isGrantProminent: wantsMic,
+            showRefresh: !granted,
+            onGrant: {
+                Task { _ = await shot.requestMicrophonePermission() }
+            },
+            onRefresh: { _ = shot.checkMicrophonePermission() }
+        )
+    }
+
     private var accessibilityPermissionRow: some View {
         let intercepting = preferences.shotInterceptSystemShortcuts
+        let needsAccessibility = intercepting || preferences.shotRecordKeystrokes
         let granted = shot.hasAccessibilityPermission
         let tapActive = shot.isInterceptingSystemShortcuts
 
@@ -237,42 +364,37 @@ struct ShotPaneView: View {
         let isWarning: Bool
         let showRefresh: Bool
 
-        if intercepting {
-            if granted && tapActive {
+        if granted {
+            if intercepting && tapActive {
                 dotColor = .green
                 statusText = L10n.tr("已授权 · 拦截中", "Granted · Active")
                 isWarning = false
                 showRefresh = false
-            } else if granted {
+            } else if intercepting {
                 dotColor = SoftLiveTheme.warning
                 statusText = L10n.tr("已授权 · 监听未激活", "Granted · Tap Inactive")
                 isWarning = true
                 showRefresh = true
             } else {
-                dotColor = SoftLiveTheme.warning
-                statusText = L10n.tr("未授权", "Not Granted")
-                isWarning = true
-                showRefresh = true
+                dotColor = .green
+                statusText = L10n.tr("已授权", "Granted")
+                isWarning = false
+                showRefresh = false
             }
-        } else if granted {
-            dotColor = .green
-            statusText = L10n.tr("已授权", "Granted")
-            isWarning = false
-            showRefresh = false
         } else {
-            dotColor = Color.secondary.opacity(0.45)
+            dotColor = needsAccessibility ? SoftLiveTheme.warning : Color.secondary.opacity(0.45)
             statusText = L10n.tr("未授权", "Not Granted")
-            isWarning = false
+            isWarning = needsAccessibility
             showRefresh = true
         }
 
         return permissionRow(
-            title: L10n.tr("辅助功能（系统截屏拦截）", "Accessibility (Interception)"),
+            title: L10n.tr("辅助功能（拦截 / 按键）", "Accessibility (Interception / Keys)"),
             dotColor: dotColor,
             statusText: statusText,
             isWarning: isWarning,
             showGrant: !granted,
-            isGrantProminent: intercepting,
+            isGrantProminent: needsAccessibility,
             showRefresh: showRefresh,
             onGrant: { _ = shot.requestAccessibilityPermission() },
             onRefresh: { shot.refreshAccessibilityStatus() }
@@ -313,6 +435,21 @@ struct ShotPaneView: View {
 
     // MARK: - Shot-Specific Controls
 
+    private func recordQuickAction(
+        for state: ShotRecordingState
+    ) -> (symbol: String, title: String, isEnabled: Bool, action: () -> Void) {
+        switch state {
+        case .idle:
+            ("record.circle", L10n.tr("屏幕录制", "Record Screen"), true, { shot.startRecordingPreparation() })
+        case .preparing:
+            ("xmark.circle", L10n.tr("取消准备", "Cancel Prep"), true, { shot.cancelRecordingPreparation() })
+        case .recording, .paused:
+            ("stop.circle", L10n.tr("停止录制", "Stop Recording"), true, { shot.stopRecording() })
+        case .finalizing:
+            ("record.circle", L10n.tr("正在处理…", "Finalizing…"), false, {})
+        }
+    }
+
     private func quickActionCard(
         id: String,
         symbol: String,
@@ -321,9 +458,8 @@ struct ShotPaneView: View {
         action: @escaping () -> Void
     ) -> some View {
         let isHovered = hoveredQuickAction == id && isEnabled
-        return HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 13.5, weight: .semibold))
+        return HStack(spacing: 6) {
+            ShotSymbolIcon(symbol, baseSize: 13.5, weight: .semibold)
                 .foregroundStyle(isEnabled ? SoftLiveTheme.accent : Color.secondary.opacity(0.45))
                 .frame(width: 18, alignment: .center)
 
@@ -334,7 +470,7 @@ struct ShotPaneView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 36)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .background {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(isHovered ? SoftLiveTheme.selectionFill : SoftLiveTheme.insetWell)
@@ -344,13 +480,7 @@ struct ShotPaneView: View {
                 }
         }
         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .onHover { hovering in
-            if hovering {
-                hoveredQuickAction = id
-            } else if hoveredQuickAction == id {
-                hoveredQuickAction = nil
-            }
-        }
+        .shotTrackHover(id, in: $hoveredQuickAction, isEnabled: isEnabled)
         .onTapGesture {
             if isEnabled { action() }
         }

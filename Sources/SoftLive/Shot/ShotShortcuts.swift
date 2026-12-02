@@ -9,6 +9,12 @@ extension KeyboardShortcuts.Name {
         initial: .init(.one, modifiers: [.command, .shift])
     )
 
+    /// Start interactive screen recording (region, window, or full display) into MP4 or GIF.
+    static let shotRecordScreen = Self(
+        "shotRecordScreen",
+        initial: .init(.two, modifiers: [.command, .shift])
+    )
+
     /// Re-capture the previous selection bounds without re-opening the overlay.
     static let shotRepeatLast = Self(
         "shotRepeatLast",
@@ -17,26 +23,24 @@ extension KeyboardShortcuts.Name {
 }
 
 /// Curated global shortcut bundles for Shot actions.
-enum ShotShortcutPreset: String, CaseIterable, Identifiable, Sendable {
+enum ShotShortcutPreset: String, CaseIterable, Sendable {
     case macOSCompatible
     case leftHand
     case replaceSystem
-
-    var id: String { rawValue }
 
     var displayName: String {
         switch self {
         case .macOSCompatible: L10n.tr("macOS 兼容", "macOS Safe")
         case .leftHand: L10n.tr("左手单手", "Left-Hand")
-        case .replaceSystem: L10n.tr("接管系统 ⌘⇧4", "Replace ⌘⇧4")
+        case .replaceSystem: L10n.tr("接管系统 ⌘⇧4/5", "Replace ⌘⇧4/5")
         }
     }
 
     var summary: String {
         switch self {
-        case .macOSCompatible: "⌘⇧1 · ⌘⇧6"
-        case .leftHand: "⌥A · ⌥R"
-        case .replaceSystem: "⌘⇧4 · ⌘⇧6"
+        case .macOSCompatible: "⌘⇧1 · ⌘⇧2 · ⌘⇧6"
+        case .leftHand: "⌥A · ⌥S · ⌥R"
+        case .replaceSystem: "⌘⇧4 · ⌘⇧5 · ⌘⇧6"
         }
     }
 
@@ -49,11 +53,13 @@ enum ShotShortcutPreset: String, CaseIterable, Identifiable, Sendable {
         case .leftHand:
             [
                 (.shotCaptureArea, .init(.a, modifiers: [.option])),
+                (.shotRecordScreen, .init(.s, modifiers: [.option])),
                 (.shotRepeatLast, .init(.r, modifiers: [.option])),
             ]
         case .replaceSystem:
             [
                 (.shotCaptureArea, .init(.four, modifiers: [.command, .shift])),
+                (.shotRecordScreen, .init(.five, modifiers: [.command, .shift])),
                 (.shotRepeatLast, KeyboardShortcuts.Name.shotRepeatLast.initialShortcut ?? .init(.six, modifiers: [.command, .shift])),
             ]
         }
@@ -64,6 +70,7 @@ enum ShotShortcutPreset: String, CaseIterable, Identifiable, Sendable {
 enum ShotShortcuts {
     static let allNames: [KeyboardShortcuts.Name] = [
         .shotCaptureArea,
+        .shotRecordScreen,
         .shotRepeatLast,
     ]
 
@@ -85,7 +92,7 @@ enum ShotShortcuts {
         KeyboardShortcuts.reset(allNames)
     }
 
-    /// Opens macOS Keyboard Shortcuts settings so the user can uncheck native `⌘⇧4` before replacing it.
+    /// Opens macOS Keyboard Shortcuts settings so the user can uncheck native `⌘⇧4/5` before replacing them.
     static func openSystemScreenshotShortcutsSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") else {
             return

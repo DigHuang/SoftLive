@@ -65,7 +65,7 @@ enum ShotCaptureEngine {
         }
 
         let screens = NSScreen.screens
-        let primaryHeight = primaryScreenHeight(from: screens)
+        let primaryHeight = ShotCoordinateMath.primaryScreenHeight(from: screens)
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let excludedApps = excludedApplications(from: content, ownPID: ownPID, excludeOwnWindows: excludeOwnWindows)
 
@@ -145,7 +145,7 @@ enum ShotCaptureEngine {
 
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let screens = NSScreen.screens
-        let primaryHeight = primaryScreenHeight(from: screens)
+        let primaryHeight = ShotCoordinateMath.primaryScreenHeight(from: screens)
 
         let targetDisplay = content.displays.first(where: { $0.displayID == selection.displayID })
             ?? content.displays.first(where: { display in
@@ -205,7 +205,7 @@ enum ShotCaptureEngine {
         primaryHeight: CGFloat,
         excludedApps: [SCRunningApplication]
     ) async throws -> (image: CGImage, frame: CGRect, scaleFactor: CGFloat) {
-        let matchedScreen = screens.first { screenDisplayID($0) == display.displayID }
+        let matchedScreen = screens.first { ShotCoordinateMath.screenDisplayID(for: $0) == display.displayID }
         let displayFrame = matchedScreen?.frame ?? ShotCoordinateMath.quartzToAppKit(
             rect: display.frame,
             primaryScreenHeight: primaryHeight
@@ -256,16 +256,5 @@ enum ShotCaptureEngine {
         excludeOwnWindows: Bool
     ) -> [SCRunningApplication] {
         excludeOwnWindows ? content.applications.filter { $0.processID == ownPID } : []
-    }
-
-    private static func primaryScreenHeight(from screens: [NSScreen]) -> CGFloat {
-        if let primary = screens.first(where: { $0.frame.origin == .zero }) {
-            return primary.frame.height
-        }
-        return screens.first?.frame.height ?? 0
-    }
-
-    private static func screenDisplayID(_ screen: NSScreen) -> CGDirectDisplayID? {
-        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
     }
 }

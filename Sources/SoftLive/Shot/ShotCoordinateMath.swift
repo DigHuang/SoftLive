@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -12,6 +13,21 @@ nonisolated struct ShotBeautifyPreviewLayout: Equatable, Sendable {
 /// Pure coordinate transforms, window hit-testing, and pixel sampling helpers for Shot.
 nonisolated enum ShotCoordinateMath {
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    /// Returns the primary display's height in AppKit points (fallback to first screen when unavailable).
+    @MainActor
+    static func primaryScreenHeight(from screens: [NSScreen]) -> CGFloat {
+        if let primary = screens.first(where: { $0.frame.origin == .zero }) {
+            return primary.frame.height
+        }
+        return screens.first?.frame.height ?? 0
+    }
+
+    /// Resolves the `CGDirectDisplayID` backing an `NSScreen`.
+    @MainActor
+    static func screenDisplayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
 
     /// Converts a Quartz global rectangle (top-left origin of primary display)
     /// into AppKit global screen coordinates (bottom-left origin of primary display).

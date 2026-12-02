@@ -10,7 +10,7 @@
 | 歌词：来源、匹配、解析、翻译对齐、缓存 | [歌词](lyrics.md) |
 | 系统监控：CPU、内存、Apple Silicon 温度、上下行网速 | [系统监控](monitor.md) |
 | 空间清理：纯白名单缓存、Xcode 缓存、包管理器与闲置构建产物回收 | [空间清理](cleaner.md) |
-| Shot 截图：ScreenCaptureKit 选区/窗口截图、放大镜取色、标注、套壳、OCR、悬浮预览与贴图 | [Shot 截图](shot.md) |
+| Shot 截图与录屏：ScreenCaptureKit 截图/录屏、放大镜取色、标注套壳、Live Text、MP4/GIF 裁剪与悬浮预览 | [Shot 截图与录屏](shot.md) |
 | 状态栏、桌面歌词、桌面组件、逐字渲染、菜单 | [界面与渲染](ui.md) |
 | 独立舞台窗口、律动排版、描边、特效与封面色盘 | [舞台模式](stage.md) |
 

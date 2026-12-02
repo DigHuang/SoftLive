@@ -6,20 +6,26 @@ import Foundation
 /// Action produced by matching a raw HID keyboard event against macOS system screenshot shortcuts.
 nonisolated enum ShotSystemHotkeyAction: Equatable, Sendable {
     case triggerSoftLiveShot
+    case triggerSoftLiveRecord
     case suppress
 }
 
 /// Opt-in HID event tap (`CGEventTap`) that suppresses macOS built-in screenshot shortcuts (`⌘⇧3/4/5`, `⌃⌘⇧3/4`)
-/// while SoftLive is running and routes `⌘⇧4` directly into SoftLive Shot.
+/// while SoftLive is running, routing `⌘⇧4` to Shot capture and `⌘⇧5` to Shot screen recording.
 /// Leaves `com.apple.symbolichotkeys` untouched so macOS shortcuts restore atomically on quit or crash.
 final class ShotSystemHotkeyInterceptor {
     private var machPort: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var swallowedKeyCodes: Set<Int64> = []
     private let onTriggerSoftLiveShot: () -> Void
+    private let onTriggerSoftLiveRecord: () -> Void
 
-    init(onTriggerSoftLiveShot: @escaping () -> Void) {
+    init(
+        onTriggerSoftLiveShot: @escaping () -> Void,
+        onTriggerSoftLiveRecord: @escaping () -> Void = {}
+    ) {
         self.onTriggerSoftLiveShot = onTriggerSoftLiveShot
+        self.onTriggerSoftLiveRecord = onTriggerSoftLiveRecord
     }
 
     isolated deinit {
@@ -50,8 +56,9 @@ final class ShotSystemHotkeyInterceptor {
 
         if mods == [.maskCommand, .maskShift] {
             switch keyCode {
-            case 21: return .triggerSoftLiveShot // ANSI 4 (`⌘⇧4`)
-            case 20, 23: return .suppress        // ANSI 3 (`⌘⇧3`), ANSI 5 (`⌘⇧5`)
+            case 21: return .triggerSoftLiveShot   // ANSI 4 (`⌘⇧4`)
+            case 23: return .triggerSoftLiveRecord // ANSI 5 (`⌘⇧5`)
+            case 20: return .suppress              // ANSI 3 (`⌘⇧3`)
             default: return nil
             }
         }
@@ -158,10 +165,19 @@ final class ShotSystemHotkeyInterceptor {
         }
 
         swallowedKeyCodes.insert(keyCode)
-        if !isAutoRepeat, action == .triggerSoftLiveShot {
-            // Return from the HID tap in microseconds and trigger capture on the next main-queue turn.
-            DispatchQueue.main.async { [weak self] in
-                self?.onTriggerSoftLiveShot()
+        if !isAutoRepeat {
+            switch action {
+            case .triggerSoftLiveShot:
+                // Return from the HID tap in microseconds and trigger capture on the next main-queue turn.
+                DispatchQueue.main.async { [weak self] in
+                    self?.onTriggerSoftLiveShot()
+                }
+            case .triggerSoftLiveRecord:
+                DispatchQueue.main.async { [weak self] in
+                    self?.onTriggerSoftLiveRecord()
+                }
+            case .suppress:
+                break
             }
         }
         return true
