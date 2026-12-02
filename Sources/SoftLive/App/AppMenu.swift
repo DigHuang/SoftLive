@@ -1,8 +1,14 @@
 import AppKit
+import KeyboardShortcuts
 import Observation
 
+@objc private protocol EditMenuActions {
+    func undo(_ sender: Any?)
+    func redo(_ sender: Any?)
+}
+
 /// Compact quick-action menu shown from status items and by right-clicking desktop panels,
-/// plus the application's standard `NSApp.mainMenu` for global keyboard shortcuts (`⌘Q`, `⌘W`, `⌘M`, `⌘,`).
+/// plus the application's standard `NSApp.mainMenu` for global keyboard shortcuts (`⌘Q`, `⌘W`, `⌘M`, `⌘,`, Edit responder actions).
 final class AppMenu: NSObject, NSMenuDelegate {
     private static let offsetStep: TimeInterval = 0.5
     private static let maxTrackTitleLength = 22
@@ -12,6 +18,7 @@ final class AppMenu: NSObject, NSMenuDelegate {
     var onQuit: () -> Void = { NSApp.terminate(nil) }
     private let model: PlaybackModel
     private let preferences: Preferences
+    private let shotController: ShotController?
     private var actions: [() -> Void] = []
     private var mainMenuUpdaters: [() -> Void] = []
     private var languageTask: Task<Void, Never>?
@@ -19,10 +26,12 @@ final class AppMenu: NSObject, NSMenuDelegate {
     init(
         model: PlaybackModel,
         preferences: Preferences,
+        shotController: ShotController? = nil,
         onOpenControlCenter: ((ControlCenterSection?) -> Void)? = nil
     ) {
         self.model = model
         self.preferences = preferences
+        self.shotController = shotController
         self.onOpenControlCenter = onOpenControlCenter
         super.init()
         menu.autoenablesItems = false
@@ -38,8 +47,8 @@ final class AppMenu: NSObject, NSMenuDelegate {
         languageTask?.cancel()
     }
 
-    /// Builds the application `mainMenu` so standard shortcuts (`⌘Q`, `⌘W`, `⌘M`, `⌘,`, `⌘H`)
-    /// work when `ControlCenterWindow` or `StageWindow` is the key window.
+    /// Builds the application `mainMenu` so standard App (`⌘,`, `⌘H`, `⌘Q`), Edit (`⌘Z`, `⇧⌘Z`, `⌘X`, `⌘C`, `⌘V`, `⌘A`),
+    /// and Window (`⌘W`, `⌘M`, `⌘1–5`) shortcuts work across key windows, inline text fields, and VisionKit Live Text.
     func makeMainMenu() -> NSMenu {
         _ = NSApplication.shared
         let mainMenu = NSMenu()
@@ -71,6 +80,44 @@ final class AppMenu: NSObject, NSMenuDelegate {
         appSubmenu.addItem(quitItem)
         appRootItem.submenu = appSubmenu
 
+        let editRootItem = NSMenuItem()
+        mainMenu.addItem(editRootItem)
+        let editSubmenu = NSMenu(title: L10n.tr("编辑", "Edit"))
+        editSubmenu.delegate = self
+        let undoItem = editSubmenu.addItem(
+            withTitle: L10n.tr("撤销", "Undo"),
+            action: #selector(EditMenuActions.undo(_:)),
+            keyEquivalent: "z"
+        )
+        let redoItem = editSubmenu.addItem(
+            withTitle: L10n.tr("重做", "Redo"),
+            action: #selector(EditMenuActions.redo(_:)),
+            keyEquivalent: "z"
+        )
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editSubmenu.addItem(.separator())
+        let cutItem = editSubmenu.addItem(
+            withTitle: L10n.tr("剪切", "Cut"),
+            action: #selector(NSText.cut(_:)),
+            keyEquivalent: "x"
+        )
+        let copyItem = editSubmenu.addItem(
+            withTitle: L10n.tr("复制", "Copy"),
+            action: #selector(NSText.copy(_:)),
+            keyEquivalent: "c"
+        )
+        let pasteItem = editSubmenu.addItem(
+            withTitle: L10n.tr("粘贴", "Paste"),
+            action: #selector(NSText.paste(_:)),
+            keyEquivalent: "v"
+        )
+        let selectAllItem = editSubmenu.addItem(
+            withTitle: L10n.tr("全选", "Select All"),
+            action: #selector(NSText.selectAll(_:)),
+            keyEquivalent: "a"
+        )
+        editRootItem.submenu = editSubmenu
+
         let windowRootItem = NSMenuItem()
         mainMenu.addItem(windowRootItem)
         let windowSubmenu = NSMenu(title: L10n.tr("窗口", "Window"))
@@ -86,30 +133,36 @@ final class AppMenu: NSObject, NSMenuDelegate {
             keyEquivalent: "m"
         )
         windowSubmenu.addItem(.separator())
-        let tabSpecs: [(ControlCenterSection, String)] = [
-            (.player, "1"),
-            (.monitor, "2"),
-            (.cleaner, "3"),
-            (.about, "4")
-        ]
         var tabItems: [(ControlCenterSection, NSMenuItem)] = []
-        for (index, spec) in tabSpecs.enumerated() {
+        for (index, section) in ControlCenterSection.allCases.enumerated() {
             let tabItem = NSMenuItem(
-                title: spec.0.title,
+                title: section.title,
                 action: #selector(openSectionFromShortcut(_:)),
-                keyEquivalent: spec.1
+                keyEquivalent: "\(index + 1)"
             )
             tabItem.tag = index
             tabItem.target = self
             windowSubmenu.addItem(tabItem)
-            tabItems.append((spec.0, tabItem))
+            tabItems.append((section, tabItem))
         }
         windowRootItem.submenu = windowSubmenu
 
-        mainMenuUpdaters.append { [weak settingsItem, weak hideItem, weak quitItem, weak windowSubmenu, weak closeItem, weak minimizeItem] in
+        mainMenuUpdaters.append {
+            [
+                weak settingsItem, weak hideItem, weak quitItem,
+                weak editSubmenu, weak undoItem, weak redoItem, weak cutItem, weak copyItem, weak pasteItem, weak selectAllItem,
+                weak windowSubmenu, weak closeItem, weak minimizeItem,
+            ] in
             settingsItem?.title = L10n.tr("配置中心…", "Control Center…")
             hideItem?.title = L10n.tr("隐藏 SoftLive", "Hide SoftLive")
             quitItem?.title = L10n.tr("退出 SoftLive", "Quit SoftLive")
+            editSubmenu?.title = L10n.tr("编辑", "Edit")
+            undoItem?.title = L10n.tr("撤销", "Undo")
+            redoItem?.title = L10n.tr("重做", "Redo")
+            cutItem?.title = L10n.tr("剪切", "Cut")
+            copyItem?.title = L10n.tr("复制", "Copy")
+            pasteItem?.title = L10n.tr("粘贴", "Paste")
+            selectAllItem?.title = L10n.tr("全选", "Select All")
             windowSubmenu?.title = L10n.tr("窗口", "Window")
             closeItem?.title = L10n.tr("关闭窗口", "Close Window")
             minimizeItem?.title = L10n.tr("最小化", "Minimize")
@@ -180,6 +233,32 @@ final class AppMenu: NSObject, NSMenuDelegate {
         offsetItem.isEnabled = hasLyrics
         offsetItem.submenu = offsetSubmenu
         menu.addItem(offsetItem)
+
+        if let shotController {
+            menu.addItem(.separator())
+            let shotSubmenu = NSMenu()
+            shotSubmenu.autoenablesItems = false
+
+            let areaItem = item(L10n.tr("区域 / 窗口截图", "Area / Window Capture")) { [shotController] in
+                shotController.startCapture()
+            }
+            areaItem.setShortcut(for: .shotCaptureArea)
+            shotSubmenu.addItem(areaItem)
+
+            let repeatItem = item(
+                L10n.tr("复用上次选区", "Repeat Last Selection"),
+                isEnabled: shotController.lastSelection != nil
+            ) { [shotController] in
+                shotController.repeatLastCapture()
+            }
+            repeatItem.setShortcut(for: .shotRepeatLast)
+            shotSubmenu.addItem(repeatItem)
+
+            let shotParent = NSMenuItem(title: "Shot", action: nil, keyEquivalent: "")
+            shotParent.submenu = shotSubmenu
+            menu.addItem(shotParent)
+        }
+
         menu.addItem(.separator())
 
         menu.addItem(item(L10n.tr("配置中心…", "Control Center…"), key: ",") { [weak self] in
@@ -223,9 +302,9 @@ final class AppMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func openSectionFromShortcut(_ sender: NSMenuItem) {
-        let all: [ControlCenterSection] = [.player, .monitor, .cleaner, .about]
-        guard all.indices.contains(sender.tag) else { return }
-        onOpenControlCenter?(all[sender.tag])
+        let sections = ControlCenterSection.allCases
+        guard sections.indices.contains(sender.tag) else { return }
+        onOpenControlCenter?(sections[sender.tag])
     }
 
     @objc private func quitFromShortcut(_ sender: Any?) {

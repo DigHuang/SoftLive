@@ -1,7 +1,7 @@
 # 给编程 agent 的说明
 
-SoftLive 是原生 macOS 歌词与系统监控应用，提供状态栏、桌面悬浮歌词、桌面组件和独立舞台窗口。
-技术栈：Swift 6.2 · SwiftPM · AppKit + SwiftUI · macOS 26+ · 零第三方依赖。
+SoftLive 是原生 macOS 歌词、系统监控、空间清理与 Shot 截图应用，提供状态栏、桌面悬浮歌词、桌面组件和独立舞台窗口。
+技术栈：Swift 6.2 · SwiftPM · AppKit + SwiftUI · macOS 26+ · 核心原生（全局快捷键引入 MIT 许可的 `KeyboardShortcuts`）。
 
 ## 开始工作
 
@@ -19,7 +19,8 @@ SoftLive 是原生 macOS 歌词与系统监控应用，提供状态栏、桌面�
 | `Sources/SoftLive/Lyrics/` | 歌词模型、来源、匹配、解析与缓存 |
 | `Sources/SoftLive/Monitor/` | 监控模型与采样编排；独立系统接口采样器放在 `Samplers/` |
 | `Sources/SoftLive/Cleaner/` | 按需空间扫描、纯白名单规则校验与移入废纸篓编排 |
-| `Sources/SoftLive/UI/` | 按 `StatusBar/`、`Overlay/`、`Karaoke/`、`Stage/`、`ControlCenter/`、`Cleaner/` 组织界面与渲染 |
+| `Sources/SoftLive/Shot/` | 按需 `ScreenCaptureKit` 截屏、坐标与像素取色、离屏标注与套壳渲染、`VisionKit` Live Text、全局快捷键与可选 `CGEventTap` 系统截屏拦截 |
+| `Sources/SoftLive/UI/` | 按 `StatusBar/`、`Overlay/`、`Karaoke/`、`Stage/`、`ControlCenter/`、`Cleaner/`、`Shot/` 组织界面与渲染 |
 | `Sources/SoftLive/Support/` | 跨子系统复用的基础设施；模块专用 helper 留在所属模块 |
 | `Tests/SoftLiveTests/` | 按被测职责组织 Swift Testing 测试 |
 | `Resources/`、`Scripts/` | App 打包资源与开发脚本 |
@@ -43,6 +44,6 @@ SoftLive 是原生 macOS 歌词与系统监控应用，提供状态栏、桌面�
 
 - 文档分工、源码链接与同步规则见 [子系统索引](docs/subsystems/README.md#维护规则)；代码与验证要求见 [代码规范](docs/code-standards.md)。
 - 每轮工作结束，把确实发生的返工、误判或验证不足记进 [LESSONS.md](LESSONS.md)，沿用其中的格式与毕业规则。
-- **打包会重新签名**：默认 ad-hoc 签名变化可能使「自动化 → Music」授权失效。只检查编译时用 `swift build -c release`；需要保留授权的打包使用 `SIGN_IDENTITY=... Scripts/build-app.sh`。
+- **打包会重新签名**：默认 ad-hoc 签名变化可能使「自动化 → Music」、「屏幕录制」及「辅助功能」授权失效。只检查编译时用 `swift build -c release`；需要保留授权的打包使用 `SIGN_IDENTITY=... Scripts/build-app.sh`（若本机钥匙串存在 `"SoftLive Local Sign"` 证书会自动选用）。
 - **不操作用户的播放器，不修改其数据**：不要为验证往 Music 资料库添加歌曲（会同步到 iCloud）。当前完整播放流程的验证边界见 [需求的待验证项](docs/requirements.md#待验证)。
 - **网易云格式以实测为准**：动接入前先读 [网易云来源](docs/subsystems/netease.md) 中的可靠性与失败行为。

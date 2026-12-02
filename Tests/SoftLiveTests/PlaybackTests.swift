@@ -293,14 +293,18 @@ struct PlaybackModelTests {
         let appMenu = AppMenu(model: model, preferences: preferences)
         let mainMenu = appMenu.makeMainMenu()
         let appSubmenu = try #require(mainMenu.items[0].submenu)
-        let windowSubmenu = try #require(mainMenu.items[1].submenu)
+        let editSubmenu = try #require(mainMenu.items[1].submenu)
+        let windowSubmenu = try #require(mainMenu.items[2].submenu)
         #expect(appSubmenu.items.first?.title == "配置中心…")
+        #expect(editSubmenu.title == "编辑")
         #expect(windowSubmenu.title == "窗口")
 
         preferences.language = .en
         appMenu.menuNeedsUpdate(appSubmenu)
+        appMenu.menuNeedsUpdate(editSubmenu)
         appMenu.menuNeedsUpdate(windowSubmenu)
         #expect(appSubmenu.items.first?.title == "Control Center…")
+        #expect(editSubmenu.title == "Edit")
         #expect(windowSubmenu.title == "Window")
         #expect(windowSubmenu.items.last?.title == "About")
     }

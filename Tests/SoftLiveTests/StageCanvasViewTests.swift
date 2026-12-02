@@ -357,7 +357,11 @@ struct StageCanvasViewTests {
             #expect(window.frameRect(forContentRect: NSRect(origin: .zero, size: StageWindow.defaultSize)).size == StageWindow.defaultSize)
 
             let mainMenu = appMenu.makeMainMenu()
-            let windowSubmenu = try #require(mainMenu.items[1].submenu)
+            let windowSubmenu = try #require(
+                mainMenu.items.compactMap(\.submenu).first { submenu in
+                    submenu.items.contains { $0.action == #selector(NSWindow.performClose(_:)) }
+                }
+            )
             let closeItem = try #require(
                 windowSubmenu.items.first { $0.action == #selector(NSWindow.performClose(_:)) }
             )

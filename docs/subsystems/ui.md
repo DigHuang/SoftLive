@@ -2,8 +2,8 @@
 
 ## 职责与事实来源
 
-- 界面读取 [`PlaybackModel`](../../Sources/SoftLive/Playback/PlaybackModel.swift)、[`SystemMonitor`](../../Sources/SoftLive/Monitor/SystemMonitor.swift)、[`DiskCleaner`](../../Sources/SoftLive/Cleaner/DiskCleaner.swift) 和 [`Preferences`](../../Sources/SoftLive/App/Preferences.swift)，通过模型方法发起播放控制、详情采样选择、结束进程与按需空间清理；不直接访问播放器存储、采样器或网络。独立舞台的排版与特效见 [舞台模式](stage.md)，空间清理规则与安全边界见 [空间清理](cleaner.md)。
-- [`AppMenu`](../../Sources/SoftLive/App/AppMenu.swift) 提供精简的右键快捷菜单（仅保留曲目短标题、桌面歌词/锁定/桌面组件/演示舞台开关、`歌词偏移` 子菜单、「配置中心… (`⌘,`)」与「退出 (`⌘Q`)」，两个状态栏项及桌面歌词/组件/舞台窗口右键均可访问）以及应用级 `NSApp.mainMenu`（使 `ControlCenterWindow` 与 `StageWindow` 聚焦时原生支持 `⌘Q` 退出、`⌘W` 关闭窗口、`⌘M` 最小化与 `⌘,` 打开配置中心）；再次打开 App、点击菜单「配置中心… (`⌘,`)」或点击监控面板底栏设置图标可打开 [`ControlCenterWindow`](../../Sources/SoftLive/UI/ControlCenter/ControlCenterWindow.swift)。
+- 界面读取 [`PlaybackModel`](../../Sources/SoftLive/Playback/PlaybackModel.swift)、[`SystemMonitor`](../../Sources/SoftLive/Monitor/SystemMonitor.swift)、[`DiskCleaner`](../../Sources/SoftLive/Cleaner/DiskCleaner.swift)、[`ShotController`](../../Sources/SoftLive/Shot/ShotController.swift) 和 [`Preferences`](../../Sources/SoftLive/App/Preferences.swift)，通过模型方法发起播放控制、详情采样选择、结束进程、按需空间清理与截图；不直接访问播放器存储、采样器或网络。独立舞台的排版与特效见 [舞台模式](stage.md)，空间清理规则与安全边界见 [空间清理](cleaner.md)，截图与全局快捷键见 [Shot 截图](shot.md)。
+- [`AppMenu`](../../Sources/SoftLive/App/AppMenu.swift) 提供精简的右键快捷菜单（仅保留曲目短标题、桌面歌词/锁定/桌面组件/演示舞台开关、`歌词偏移` 子菜单、`Shot` 子菜单、「配置中心… (`⌘,`)」与「退出 (`⌘Q`)」，两个状态栏项及桌面歌词/组件/舞台窗口右键均可访问，不新增独立状态栏图标）以及应用级 `NSApp.mainMenu`（包含应用菜单、标准 `Edit` 编辑菜单 `⌘Z / ⇧⌘Z / ⌘X / ⌘C / ⌘V / ⌘A` 以支持 Live Text 与文本输入框原生响应，以及窗口菜单，使 `ControlCenterWindow` 与 `StageWindow` 聚焦时原生支持 `⌘Q` 退出、`⌘W` 关闭窗口、`⌘M` 最小化、`⌘,` 打开配置中心与 `⌘1–5` 切换分页）；再次打开 App、点击菜单「配置中心… (`⌘,`)」或点击监控面板底栏设置图标可打开 [`ControlCenterWindow`](../../Sources/SoftLive/UI/ControlCenter/ControlCenterWindow.swift)。
 - [`L10n`](../../Sources/SoftLive/Support/L10n.swift) 提供零依赖、编译期安全的中英双语（`zh-Hans` / `en`）本地化，由 `Preferences.language`（`跟随系统 / 简体中文 / English`）驱动；切换时通过 `@Observable` 自动刷新 SwiftUI 面板、CoreText 舞台/歌词占位与 `AppMenu`，无需重启 App。[`build-app.sh`](../../Scripts/build-app.sh) 同时将 `Resources/{zh-Hans,en}.lproj/InfoPlist.strings` 拷入应用包，本地化系统自动化授权弹窗。
 
 ## 应用图标与打包
@@ -45,11 +45,12 @@
 
 [`ControlCenterWindow`](../../Sources/SoftLive/UI/ControlCenter/ControlCenterWindow.swift) 为可自由缩放的左右分栏配置窗口（默认 `780 × 680 pt`，最小尺寸限制 `740 × 640 pt`）：
 
-- **左侧栏（`172 pt`）**：采用原生 `.sidebar` vibrancy 材质与单色 `14 pt` SF Symbols 展示「播放器」「监听」与「清理」三项一级导航（选中态使用 `SoftLiveTheme.selectionFill` + `SoftLiveTheme.accent`），底部为带 `20 × 20 pt` 彩色应用图标（`BrandAssets.appIcon`）的 `SoftLive` 入口，点击后在右侧直接展示无外框 `56 × 56 pt` `AppIcon` 的关于信息、通用语言设置及快捷键与手势速查。
-- **右侧内容区（自适应宽度）**：顶部首个分组卡片上沿与左侧首项导航在 `y = 50 pt` 严格水平对齐，各 Tab 切换时顶部标题（`y = 28 pt`）与卡片组间距（`18 pt`）保持零跳动；采用无冗余副文案的单列分组表单（每行固定 `42 pt` 高，下拉使用原生 `NSMenu` 驱动的 [`FrostDropdown`](../../Sources/SoftLive/UI/Theme/FrostDropdown.swift)，分段器使用 `.fixedSize` 防止文字截断）：
+- **左侧栏（`172 pt`）**：采用原生 `.sidebar` vibrancy 材质与单色 `14 pt` SF Symbols 展示「播放器」「监听」「清理」与「Shot」四项一级导航（选中态使用 `SoftLiveTheme.selectionFill` + `SoftLiveTheme.accent`），底部为带 `20 × 20 pt` 彩色应用图标（`BrandAssets.appIcon`）的 `SoftLive` 入口，点击后在右侧直接展示无外框 `56 × 56 pt` `AppIcon` 的关于信息、通用语言设置及快捷键与手势速查。
+- **右侧内容区（自适应宽度）**：各表单页复用 [`ControlCenterForm`](../../Sources/SoftLive/UI/ControlCenter/ControlCenterForm.swift) 统一分组容器与行原语，顶部首个分组卡片上沿与左侧首项导航在 `y = 50 pt` 严格水平对齐，各 Tab 切换时顶部标题（`y = 28 pt`）与卡片组间距（`18 pt`）保持零跳动；采用无冗余副文案的单列分组表单（每行固定 `42 pt` 高，下拉使用原生 `NSMenu` 驱动的 [`FrostDropdown`](../../Sources/SoftLive/UI/Theme/FrostDropdown.swift)，分段器使用 `.fixedSize` 防止文字截断）：
   - **播放器**：配置首选播放器、桌面常驻组件开关、状态栏歌词开关与最大宽度（`180 / 260 / 340 pt`）、桌面悬浮歌词开关/穿透锁定/字号（`22 / 26 / 30 pt`）/副句模式（`翻译优先 / 仅翻译 / 单行`）、演示舞台开关/律动风格（`流光 / 描金`）/星火特效。
   - **监听**：配置状态栏监控总开关、状态栏样式（`网速 + 柱状图` / `仅柱状图`）、柱状图彩色显示开关、弹窗默认页面（`CPU / RAM / TMP`）、采样间隔（`1 秒 / 2 秒 / 5 秒`）以及 CPU / 内存 / 温度三项告警阈值。
   - **清理**（[`CleanerPaneView`](../../Sources/SoftLive/UI/Cleaner/CleanerPaneView.swift)）：顶栏右侧提供「缓存与残留 / 应用卸载」双模式切换，并支持将 `.app` 直接拖入窗口自动跳转：①「缓存与残留」模式包含多色分段存储占比条、四列横向 Bento 分类卡片及自适应「扫描明细」大列表；②「应用卸载」模式采用主从双栏布局（左栏展示已安装应用图标、运行态与残留量，右栏拆解应用本体与 8 类 `~/Library` 关联文件，支持一键切换「完整卸载」或保留应用本体的「仅清数据」）。
+  - **Shot**（[`ShotPaneView`](../../Sources/SoftLive/UI/Shot/ShotPaneView.swift)）：提供区域/窗口截图与复用上次选区两项等宽快捷入口，基于 `FrostDropdown` 的三档 2 键全局快捷键方案（`macOS 兼容 / 左手单手 / 接管系统 ⌘⇧4` 及自定义态）与两条 `KeyboardShortcuts.Recorder` 录制器、可选的「运行期间拦截系统截屏 (`⌘⇧3/4/5`)」开关，截后默认动作、图片格式（`PNG / JPEG`）、窗口阴影与自动隐藏 SoftLive 悬浮窗开关、保存目录选择、默认美化套壳配置（未开启时默认背景行置灰禁用），以及合并「屏幕录制」与「辅助功能」的统一「权限」分组。
 - **生命周期**：窗口关闭时调用 `cleaner.cancelInFlightScan()` 取消未完成扫描，并将 `ControlCenterState.isOpen` 置为 `false`、隐藏宿主视图，卸载内部 SwiftUI 子树，关闭期间后台零观察开销。
 
 ## 逐字渲染
