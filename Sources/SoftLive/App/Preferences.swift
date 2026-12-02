@@ -164,6 +164,17 @@ final class Preferences {
     var monitorRAMAlertThreshold: MonitorRAMAlertThreshold { didSet { defaults.set(monitorRAMAlertThreshold.rawValue, forKey: Key.monitorRAMAlert) } }
     var monitorThermalAlertThreshold: MonitorThermalAlertThreshold { didSet { defaults.set(monitorThermalAlertThreshold.rawValue, forKey: Key.monitorThermalAlert) } }
     var cleanStaleThreshold: CleanStaleThreshold { didSet { defaults.set(cleanStaleThreshold.rawValue, forKey: Key.cleanStaleDays) } }
+    var shotImageFormat: ShotImageFormat { didSet { defaults.set(shotImageFormat.rawValue, forKey: Key.shotImageFormat) } }
+    var shotAfterCaptureAction: ShotAfterCaptureAction { didSet { defaults.set(shotAfterCaptureAction.rawValue, forKey: Key.shotAfterCaptureAction) } }
+    var shotIncludeWindowShadow: Bool { didSet { defaults.set(shotIncludeWindowShadow, forKey: Key.shotIncludeWindowShadow) } }
+    var shotExcludeSoftLiveWindows: Bool { didSet { defaults.set(shotExcludeSoftLiveWindows, forKey: Key.shotExcludeSoftLiveWindows) } }
+    var shotSaveDirectoryPath: String { didSet { defaults.set(shotSaveDirectoryPath, forKey: Key.shotSaveDirectoryPath) } }
+    var shotDefaultBeautify: Bool { didSet { defaults.set(shotDefaultBeautify, forKey: Key.shotDefaultBeautify) } }
+    var shotBeautifyPreset: ShotBackdropPreset { didSet { defaults.set(shotBeautifyPreset.rawValue, forKey: Key.shotBeautifyPreset) } }
+    var shotBeautifyPadding: CGFloat { didSet { defaults.set(Double(shotBeautifyPadding), forKey: Key.shotBeautifyPadding) } }
+    var shotBeautifyCornerRadius: CGFloat { didSet { defaults.set(Double(shotBeautifyCornerRadius), forKey: Key.shotBeautifyCornerRadius) } }
+    var shotBeautifyShadowRadius: CGFloat { didSet { defaults.set(Double(shotBeautifyShadowRadius), forKey: Key.shotBeautifyShadowRadius) } }
+    var shotInterceptSystemShortcuts: Bool { didSet { defaults.set(shotInterceptSystemShortcuts, forKey: Key.shotInterceptSystemShortcuts) } }
     var language: AppLanguage {
         didSet {
             defaults.set(language.rawValue, forKey: Key.language)
@@ -192,6 +203,17 @@ final class Preferences {
         static let monitorRAMAlert = "monitorRAMAlertThreshold"
         static let monitorThermalAlert = "monitorThermalAlertThreshold"
         static let cleanStaleDays = "cleanStaleDaysThreshold"
+        static let shotImageFormat = "shotImageFormat"
+        static let shotAfterCaptureAction = "shotAfterCaptureAction"
+        static let shotIncludeWindowShadow = "shotIncludeWindowShadow"
+        static let shotExcludeSoftLiveWindows = "shotExcludeSoftLiveWindows"
+        static let shotSaveDirectoryPath = "shotSaveDirectoryPath"
+        static let shotDefaultBeautify = "shotDefaultBeautify"
+        static let shotBeautifyPreset = "shotBeautifyPreset"
+        static let shotBeautifyPadding = "shotBeautifyPadding"
+        static let shotBeautifyCornerRadius = "shotBeautifyCornerRadius"
+        static let shotBeautifyShadowRadius = "shotBeautifyShadowRadius"
+        static let shotInterceptSystemShortcuts = "shotInterceptSystemShortcuts"
         static let language = "appLanguage"
     }
 
@@ -220,6 +242,17 @@ final class Preferences {
             Key.monitorRAMAlert: MonitorRAMAlertThreshold.standard.rawValue,
             Key.monitorThermalAlert: MonitorThermalAlertThreshold.standard.rawValue,
             Key.cleanStaleDays: CleanStaleThreshold.sevenDays.rawValue,
+            Key.shotImageFormat: ShotImageFormat.png.rawValue,
+            Key.shotAfterCaptureAction: ShotAfterCaptureAction.overlay.rawValue,
+            Key.shotIncludeWindowShadow: true,
+            Key.shotExcludeSoftLiveWindows: true,
+            Key.shotSaveDirectoryPath: "",
+            Key.shotDefaultBeautify: false,
+            Key.shotBeautifyPreset: ShotBackdropPreset.frost.rawValue,
+            Key.shotBeautifyPadding: Double(ShotBeautifyConfig.defaultPadding),
+            Key.shotBeautifyCornerRadius: Double(ShotBeautifyConfig.defaultCornerRadius),
+            Key.shotBeautifyShadowRadius: Double(ShotBeautifyConfig.defaultShadowRadius),
+            Key.shotInterceptSystemShortcuts: false,
             Key.language: AppLanguage.system.rawValue,
         ])
         showsStatusBarLyrics = defaults.bool(forKey: Key.statusBar)
@@ -243,6 +276,17 @@ final class Preferences {
         monitorRAMAlertThreshold = MonitorRAMAlertThreshold(rawValue: defaults.integer(forKey: Key.monitorRAMAlert)) ?? .standard
         monitorThermalAlertThreshold = MonitorThermalAlertThreshold(rawValue: defaults.integer(forKey: Key.monitorThermalAlert)) ?? .standard
         cleanStaleThreshold = CleanStaleThreshold(rawValue: defaults.integer(forKey: Key.cleanStaleDays)) ?? .sevenDays
+        shotImageFormat = defaults.string(forKey: Key.shotImageFormat).flatMap(ShotImageFormat.init(rawValue:)) ?? .png
+        shotAfterCaptureAction = defaults.string(forKey: Key.shotAfterCaptureAction).flatMap(ShotAfterCaptureAction.init(rawValue:)) ?? .overlay
+        shotIncludeWindowShadow = defaults.bool(forKey: Key.shotIncludeWindowShadow)
+        shotExcludeSoftLiveWindows = defaults.bool(forKey: Key.shotExcludeSoftLiveWindows)
+        shotSaveDirectoryPath = defaults.string(forKey: Key.shotSaveDirectoryPath) ?? ""
+        shotDefaultBeautify = defaults.bool(forKey: Key.shotDefaultBeautify)
+        shotBeautifyPreset = defaults.string(forKey: Key.shotBeautifyPreset).flatMap(ShotBackdropPreset.init(rawValue:)) ?? .frost
+        shotBeautifyPadding = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyPadding)), 0), 120)
+        shotBeautifyCornerRadius = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyCornerRadius)), 0), 32)
+        shotBeautifyShadowRadius = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyShadowRadius)), 0), 48)
+        shotInterceptSystemShortcuts = defaults.bool(forKey: Key.shotInterceptSystemShortcuts)
         let resolvedLanguage = defaults.string(forKey: Key.language).flatMap(AppLanguage.init(rawValue:)) ?? .system
         language = resolvedLanguage
         L10n.language = resolvedLanguage

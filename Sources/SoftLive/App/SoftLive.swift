@@ -15,7 +15,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let preferences = Preferences()
     private lazy var monitor = SystemMonitor(preferences: preferences)
     private lazy var cleaner = DiskCleaner(preferences: preferences)
-    private lazy var appMenu = AppMenu(model: model, preferences: preferences) { [weak self] section in
+    private lazy var shotController = ShotController(preferences: preferences)
+    private var shotCoordinator: ShotCoordinator?
+    private lazy var appMenu = AppMenu(
+        model: model,
+        preferences: preferences,
+        shotController: shotController
+    ) { [weak self] section in
         self?.controlCenterWindow?.show(section: section)
     }
     private var lyricsStatusBar: LyricsStatusBar?
@@ -41,12 +47,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktopLyrics = DesktopLyrics.makePanel(model: model, preferences: preferences, menu: appMenu.menu)
         desktopWidget = DesktopWidget.makePanel(model: model, preferences: preferences, menu: appMenu.menu)
         stageWindow = StageWindow(model: model, preferences: preferences, menu: appMenu.menu)
+        shotCoordinator = ShotCoordinator(controller: shotController)
         controlCenterWindow = ControlCenterWindow(
             model: model,
             monitor: monitor,
             cleaner: cleaner,
+            shot: shotController,
             preferences: preferences
         )
+        shotController.start()
         model.start()
     }
 

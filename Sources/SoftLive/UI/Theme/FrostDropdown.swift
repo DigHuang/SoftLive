@@ -164,6 +164,7 @@ struct FrostDropdown<Label: View>: View {
     let toolTipText: String?
     @ViewBuilder let label: () -> Label
 
+    @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
     @State private var isMenuOpen = false
 
@@ -220,9 +221,17 @@ struct FrostDropdown<Label: View>: View {
             )
         }
         .contentShape(shape)
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled {
+                isHovered = false
+            }
+        }
     }
 
     private var backgroundFill: Color {
+        guard isEnabled else {
+            return chrome.hasBorder ? SoftLiveTheme.insetWell : .clear
+        }
         if isMenuOpen {
             return SoftLiveTheme.controlActive
         }
@@ -267,6 +276,7 @@ private struct DropdownTriggerRepresentable: NSViewRepresentable {
     func updateNSView(_ view: DropdownTriggerNSView, context: Context) {
         view.entries = entries
         view.alignment = alignment
+        view.isEnabled = context.environment.isEnabled
         view.accessibilityTitle = accessibilityTitle
         view.accessibilityCurrentValue = accessibilityCurrentValue
         view.toolTip = toolTipText
@@ -286,22 +296,38 @@ private struct DropdownTriggerRepresentable: NSViewRepresentable {
 final class DropdownTriggerNSView: NSView {
     var entries: [FrostMenuEntry] = []
     var alignment: FrostDropdownAlignment = .trailing
+    var isEnabled = true {
+        didSet {
+            guard oldValue != isEnabled else { return }
+            updateTrackingAreas()
+            if !isEnabled, isHovering {
+                isHovering = false
+                Task { [weak self] in
+                    guard let self, !self.isEnabled else { return }
+                    self.onHoverChange?(false)
+                }
+            }
+        }
+    }
     var accessibilityTitle: String?
     var accessibilityCurrentValue: String?
     var onHoverChange: ((Bool) -> Void)?
     var onMenuOpenChange: ((Bool) -> Void)?
 
     private var trackingArea: NSTrackingArea?
+    private var isHovering = false
 
     override var isFlipped: Bool { true }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { isEnabled }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let trackingArea {
             removeTrackingArea(trackingArea)
+            self.trackingArea = nil
         }
+        guard isEnabled else { return }
         let area = NSTrackingArea(
             rect: bounds,
             options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
@@ -313,14 +339,18 @@ final class DropdownTriggerNSView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        guard isEnabled else { return }
+        isHovering = true
         onHoverChange?(true)
     }
 
     override func mouseExited(with event: NSEvent) {
+        isHovering = false
         onHoverChange?(false)
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
         guard event.buttonNumber == 0 else {
             super.mouseDown(with: event)
             return
@@ -330,6 +360,8 @@ final class DropdownTriggerNSView: NSView {
 
     override func isAccessibilityElement() -> Bool { true }
 
+    override func isAccessibilityEnabled() -> Bool { isEnabled }
+
     override func accessibilityRole() -> NSAccessibility.Role? { .popUpButton }
 
     override func accessibilityLabel() -> String? { accessibilityTitle }
@@ -337,11 +369,13 @@ final class DropdownTriggerNSView: NSView {
     override func accessibilityValue() -> Any? { accessibilityCurrentValue }
 
     override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
         openMenu()
         return true
     }
 
     private func openMenu() {
+        guard isEnabled else { return }
         onMenuOpenChange?(true)
         let menu = FrostDropdownLayout.buildMenu(
             entries: entries,
@@ -360,12 +394,15 @@ final class DropdownTriggerNSView: NSView {
     }
 
     private func syncHoverState() {
-        guard let window else {
+        guard isEnabled, let window else {
+            isHovering = false
             onHoverChange?(false)
             return
         }
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        onHoverChange?(bounds.contains(point))
+        let hovering = bounds.contains(point)
+        isHovering = hovering
+        onHoverChange?(hovering)
     }
 
     @objc private func performMenuAction(_ sender: NSMenuItem) {

@@ -46,7 +46,8 @@ SoftLive 的代码由 agent 编写和验证。每当有改动需要返工、结�
 
 **对目录 URL 做路径前缀白名单校验、遍历含软链的目录树或过滤运行中应用缓存时，必须剥除路径末尾 `/`、使用 `fts_open(FTS_PHYSICAL)` 替代对叶子软链调用 `NSDirectoryEnumerator.skipDescendants()`，并在 Git 仓库根级判定 monorepo 活跃度。**
 - 2026-11-09 实现 `CleanRuleEngine` 时：① `URL.appending(path:directoryHint: .isDirectory).standardizedFileURL.path(percentEncoded: false)` 返回带末尾 `/` 的路径，直接拼接 `root + "/"` 变成双斜杠 `//` 导致 `canSafelyTrash` 误拒合法目录；② 本机运行中的飞书（`com.electron.lark`）在 `~/Library/Caches` 下使用产品词根派生名 `LarkShell`，仅按完整 Bundle ID 匹配会漏过；③ 在 `FileManager.default.enumerator` 遍历 `node_modules` 遇到 `.bin/*` 叶子符号链接时调用 `enumerator.skipDescendants()`，导致 `NSDirectoryEnumerator` 直接中止父目录 `node_modules` 的剩余遍历并返回 `0 MB`；④ 递归扫描 monorepo 子目录（如 `FastGPT-1/projects/*`）时未在顶层 `.git` 仓库根拦截活跃仓库，导致把昨天刚提交过的 monorepo 子包误判为闲置项目；⑤ `NSHostingView` 设 `sizingOptions = []` 时会在每次布局过程把宿主 `NSWindow` 的 `minSize` / `contentMinSize` 重置为 `(0, 0)`，导致用户可把窗口缩到最小尺寸以下产生上下裁切，必须在 `NSWindow` 子类中重写 `minSize` / `contentMinSize` 属性与 `windowWillResize`。统一改为 `canonicalPath`、产品词根前缀匹配、`fts_open(FTS_PHYSICAL | FTS_NOCHDIR)` 硬链去重统计、`.git` 根级活跃短路及重写窗口最小尺寸属性后全部修复。
-- 出现 1 次。
+- 2026-12-01 实现 `ShotPaneView` 的默认保存目录展示时，对 `FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)` 直接执行 `dropFirst(home.count)` 拼接 `"~"`，因家目录路径自带末尾 `/` 导致实机截图中把 `~/Desktop` 显示成了 `~Desktop/`。已改为去末尾 `/` 的 `ShotPaneView.abbreviatedPath(_:homePath:)` 并补齐单元测试与实机截图复核。
+- 出现 2 次。
 
 **高频系统监控采样调用 `mach_host_self()` 时必须缓存或成对释放 Mach 端口，不能每拍重复调用而不调用 `mach_port_deallocate`。**
 - `mach_host_self()` 每次调用都会在当前进程内递增 Mach send-right 引用计数；若 `CPUSampler` 与 `MemorySampler` 在每秒轮询中持续调用却既不缓存也不释放，会造成 Mach send-right uref 持续泄漏。改为静态缓存 `mach_host_self()` 句柄复用。
@@ -86,6 +87,10 @@ SoftLive 的代码由 agent 编写和验证。每当有改动需要返工、结�
 
 **在 macOS 26 上，SwiftUI `Picker(.menu)`（尤其含 `Label` 图标与 `.tint`）会将弹出菜单向左上偏移并覆盖触发按钮、把选项文字染成强调色；必须用原生 `NSMenu.popUp` 在翻转坐标系向下留 `6 pt` 精确对齐边缘，并用 `screencapture -R` 实屏区域截图核对展开后的 `NSMenu` 浮窗。**
 - 2026-11-23，配置中心的 `Picker(.menu).fixedSize()` 在「首选播放器」带图标选项上实机展开时向左上错位，把底层网易云红色图标上沿与末尾字母露出到菜单外框之外，同时整页 `.tint` 将下拉触发文字染成强调色且暗青强调色（`#0D7894`）与系统原生蓝色菜单高亮并存突兀。改用 `FrostDropdown`（AppKit `isFlipped` 覆盖层 + `NSMenu.popUp(positioning: nil, at: bounds.height + 6, in:)` 右对齐边缘），并将 [`SoftLiveTheme.accent`](Sources/SoftLive/UI/Theme/SoftLiveTheme.swift) 与 [`MonitorStatusBar`](Sources/SoftLive/UI/StatusBar/MonitorStatusBar.swift) 统一为 `NSColor.controlAccentColor`、`detailPane` 取消整页 `.tint`；首轮 `4 pt` 间距在 Liquid Glass 圆角描边下仍偏紧，经 `screencapture -R` 展开截图逐像素复核后微调至 `6 pt`。
+- 出现 1 次。
+
+**在 macOS 26 上桥接 SwiftUI 与 AppKit 时，`NSHostingView.sizingOptions = []` 会使 `fittingSize` 归零、`.onGeometryChange` 内不能同步调 `layoutSubtreeIfNeeded()`，且 `.disabled(true)` 不会自动禁用自定义 `NSViewRepresentable` 的追踪区域与辅助功能动作。**
+- 2026-12-02，重构与验证 `Shot` 界面时发现：① 对依赖 `fittingSize` 决定尺寸的 `NSHostingView`（如 `ShotPinnedWindow.controlsHost`、`ShotSelectionOverlay.toolbarHost`、[`ShotToastOverlay`](Sources/SoftLive/UI/Shot/ShotToastOverlay.swift)），在读取 `fittingSize` 前设 `sizingOptions = []` 会返回 `.zero`，必须在读取后再置空或传入 `[.intrinsicContentSize]`（[`ShotSharedControls`](Sources/SoftLive/UI/Shot/ShotSharedControls.swift)）；同时在 `.onGeometryChange` 回调内同步调用 `host.layoutSubtreeIfNeeded()`（[`ShotSelectionOverlay`](Sources/SoftLive/UI/Shot/ShotSelectionOverlay.swift)）会触发 AppKit `_NSDetectedLayoutRecursion`，需移除同步调用并交由状态与 `frame` 变更自然调度下一轮布局。② `ShotPaneView` 给「默认套壳背景」的 [`FrostDropdown`](Sources/SoftLive/UI/Theme/FrostDropdown.swift) 套用 `.disabled(true)` 后，底层 `DropdownTriggerNSView` 仍保留 `NSTrackingArea` 悬停高亮且 VoiceOver `accessibilityPerformPress()` 仍可弹出菜单；必须显式将 `context.environment.isEnabled` 接入底层 `NSView`，在禁用时通过 `updateTrackingAreas()` 移除追踪区域、拦截 `mouseDown`/`accessibilityPerformPress()` 并重写 `isAccessibilityEnabled()`。
 - 出现 1 次。
 
 **检查小尺寸透明图形时，不要把“必须存在 Alpha = 255 的像素”当成有效渲染的条件。**
