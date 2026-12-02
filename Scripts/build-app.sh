@@ -3,7 +3,7 @@
 #   Scripts/build-app.sh          release build
 #   Scripts/build-app.sh --run    build, then (re)launch the app
 #
-# macOS ties TCC grants (Automation, Screen Recording, Accessibility) to the code signature. Ad-hoc signatures
+# macOS ties TCC grants (Automation, Screen Recording, Microphone, Accessibility) to the code signature. Ad-hoc signatures
 # change cdhash on every build, so if SIGN_IDENTITY is unset we auto-select the local
 # "SoftLive Local Sign" code-signing certificate when present (see `security find-identity -v -p codesigning`)
 # and fall back to ad-hoc "-" otherwise.

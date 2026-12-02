@@ -1,5 +1,7 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
+import CoreMedia
 import CoreText
 import Foundation
 import ImageIO
@@ -540,7 +542,11 @@ struct ShotTests {
 
     @Test func shortcutDefaultsPresetsAndSystemHotkeyMatcher() {
         withRestoredShortcuts {
-            // Initial defaults match the macOS-safe ⌘⇧1 / ⌘⇧6 bundle.
+            // Initial defaults match the macOS-safe ⌘⇧1 / ⌘⇧2 / ⌘⇧6 bundle.
+            #expect(ShotShortcutPreset.macOSCompatible.bindings.count == 3)
+            #expect(ShotShortcutPreset.macOSCompatible.summary == "⌘⇧1 · ⌘⇧2 · ⌘⇧6")
+            #expect(ShotShortcutPreset.leftHand.summary == "⌥A · ⌥S · ⌥R")
+            #expect(ShotShortcutPreset.replaceSystem.summary == "⌘⇧4 · ⌘⇧5 · ⌘⇧6")
             for (name, expected) in ShotShortcutPreset.macOSCompatible.bindings {
                 #expect(name.initialShortcut == expected)
             }
@@ -562,13 +568,13 @@ struct ShotTests {
         // System screenshot shortcut matcher covers all 5 macOS chords and ignores unrelated chords.
         let cmdShift: CGEventFlags = [.maskCommand, .maskShift]
         let ctrlCmdShift: CGEventFlags = [.maskControl, .maskCommand, .maskShift]
-        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 21, flags: cmdShift) == .triggerSoftLiveShot) // ⌘⇧4
-        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 20, flags: cmdShift) == .suppress)            // ⌘⇧3
-        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 23, flags: cmdShift) == .suppress)            // ⌘⇧5
-        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 20, flags: ctrlCmdShift) == .suppress)        // ⌃⌘⇧3
-        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 21, flags: ctrlCmdShift) == .suppress)        // ⌃⌘⇧4
-        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 18, flags: cmdShift) == nil)                  // ⌘⇧1
-        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 8, flags: .maskCommand) == nil)               // ⌘C
+        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 21, flags: cmdShift) == .triggerSoftLiveShot)   // ⌘⇧4
+        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 23, flags: cmdShift) == .triggerSoftLiveRecord) // ⌘⇧5
+        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 20, flags: cmdShift) == .suppress)              // ⌘⇧3
+        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 20, flags: ctrlCmdShift) == .suppress)          // ⌃⌘⇧3
+        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 21, flags: ctrlCmdShift) == .suppress)          // ⌃⌘⇧4
+        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 18, flags: cmdShift) == nil)                    // ⌘⇧1
+        #expect(ShotSystemHotkeyInterceptor.match(keyCode: 8, flags: .maskCommand) == nil)                 // ⌘C
         #expect(ShotSystemHotkeyInterceptor.match(keyCode: 21, flags: [.maskAlternate, .maskShift]) == nil) // ⌥⇧4
     }
 
@@ -610,6 +616,13 @@ struct ShotTests {
         controller.onDismissSelectionOverlay = { dismissed += 1 }
 
         try withRestoredPasteboard {
+            let quickAccessImageDocs: () -> [ShotDocument] = {
+                controller.quickAccessItems.compactMap { item in
+                    if case .image(let doc) = item { return doc }
+                    return nil
+                }
+            }
+
             // 1) `.followPreference` (.overlay) delivers to Quick Access.
             controller.completeInteractiveCapture(
                 image: base,
@@ -621,22 +634,22 @@ struct ShotTests {
             )
             #expect(dismissed == 1)
             #expect(controller.lastSelection == selection)
-            #expect(controller.recentDocuments.count == 1)
-            let firstDoc = controller.recentDocuments[0]
+            #expect(controller.quickAccessItems.count == 1)
+            let firstDoc = try #require(quickAccessImageDocs().first)
             #expect(firstDoc.annotations == [note])
             #expect(firstDoc.beautify == beautify)
 
-            // Studio open/close retains document in recentDocuments.
+            // Studio open/close retains document in quickAccessItems.
             controller.openEditor(for: firstDoc)
             #expect(controller.editingDocument?.id == firstDoc.id)
             controller.closeEditor()
             #expect(controller.editingDocument == nil)
-            #expect(controller.recentDocuments.contains(where: { $0.id == firstDoc.id }))
+            #expect(quickAccessImageDocs().contains(where: { $0.id == firstDoc.id }))
 
             // Pinning removes from Quick Access and deduplicates repeated pins.
             controller.pinDocument(firstDoc)
             #expect(controller.pinnedDocuments.map(\.id) == [firstDoc.id])
-            #expect(controller.recentDocuments.isEmpty)
+            #expect(controller.quickAccessItems.isEmpty)
             controller.pinDocument(firstDoc)
             #expect(controller.pinnedDocuments.count == 1)
             controller.unpinDocument(id: firstDoc.id)
@@ -650,7 +663,7 @@ struct ShotTests {
                 beautify: ShotBeautifyConfig(),
                 immediateAction: .copy
             )
-            #expect(controller.recentDocuments.isEmpty)
+            #expect(controller.quickAccessItems.isEmpty)
             #expect(NSPasteboard.general.data(forType: .png) != nil)
 
             // 3) Immediate `.save` writes file into configured save directory without pushing into Quick Access.
@@ -661,7 +674,7 @@ struct ShotTests {
                 beautify: ShotBeautifyConfig(),
                 immediateAction: .save
             )
-            #expect(controller.recentDocuments.isEmpty)
+            #expect(controller.quickAccessItems.isEmpty)
             let savedFilesAfterSave = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
             #expect(savedFilesAfterSave.count == 1)
             #expect(controller.activeToast?.subtitle == savedFilesAfterSave[0].lastPathComponent)
@@ -675,14 +688,14 @@ struct ShotTests {
                 immediateAction: .pin
             )
             #expect(controller.pinnedDocuments.count == 1)
-            #expect(controller.recentDocuments.isEmpty)
+            #expect(controller.quickAccessItems.isEmpty)
 
             // 5) `.followPreference` honors `.copyOnly`, `.saveOnly`, and `.copyAndSave`.
             prefs.shotAfterCaptureAction = .copyOnly
             NSPasteboard.general.clearContents()
             controller.completeInteractiveCapture(image: base, scaleFactor: 2.0, selection: selection, beautify: ShotBeautifyConfig())
             #expect(NSPasteboard.general.data(forType: .png) != nil)
-            #expect(controller.recentDocuments.isEmpty)
+            #expect(controller.quickAccessItems.isEmpty)
 
             prefs.shotAfterCaptureAction = .saveOnly
             NSPasteboard.general.clearContents()
@@ -696,7 +709,8 @@ struct ShotTests {
             #expect(NSPasteboard.general.data(forType: .png) != nil)
             #expect(try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil).count == 3)
 
-            // 6) Quick Access stack caps cleanly at `maxRecentDocuments == 3`.
+            // 6) Quick Access stack caps cleanly at `ShotController.maxQuickAccessItems == 3`.
+            #expect(ShotController.maxQuickAccessItems == 3)
             prefs.shotAfterCaptureAction = .overlay
             for _ in 0..<5 {
                 controller.completeInteractiveCapture(
@@ -706,7 +720,7 @@ struct ShotTests {
                     beautify: ShotBeautifyConfig()
                 )
             }
-            #expect(controller.recentDocuments.count == 3)
+            #expect(controller.quickAccessItems.count == ShotController.maxQuickAccessItems)
 
             // 7) `copyRecognizedText`: empty/whitespace leaves pasteboard untouched; non-empty trims & truncates toast preview.
             NSPasteboard.general.clearContents()
@@ -795,11 +809,14 @@ struct ShotTests {
             menu.menuNeedsUpdate(menu.menu)
             let shotParent = try #require(menu.menu.items.first { $0.title == "Shot" })
             let submenu = try #require(shotParent.submenu)
-            #expect(submenu.items.count == 2)
+            #expect(submenu.items.count == 3)
             #expect(submenu.items[0].keyEquivalent == "1")
             #expect(submenu.items[0].keyEquivalentModifierMask == [.command, .shift])
-            #expect(submenu.items[1].keyEquivalent == "6")
-            #expect(!submenu.items[1].isEnabled) // Repeat last selection disabled until a capture completes.
+            #expect(submenu.items[1].keyEquivalent == "2")
+            #expect(submenu.items[1].keyEquivalentModifierMask == [.command, .shift])
+            #expect(submenu.items[1].isEnabled)
+            #expect(submenu.items[2].keyEquivalent == "6")
+            #expect(!submenu.items[2].isEnabled) // Repeat last selection disabled until a capture completes.
 
             // Main menu exposes a standard Edit menu so VisionKit Live Text & inline text fields support ⌘C / ⌘A.
             let mainMenu = menu.makeMainMenu()
@@ -810,11 +827,923 @@ struct ShotTests {
         }
     }
 
+    // MARK: - Screen Recording Core, Pause/Resume Timing & Media Export
+
+    @Test func recordingTimeMapperExcisesPausesAndAlignsRecordingGeometry() throws {
+        var mapper = ShotRecordingTimeMapper()
+        let t: (Double) -> CMTime = { CMTime(seconds: $0, preferredTimescale: 1_000) }
+
+        // Audio arriving before the first video frame is dropped; pause before frame 0 adds no offset.
+        let earlyAudio = mapper.map(rawPTS: t(9.9), stream: .systemAudio)
+        #expect(earlyAudio == nil)
+        mapper.pause(at: t(9.95))
+        mapper.resume(at: t(10.0))
+
+        // First video frame anchors timeline to 0.0s.
+        let frame0 = mapper.map(rawPTS: t(10.0), stream: .video)
+        #expect(frame0?.seconds == 0.0)
+        let frame1Raw = mapper.map(rawPTS: t(10.5), stream: .video)
+        let frame1 = try #require(frame1Raw)
+        #expect(abs(frame1.seconds - 0.5) < 0.001)
+        let audio1Raw = mapper.map(rawPTS: t(10.52), stream: .systemAudio)
+        let audio1 = try #require(audio1Raw)
+        #expect(abs(audio1.seconds - 0.52) < 0.001)
+
+        // Pause for 5.0s: samples during pause are dropped; resumed video/audio shift cleanly by -5.0s.
+        mapper.pause(at: t(10.6))
+        let pausedVideo = mapper.map(rawPTS: t(12.0), stream: .video)
+        let pausedAudio = mapper.map(rawPTS: t(12.0), stream: .systemAudio)
+        #expect(pausedVideo == nil)
+        #expect(pausedAudio == nil)
+        mapper.resume(at: t(15.6))
+
+        let resumedVideoRaw = mapper.map(rawPTS: t(15.7), stream: .video)
+        let resumedAudioRaw = mapper.map(rawPTS: t(15.7), stream: .systemAudio)
+        let resumedVideo = try #require(resumedVideoRaw)
+        let resumedAudio = try #require(resumedAudioRaw)
+        #expect(abs(resumedVideo.seconds - 0.7) < 0.001)
+        #expect(abs(resumedAudio.seconds - 0.7) < 0.001)
+
+        // Second pause for 2.5s accumulates totalPausedDuration = 7.5s; non-monotonic samples are dropped.
+        mapper.pause(at: t(16.0))
+        mapper.resume(at: t(18.5))
+        let staleFrame = mapper.map(rawPTS: t(18.0), stream: .video)
+        #expect(staleFrame == nil) // Stale pre-resume frame maps to 0.5 <= 0.7.
+        let secondResumeRaw = mapper.map(rawPTS: t(18.6), stream: .video, sampleDuration: t(0.033))
+        let secondResume = try #require(secondResumeRaw)
+        #expect(abs(secondResume.seconds - 1.1) < 0.001)
+        #expect(abs(mapper.recordedDuration - 1.133) < 0.01)
+
+        // Display-local sourceRect mapping & encoder dimension alignment (even + 4096 H.264 cap vs HEVC).
+        let secondaryDisplay = CGRect(x: 1440, y: -300, width: 1920, height: 1080)
+        let region = CGRect(x: 1540, y: 580, width: 200, height: 100)
+        #expect(ShotRecordingEngine.displayLocalSourceRect(screenRect: region, displayFrame: secondaryDisplay) == CGRect(x: 100, y: 100, width: 200, height: 100))
+
+        let h264Studio5K = ShotRecordingEngine.alignedVideoDimensions(logicalSize: CGSize(width: 2560, height: 1440), scaleFactor: 2.0, codec: .h264)
+        #expect(h264Studio5K.width == 4096 && h264Studio5K.height == 2304)
+        let hevcStudio5K = ShotRecordingEngine.alignedVideoDimensions(logicalSize: CGSize(width: 2560, height: 1440), scaleFactor: 2.0, codec: .hevc)
+        #expect(hevcStudio5K.width == 5120 && hevcStudio5K.height == 2880)
+        let oddRegion = ShotRecordingEngine.alignedVideoDimensions(logicalSize: CGSize(width: 101, height: 75), scaleFactor: 1.0, codec: .h264)
+        #expect(oddRegion.width % 2 == 0 && oddRegion.height % 2 == 0)
+    }
+
+    @Test func mediaExporterTrimsMP4AndExportsScaledAnimatedGIF() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveRecordingExportTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sourceURL = tempDir.appending(path: "source.mp4")
+        try await synthesizeTestMP4(at: sourceURL, width: 640, height: 360, fps: 30, durationSeconds: 1.0)
+
+        // 1) Trim [0.2s, 0.8s] to MP4 and verify trimmed duration ~0.6s.
+        let trimmedMP4URL = tempDir.appending(path: "trimmed.mp4")
+        _ = try await ShotMediaExporter.exportMP4(
+            sourceURL: sourceURL,
+            trimRange: 0.2...0.8,
+            codec: .h264,
+            to: trimmedMP4URL
+        )
+        let trimmedDuration = try await AVURLAsset(url: trimmedMP4URL).load(.duration).seconds
+        #expect(trimmedDuration >= 0.48 && trimmedDuration <= 0.72)
+
+        // 2) Export [0.2s, 0.8s] to animated GIF scaled to 320px width and verify header, frame count, and size.
+        let gifURL = tempDir.appending(path: "clip.gif")
+        _ = try await ShotMediaExporter.exportGIF(
+            sourceURL: sourceURL,
+            trimRange: 0.2...0.8,
+            fps: 12,
+            maxWidth: 320,
+            to: gifURL
+        )
+        let gifData = try Data(contentsOf: gifURL)
+        let gifHeader = String(decoding: gifData.prefix(6), as: UTF8.self)
+        #expect(gifHeader == "GIF89a" || gifHeader == "GIF87a")
+        let gifSource = try #require(CGImageSourceCreateWithURL(gifURL as CFURL, nil))
+        let gifFrames = CGImageSourceGetCount(gifSource)
+        #expect(gifFrames >= 5)
+        let gifProps = try #require(CGImageSourceCopyProperties(gifSource, nil) as? [CFString: Any])
+        let gifDict = try #require(gifProps[kCGImagePropertyGIFDictionary] as? [CFString: Any])
+        #expect((gifDict[kCGImagePropertyGIFLoopCount] as? Int) == 0)
+        let firstGIFFrame = try #require(CGImageSourceCreateImageAtIndex(gifSource, 0, nil))
+        #expect(firstGIFFrame.width == 320)
+        #expect(firstGIFFrame.height == 180)
+
+        // 3) Thumbnail, filmstrip, and collision-safe save filename.
+        let thumb = await ShotMediaExporter.generateThumbnail(for: sourceURL, at: 0.3)
+        #expect(thumb != nil)
+        let filmstrip = await ShotMediaExporter.generateFilmstrip(for: sourceURL, count: 4, targetHeight: 48)
+        #expect(filmstrip.count == 4)
+
+        let fixedDate = Date(timeIntervalSince1970: 1_765_000_000)
+        let saved1 = try ShotMediaExporter.saveMedia(from: gifURL, format: .gif, to: tempDir, date: fixedDate)
+        let saved2 = try ShotMediaExporter.saveMedia(from: gifURL, format: .gif, to: tempDir, date: fixedDate)
+        #expect(saved1.lastPathComponent.hasPrefix("SoftLive Recording "))
+        #expect(saved2.lastPathComponent.contains("(2).gif"))
+    }
+
+    @Test func recordingPreferencesPersistRoundTrip() throws {
+        let suite = "dev.softlive.ShotRecordingPrefsTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let prefs = Preferences(defaults: defaults)
+        #expect(prefs.shotRecordFormat == .mp4)
+        #expect(prefs.shotRecordCodec == .h264)
+        #expect(prefs.shotRecordFPS == .fps30)
+        #expect(prefs.shotRecordGIFFPS == .fps15)
+        #expect(prefs.shotRecordGIFScale == .standard720)
+        #expect(prefs.shotRecordSystemAudio)
+        #expect(!prefs.shotRecordMicrophone)
+        #expect(!prefs.shotRecordClickHighlight)
+        #expect(!prefs.shotRecordKeystrokes)
+        #expect(!prefs.shotRecordHideDesktopIcons)
+
+        prefs.shotRecordFormat = .gif
+        prefs.shotRecordCodec = .hevc
+        prefs.shotRecordFPS = .fps60
+        prefs.shotRecordGIFFPS = .fps24
+        prefs.shotRecordGIFScale = .compact480
+        prefs.shotRecordSystemAudio = false
+        prefs.shotRecordMicrophone = true
+        prefs.shotRecordClickHighlight = true
+        prefs.shotRecordKeystrokes = true
+        prefs.shotRecordHideDesktopIcons = true
+
+        let reloaded = Preferences(defaults: defaults)
+        #expect(reloaded.shotRecordFormat == .gif)
+        #expect(reloaded.shotRecordCodec == .hevc)
+        #expect(reloaded.shotRecordFPS == .fps60)
+        #expect(reloaded.shotRecordGIFFPS == .fps24)
+        #expect(reloaded.shotRecordGIFScale == .compact480)
+        #expect(!reloaded.shotRecordSystemAudio)
+        #expect(reloaded.shotRecordMicrophone)
+        #expect(reloaded.shotRecordClickHighlight)
+        #expect(reloaded.shotRecordKeystrokes)
+        #expect(reloaded.shotRecordHideDesktopIcons)
+
+        let controller = ShotController(preferences: reloaded)
+        #expect(controller.activeRecordingOptions == ShotRecordingOptions(
+            format: .gif,
+            codec: .hevc,
+            fps: .fps60,
+            gifFPS: .fps24,
+            gifScale: .compact480,
+            includeSystemAudio: false,
+            includeMicrophone: true,
+            showClickHighlight: true,
+            showKeystrokes: true,
+            hideDesktopIcons: true
+        ))
+
+        // Corrupt raw UserDefaults values fall back cleanly to safe defaults on load.
+        defaults.set("avi", forKey: "shotRecordFormat")
+        defaults.set("vp9", forKey: "shotRecordCodec")
+        defaults.set(144, forKey: "shotRecordFPS")
+        defaults.set(99, forKey: "shotRecordGIFFPS")
+        defaults.set("8k", forKey: "shotRecordGIFScale")
+        let fallback = Preferences(defaults: defaults)
+        #expect(fallback.shotRecordFormat == .mp4)
+        #expect(fallback.shotRecordCodec == .h264)
+        #expect(fallback.shotRecordFPS == .fps30)
+        #expect(fallback.shotRecordGIFFPS == .fps15)
+        #expect(fallback.shotRecordGIFScale == .standard720)
+    }
+
+    @Test func appMenuReflectsLiveRecordingStatesBilinguallyAndDisablesScreenshotItems() throws {
+        let suite = "dev.softlive.ShotMenuRecordingTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        try withRestoredLanguage {
+            try withRestoredShortcuts {
+                ShotShortcuts.resetToDefaults()
+
+                let prefs = Preferences(defaults: defaults)
+                let shot = ShotController(preferences: prefs)
+                defer { shot.cancelRecording() }
+
+                // Seed `lastSelection` so `repeatItem` is enabled whenever screenshots are permitted.
+                let base = try makeQuadrantImage(width: 40, height: 40)
+                shot.completeInteractiveCapture(
+                    image: base,
+                    scaleFactor: 2.0,
+                    selection: ShotSelection(rect: CGRect(x: 10, y: 10, width: 40, height: 40), displayID: 1),
+                    beautify: ShotBeautifyConfig()
+                )
+                #expect(shot.lastSelection != nil)
+
+                let menu = AppMenu(model: PlaybackModel(sources: []), preferences: prefs, shotController: shot)
+
+                let shotItems: (ShotRecordingState, AppLanguage) throws -> (area: NSMenuItem, record: NSMenuItem, repeatItem: NSMenuItem, submenu: NSMenu) = { state, language in
+                    prefs.language = language
+                    shot.setRecordingStateForTesting(state)
+                    menu.menuNeedsUpdate(menu.menu)
+                    let shotParent = try #require(menu.menu.items.first { $0.title == "Shot" })
+                    let submenu = try #require(shotParent.submenu)
+                    #expect(submenu.items.count == 3)
+                    return (submenu.items[0], submenu.items[1], submenu.items[2], submenu)
+                }
+
+                let cases: [(ShotRecordingState, String, String, NSControl.StateValue, Bool, Bool)] = [
+                    (.idle, "屏幕录制", "Screen Recording", .off, true, true),
+                    (.preparing, "取消录屏准备", "Cancel Recording Prep", .on, true, true),
+                    (.recording(startedAt: Date(), elapsedBeforePause: 1.5), "停止录制", "Stop Recording", .on, true, false),
+                    (.paused(elapsed: 4.2), "停止录制", "Stop Recording", .on, true, false),
+                    (.finalizing, "正在处理录屏…", "Finalizing Recording…", .off, false, false),
+                ]
+
+                for (state, zhTitle, enTitle, expectedState, recordEnabled, screenshotEnabled) in cases {
+                    let zh = try shotItems(state, .zhHans)
+                    #expect(zh.record.title == zhTitle)
+                    #expect(zh.record.state == expectedState)
+                    #expect(zh.record.isEnabled == recordEnabled)
+                    #expect(zh.record.keyEquivalent == "2")
+                    #expect(zh.record.keyEquivalentModifierMask == [.command, .shift])
+                    #expect(zh.area.isEnabled == screenshotEnabled)
+                    #expect(zh.repeatItem.isEnabled == screenshotEnabled)
+
+                    let en = try shotItems(state, .en)
+                    #expect(en.record.title == enTitle)
+                    #expect(en.record.state == expectedState)
+                    #expect(en.record.isEnabled == recordEnabled)
+                    #expect(en.area.isEnabled == screenshotEnabled)
+                    #expect(en.repeatItem.isEnabled == screenshotEnabled)
+                }
+
+                // Triggering `recordItem` while `.preparing` cancels recording preparation cleanly.
+                var dismissedPrep = 0
+                shot.onDismissRecordingPrep = { dismissedPrep += 1 }
+                let prep = try shotItems(.preparing, .en)
+                prep.submenu.performActionForItem(at: 1)
+                #expect(shot.recordingState == .idle)
+                #expect(dismissedPrep == 1)
+            }
+        }
+    }
+
+    @Test func recordingModelsClampRangesHandleClockSkewAndFormatDurations() {
+        // ShotRecordingState flags & elapsed(at:) including negative clock skew.
+        let t0 = Date(timeIntervalSince1970: 1_765_000_000)
+        #expect(!ShotRecordingState.idle.isActiveSession && !ShotRecordingState.idle.isRecording && !ShotRecordingState.idle.isPaused)
+        #expect(!ShotRecordingState.preparing.isActiveSession && !ShotRecordingState.preparing.isRecording)
+        #expect(ShotRecordingState.finalizing.isActiveSession && !ShotRecordingState.finalizing.isRecording && !ShotRecordingState.finalizing.isPaused)
+        #expect(ShotRecordingState.idle.elapsed(at: t0) == 0)
+        #expect(ShotRecordingState.preparing.elapsed(at: t0) == 0)
+        #expect(ShotRecordingState.finalizing.elapsed(at: t0) == 0)
+
+        let recording = ShotRecordingState.recording(startedAt: t0, elapsedBeforePause: 3.5)
+        #expect(recording.isActiveSession && recording.isRecording && !recording.isPaused)
+        #expect(abs(recording.elapsed(at: t0.addingTimeInterval(2.25)) - 5.75) < 0.0001)
+        #expect(abs(recording.elapsed(at: t0.addingTimeInterval(-10.0)) - 3.5) < 0.0001)
+        let negRecording = ShotRecordingState.recording(startedAt: t0, elapsedBeforePause: -2.0)
+        #expect(negRecording.elapsed(at: t0.addingTimeInterval(-5.0)) == 0)
+
+        let paused = ShotRecordingState.paused(elapsed: 7.2)
+        #expect(paused.isActiveSession && !paused.isRecording && paused.isPaused)
+        #expect(paused.elapsed(at: t0) == 7.2)
+        #expect(ShotRecordingState.paused(elapsed: -3.0).elapsed(at: t0) == 0)
+
+        // ShotRecordingDocument init clamping & derived geometry.
+        let dummyURL = URL(filePath: "/tmp/dummy-recording.mp4")
+        let negativeDur = ShotRecordingDocument(
+            sourceVideoURL: dummyURL,
+            format: .mp4,
+            duration: -4.0,
+            pixelSize: CGSize(width: 800, height: 600),
+            scaleFactor: 0.25,
+            trimStart: 3.0,
+            trimEnd: 1.0
+        )
+        #expect(negativeDur.duration == 0)
+        #expect(negativeDur.trimStart == 0)
+        #expect(negativeDur.trimEnd == 0)
+        #expect(negativeDur.trimmedDuration == 0)
+        #expect(negativeDur.scaleFactor == 1)
+        #expect(negativeDur.logicalSize == CGSize(width: 800, height: 600))
+        #expect(negativeDur.exportedURL == dummyURL)
+
+        let clampedRanges = ShotRecordingDocument(
+            sourceVideoURL: dummyURL,
+            format: .gif,
+            duration: 5.0,
+            pixelSize: CGSize(width: 1920, height: 1080),
+            scaleFactor: 2.0,
+            trimStart: 8.0,
+            trimEnd: 2.0
+        )
+        #expect(clampedRanges.trimStart == 5.0)
+        #expect(clampedRanges.trimEnd == 5.0)
+        #expect(clampedRanges.trimmedDuration == 0)
+        #expect(clampedRanges.logicalSize == CGSize(width: 960, height: 540))
+
+        let invertedBounds = ShotRecordingDocument(
+            sourceVideoURL: dummyURL,
+            format: .mp4,
+            duration: 10.0,
+            pixelSize: CGSize(width: 1280, height: 720),
+            scaleFactor: 2.0,
+            trimStart: 4.0,
+            trimEnd: 2.0
+        )
+        #expect(invertedBounds.trimStart == 4.0)
+        #expect(invertedBounds.trimEnd == 4.0)
+        #expect(invertedBounds.revision == 0)
+        invertedBounds.markUpdated()
+        #expect(invertedBounds.revision == 1)
+
+        // ShotRecordingTarget displayID & screenRect.
+        let win = ShotWindowCandidate(windowID: 42, frame: CGRect(x: 10, y: 20, width: 300, height: 200), title: "T", appName: "A", ownerPID: 1, windowLayer: 0)
+        let regionTarget = ShotRecordingTarget.region(rect: CGRect(x: 5, y: 6, width: 100, height: 80), displayID: 7)
+        let windowTarget = ShotRecordingTarget.window(candidate: win, displayID: 8)
+        let displayTarget = ShotRecordingTarget.display(displayID: 9, frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        #expect(regionTarget.displayID == 7 && regionTarget.screenRect == CGRect(x: 5, y: 6, width: 100, height: 80))
+        #expect(windowTarget.displayID == 8 && windowTarget.screenRect == win.frame)
+        #expect(displayTarget.displayID == 9 && displayTarget.screenRect == CGRect(x: 0, y: 0, width: 1440, height: 900))
+
+        // ShotRecordingFormatters.formatDuration edge cases.
+        #expect(ShotRecordingFormatters.formatDuration(-5.2, includeTenths: false) == "00:00")
+        #expect(ShotRecordingFormatters.formatDuration(-5.2, includeTenths: true) == "00:00.0")
+        #expect(ShotRecordingFormatters.formatDuration(0, includeTenths: false) == "00:00")
+        #expect(ShotRecordingFormatters.formatDuration(0, includeTenths: true) == "00:00.0")
+        #expect(ShotRecordingFormatters.formatDuration(59.96, includeTenths: false) == "00:59")
+        #expect(ShotRecordingFormatters.formatDuration(59.96, includeTenths: true) == "01:00.0")
+        #expect(ShotRecordingFormatters.formatDuration(125.4, includeTenths: false) == "02:05")
+        #expect(ShotRecordingFormatters.formatDuration(125.4, includeTenths: true) == "02:05.4")
+        #expect(ShotRecordingFormatters.formatDuration(3661.0, includeTenths: false) == "61:01")
+    }
+
+    @Test func recordingTimeMapperAndEngineHandleEdgeCases() throws {
+        var mapper = ShotRecordingTimeMapper()
+        let t: (Double) -> CMTime = { CMTime(seconds: $0, preferredTimescale: 1_000) }
+
+        // Invalid/indefinite times and pre-anchor microphone/tail calls are rejected.
+        let invalidVideo = mapper.map(rawPTS: .invalid, stream: .video)
+        let indefiniteVideo = mapper.map(rawPTS: .indefinite, stream: .video)
+        let infiniteVideo = mapper.map(rawPTS: .positiveInfinity, stream: .video)
+        let earlyMic = mapper.map(rawPTS: t(9.5), stream: .microphone)
+        let earlyTail = mapper.recordVideoTail(at: t(0.5))
+        #expect(invalidVideo == nil)
+        #expect(indefiniteVideo == nil)
+        #expect(infiniteVideo == nil)
+        #expect(earlyMic == nil)
+        #expect(!earlyTail)
+
+        // Spurious resume while not paused is a no-op.
+        mapper.resume(at: t(10.0))
+        #expect(mapper.totalPausedDuration == .zero)
+
+        // Anchor timeline at 10.0s.
+        let anchorVideo = mapper.map(rawPTS: t(10.0), stream: .video)
+        #expect(anchorVideo == .zero)
+        #expect(mapper.lastVideoPTS == .zero)
+
+        // Audio arriving with rawPTS < startTime is dropped; duplicate equal PTS on same stream is dropped.
+        let earlySys = mapper.map(rawPTS: t(9.99), stream: .systemAudio)
+        let earlyMicPost = mapper.map(rawPTS: t(9.99), stream: .microphone)
+        let dupVideo = mapper.map(rawPTS: t(10.0), stream: .video)
+        #expect(earlySys == nil)
+        #expect(earlyMicPost == nil)
+        #expect(dupVideo == nil)
+
+        // Independent microphone vs systemAudio streams accept identical mapped timestamps independently.
+        let sysARaw = mapper.map(rawPTS: t(10.2), stream: .systemAudio)
+        let micARaw = mapper.map(rawPTS: t(10.2), stream: .microphone)
+        let sysA = try #require(sysARaw)
+        let micA = try #require(micARaw)
+        #expect(abs(sysA.seconds - 0.2) < 0.001)
+        #expect(abs(micA.seconds - 0.2) < 0.001)
+        let dupMic = mapper.map(rawPTS: t(10.2), stream: .microphone)
+        #expect(dupMic == nil) // duplicate equal PTS dropped
+        let micBRaw = mapper.map(rawPTS: t(10.35), stream: .microphone)
+        let micB = try #require(micBRaw)
+        #expect(abs(micB.seconds - 0.35) < 0.001)
+        let invalidMic = mapper.map(rawPTS: .invalid, stream: .microphone)
+        #expect(invalidMic == nil)
+
+        // Double pause preserves the first pause timestamp; paused tail/samples are rejected.
+        mapper.pause(at: t(11.0))
+        mapper.pause(at: t(12.5))
+        #expect(mapper.isPaused)
+        let pausedMic = mapper.map(rawPTS: t(12.6), stream: .microphone)
+        let pausedTail = mapper.recordVideoTail(at: t(2.0))
+        #expect(pausedMic == nil)
+        #expect(!pausedTail)
+        mapper.resume(at: t(14.0))
+        #expect(abs(mapper.totalPausedDuration.seconds - 3.0) < 0.001) // 14.0 - 11.0, not 14.0 - 12.5
+
+        // Negative pause delta (resume < pause) adds zero pause duration.
+        mapper.pause(at: t(15.0))
+        mapper.resume(at: t(14.5))
+        #expect(abs(mapper.totalPausedDuration.seconds - 3.0) < 0.001)
+
+        // recordVideoTail advances video PTS and recordedDuration only for valid strictly-greater timestamps.
+        let invalidTail = mapper.recordVideoTail(at: .invalid)
+        let indefiniteTail = mapper.recordVideoTail(at: .indefinite)
+        let staleTail = mapper.recordVideoTail(at: .zero)
+        let validTail = mapper.recordVideoTail(at: t(1.25))
+        let dupTail = mapper.recordVideoTail(at: t(1.25))
+        #expect(!invalidTail)
+        #expect(!indefiniteTail)
+        #expect(!staleTail)
+        #expect(validTail)
+        #expect(!dupTail)
+        #expect(abs((mapper.lastVideoPTS?.seconds ?? -1) - 1.25) < 0.001)
+        #expect(abs(mapper.recordedDuration - 1.25) < 0.001)
+
+        // displayLocalSourceRect: overhanging clipped vs completely off-display -> .zero.
+        let display = CGRect(x: 100, y: 50, width: 1000, height: 600)
+        let overhang = ShotRecordingEngine.displayLocalSourceRect(
+            screenRect: CGRect(x: 50, y: 550, width: 200, height: 200),
+            displayFrame: display
+        )
+        // Clipped to x: 100..<250 (width 150), y: 550..<650 (top edge of display, local y = 0, height 100).
+        #expect(overhang == CGRect(x: 0, y: 0, width: 150, height: 100))
+        let offDisplay = ShotRecordingEngine.displayLocalSourceRect(
+            screenRect: CGRect(x: 2000, y: 2000, width: 200, height: 150),
+            displayFrame: display
+        )
+        #expect(offDisplay == .zero)
+
+        // alignedVideoDimensions: zero/tiny -> (2, 2), sub-1 scaleFactor clamped, portrait >7680px HEVC cap.
+        #expect(ShotRecordingEngine.alignedVideoDimensions(logicalSize: .zero, scaleFactor: 2.0, codec: .h264) == (2, 2))
+        #expect(ShotRecordingEngine.alignedVideoDimensions(logicalSize: CGSize(width: 0.5, height: 0.5), scaleFactor: 0.1, codec: .hevc) == (2, 2))
+        let tallHEVC = ShotRecordingEngine.alignedVideoDimensions(logicalSize: CGSize(width: 1200, height: 4500), scaleFactor: 2.0, codec: .hevc)
+        #expect(tallHEVC.height == 7680)
+        #expect(tallHEVC.width % 2 == 0 && tallHEVC.height % 2 == 0)
+        #expect(tallHEVC.width == 2048)
+    }
+
+    @Test func mediaExporterEnforcesTempSafetyPruningMP4SelfOverwriteAndStreamingGIF() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveExporterSafetyTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let siblingPrefixDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveRecordings2", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: siblingPrefixDir, withIntermediateDirectories: true)
+        let siblingVictim = siblingPrefixDir.appending(path: "victim-\(UUID().uuidString).mp4")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            try? FileManager.default.removeItem(at: siblingVictim)
+            if (try? FileManager.default.contentsOfDirectory(atPath: siblingPrefixDir.path(percentEncoded: false)))?.isEmpty == true {
+                try? FileManager.default.removeItem(at: siblingPrefixDir)
+            }
+        }
+
+        // 1) `removeFileIfTemporary` refuses outside paths & sibling prefix `SoftLiveRecordings2/`, but deletes inside `SoftLiveRecordings/`.
+        let outsideFile = tempDir.appending(path: "keep.mp4")
+        try Data("keep".utf8).write(to: outsideFile)
+        try Data("sibling".utf8).write(to: siblingVictim)
+        ShotMediaExporter.removeFileIfTemporary(outsideFile)
+        ShotMediaExporter.removeFileIfTemporary(siblingVictim)
+        #expect(FileManager.default.fileExists(atPath: outsideFile.path(percentEncoded: false)))
+        #expect(FileManager.default.fileExists(atPath: siblingVictim.path(percentEncoded: false)))
+
+        let realTempFile = ShotMediaExporter.makeTempURL(prefix: "safety-test", format: .mp4)
+        defer { ShotMediaExporter.removeFileIfTemporary(realTempFile) }
+        try Data("temp".utf8).write(to: realTempFile)
+        #expect(FileManager.default.fileExists(atPath: realTempFile.path(percentEncoded: false)))
+        ShotMediaExporter.removeFileIfTemporary(realTempFile)
+        #expect(!FileManager.default.fileExists(atPath: realTempFile.path(percentEncoded: false)))
+
+        // 2) `pruneTempDirectory` protects active URLs (even >24h), evicts >24h unprotected, and enforces 12-file combined budget.
+        let pruneDir = tempDir.appending(path: "prune", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: pruneDir, withIntermediateDirectories: true)
+        let now = Date(timeIntervalSince1970: 1_765_100_000)
+
+        func makePruneFile(_ name: String, ageSeconds: TimeInterval) throws -> URL {
+            let url = pruneDir.appending(path: name)
+            try Data("x".utf8).write(to: url)
+            try FileManager.default.setAttributes(
+                [.modificationDate: now.addingTimeInterval(-ageSeconds)],
+                ofItemAtPath: url.path(percentEncoded: false)
+            )
+            return url
+        }
+
+        let protectedOld = try makePruneFile("protected-old.mp4", ageSeconds: 48 * 3600)
+        let protectedFresh = try makePruneFile("protected-fresh.mp4", ageSeconds: 60)
+        let expired1 = try makePruneFile("expired-1.mp4", ageSeconds: 26 * 3600)
+        let expired2 = try makePruneFile("expired-2.mp4", ageSeconds: 30 * 3600)
+        var freshFiles: [URL] = []
+        for idx in 1...12 {
+            // idx 1 is newest (1 min ago), idx 12 is oldest fresh (12 mins ago).
+            freshFiles.append(try makePruneFile("fresh-\(idx).mp4", ageSeconds: Double(idx) * 60))
+        }
+
+        ShotMediaExporter.pruneTempDirectory(keeping: [protectedOld, protectedFresh], now: now, directory: pruneDir)
+        let fm = FileManager.default
+        #expect(fm.fileExists(atPath: protectedOld.path(percentEncoded: false)))
+        #expect(fm.fileExists(atPath: protectedFresh.path(percentEncoded: false)))
+        #expect(!fm.fileExists(atPath: expired1.path(percentEncoded: false)))
+        #expect(!fm.fileExists(atPath: expired2.path(percentEncoded: false)))
+        for idx in 0..<10 {
+            #expect(fm.fileExists(atPath: freshFiles[idx].path(percentEncoded: false)))
+        }
+        #expect(!fm.fileExists(atPath: freshFiles[10].path(percentEncoded: false)))
+        #expect(!fm.fileExists(atPath: freshFiles[11].path(percentEncoded: false)))
+        #expect(try fm.contentsOfDirectory(at: pruneDir, includingPropertiesForKeys: nil).count == 12)
+
+        // 3) `exportMP4`: same-file self-overwrite (lossless & trimmed atomic replace) + out-of-bounds trim clamping.
+        let sourceURL = tempDir.appending(path: "source.mp4")
+        try await synthesizeTestMP4(at: sourceURL, width: 640, height: 360, fps: 30, durationSeconds: 1.0)
+
+        let sameUntrimmed = tempDir.appending(path: "same-untrimmed.mp4")
+        try fm.copyItem(at: sourceURL, to: sameUntrimmed)
+        _ = try await ShotMediaExporter.exportMP4(sourceURL: sameUntrimmed, trimRange: nil, codec: .h264, to: sameUntrimmed)
+        let sameUntrimmedDur = try await AVURLAsset(url: sameUntrimmed).load(.duration).seconds
+        #expect(sameUntrimmedDur >= 0.85 && sameUntrimmedDur <= 1.15)
+
+        let sameTrimmedDir = tempDir.appending(path: "same-trimmed", directoryHint: .isDirectory)
+        try fm.createDirectory(at: sameTrimmedDir, withIntermediateDirectories: true)
+        let sameTrimmed = sameTrimmedDir.appending(path: "clip.mp4")
+        try fm.copyItem(at: sourceURL, to: sameTrimmed)
+        _ = try await ShotMediaExporter.exportMP4(sourceURL: sameTrimmed, trimRange: 0.2...0.7, codec: .h264, to: sameTrimmed)
+        let sameTrimmedDur = try await AVURLAsset(url: sameTrimmed).load(.duration).seconds
+        #expect(sameTrimmedDur >= 0.38 && sameTrimmedDur <= 0.62)
+        // Atomic sibling temp file must not linger after replace.
+        let sameTrimmedFiles = try fm.contentsOfDirectory(at: sameTrimmedDir, includingPropertiesForKeys: nil)
+        #expect(sameTrimmedFiles.map(\.lastPathComponent) == ["clip.mp4"])
+
+        let clampedMP4 = tempDir.appending(path: "clamped.mp4")
+        _ = try await ShotMediaExporter.exportMP4(sourceURL: sourceURL, trimRange: -2.0...99.0, codec: .h264, to: clampedMP4)
+        let clampedDur = try await AVURLAsset(url: clampedMP4).load(.duration).seconds
+        #expect(clampedDur >= 0.85 && clampedDur <= 1.15)
+
+        let hevcMP4 = tempDir.appending(path: "transcoded-hevc.mp4")
+        _ = try await ShotMediaExporter.exportMP4(sourceURL: sourceURL, trimRange: nil, codec: .hevc, to: hevcMP4)
+        let hevcTrack = try #require(try await AVURLAsset(url: hevcMP4).loadTracks(withMediaType: .video).first)
+        let hevcDesc = try #require(try await hevcTrack.load(.formatDescriptions).first)
+        #expect(CMFormatDescriptionGetMediaSubType(hevcDesc) == kCMVideoCodecType_HEVC)
+
+        // 4) Streaming `exportGIF`: loopCount == 0, per-frame local color tables (enabled by HasGlobalColorMap = false),
+        //    per-frame unclamped delay, `maxWidth: nil` / oversized `maxWidth` no-upscaling, and `CancellationError` cleanup.
+        let nativeGIF = tempDir.appending(path: "native.gif")
+        _ = try await ShotMediaExporter.exportGIF(
+            sourceURL: sourceURL,
+            trimRange: 0.1...0.6,
+            fps: 12,
+            maxWidth: nil,
+            to: nativeGIF
+        )
+        let gifSource = try #require(CGImageSourceCreateWithURL(nativeGIF as CFURL, nil))
+        let gifFileProps = try #require(CGImageSourceCopyProperties(gifSource, nil) as? [CFString: Any])
+        let gifFileDict = try #require(gifFileProps[kCGImagePropertyGIFDictionary] as? [CFString: Any])
+        #expect((gifFileDict[kCGImagePropertyGIFLoopCount] as? Int) == 0)
+        // ImageIO places frame 0's palette in the GIF89a header GCT (reporting HasGlobalColorMap = 1) and emits
+        // per-frame Local Color Tables (Image Descriptor packed bit 0x80) on subsequent frames only when
+        // `kCGImagePropertyGIFHasGlobalColorMap: false` is set.
+        let rawGIF = try Data(contentsOf: nativeGIF)
+        let frameLCTFlags = gifFrameLocalColorTableFlags(in: rawGIF)
+        #expect(frameLCTFlags.count >= 2)
+        #expect(frameLCTFlags.dropFirst().contains(true))
+        let frame0Props = try #require(CGImageSourceCopyPropertiesAtIndex(gifSource, 0, nil) as? [CFString: Any])
+        let frame0GIF = try #require(frame0Props[kCGImagePropertyGIFDictionary] as? [CFString: Any])
+        let frame0Delay = try #require(frame0GIF[kCGImagePropertyGIFUnclampedDelayTime] as? Double)
+        #expect(abs(frame0Delay - (1.0 / 12.0)) < 0.015)
+        let nativeFrame = try #require(CGImageSourceCreateImageAtIndex(gifSource, 0, nil))
+        #expect(nativeFrame.width == 640 && nativeFrame.height == 360)
+
+        let noUpscaleGIF = tempDir.appending(path: "no-upscale.gif")
+        _ = try await ShotMediaExporter.exportGIF(
+            sourceURL: sourceURL,
+            trimRange: 0.1...0.4,
+            fps: 12,
+            maxWidth: 1280,
+            to: noUpscaleGIF
+        )
+        let noUpscaleSource = try #require(CGImageSourceCreateWithURL(noUpscaleGIF as CFURL, nil))
+        let noUpscaleFrame = try #require(CGImageSourceCreateImageAtIndex(noUpscaleSource, 0, nil))
+        #expect(noUpscaleFrame.width == 640 && noUpscaleFrame.height == 360)
+
+        let cancelledGIF = tempDir.appending(path: "cancelled.gif")
+        let cancelledTask = Task {
+            try await withTaskCancellationHandler {
+                try await ShotMediaExporter.exportGIF(
+                    sourceURL: sourceURL,
+                    trimRange: 0.0...1.0,
+                    fps: 24,
+                    maxWidth: 480,
+                    to: cancelledGIF
+                )
+            } onCancel: {}
+        }
+        cancelledTask.cancel()
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledTask.value
+        }
+        #expect(!fm.fileExists(atPath: cancelledGIF.path(percentEncoded: false)))
+    }
+
+    @Test func controllerUnifiedQuickAccessRecordingFlowTrimToggleCopySaveAndMutualExclusion() async throws {
+        let suite = "dev.softlive.ShotControllerRecordingTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveControllerRec-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Place source MP4 inside `SoftLiveRecordings/` so tests also prove `sourceVideoURL` is preserved when temp exports rotate.
+        let sourceURL = ShotMediaExporter.makeTempURL(prefix: "ctrl-src", format: .mp4)
+        var cleanupTempURLs: Set<URL> = [sourceURL]
+        defer { cleanupTempURLs.forEach(ShotMediaExporter.removeFileIfTemporary) }
+        try await synthesizeTestMP4(at: sourceURL, width: 320, height: 180, fps: 30, durationSeconds: 1.0)
+
+        let prefs = Preferences(defaults: defaults)
+        prefs.shotSaveDirectoryPath = tempDir.path(percentEncoded: false)
+        prefs.shotAfterCaptureAction = .overlay
+
+        let controller = ShotController(preferences: prefs)
+        defer { controller.cancelRecording() }
+
+        let baseImg = try makeQuadrantImage(width: 60, height: 40)
+        let sel = ShotSelection(rect: CGRect(x: 10, y: 10, width: 60, height: 40), displayID: 1)
+
+        func makeRecDoc() -> ShotRecordingDocument {
+            ShotRecordingDocument(
+                sourceVideoURL: sourceURL,
+                format: .mp4,
+                codec: .h264,
+                duration: 1.0,
+                pixelSize: CGSize(width: 320, height: 180),
+                scaleFactor: 2.0,
+                gifFPS: .fps12,
+                gifScale: .compact480
+            )
+        }
+
+        // 1) Mixed `.image` + `.recording` cap at `ShotController.maxQuickAccessItems == 3` & deduplication.
+        controller.completeInteractiveCapture(image: baseImg, scaleFactor: 2.0, selection: sel, beautify: ShotBeautifyConfig())
+        controller.completeInteractiveCapture(image: baseImg, scaleFactor: 2.0, selection: sel, beautify: ShotBeautifyConfig())
+        let img2ID = try #require(controller.quickAccessItems.first?.id)
+        let rec1 = makeRecDoc()
+        let rec2 = makeRecDoc()
+        controller.deliverRecording(rec1)
+        controller.deliverRecording(rec2)
+        #expect(controller.quickAccessItems.count == ShotController.maxQuickAccessItems)
+        #expect(controller.quickAccessItems.map(\.id) == [rec2.id, rec1.id, img2ID])
+
+        // Re-delivering an existing recording deduplicates and moves it to the top.
+        controller.deliverRecording(rec1)
+        #expect(controller.quickAccessItems.map(\.id) == [rec1.id, rec2.id, img2ID])
+        controller.dismissQuickAccess(id: rec2.id)
+        #expect(controller.quickAccessItems.map(\.id) == [rec1.id, img2ID])
+
+        // 2) `openTrim` / `closeTrim` & `rememberRecordingOptions`.
+        controller.openTrim(for: rec1)
+        #expect(controller.trimmingDocument?.id == rec1.id)
+        controller.closeTrim()
+        #expect(controller.trimmingDocument == nil)
+
+        let customOptions = ShotRecordingOptions(
+            format: .gif,
+            codec: .hevc,
+            fps: .fps60,
+            gifFPS: .fps24,
+            gifScale: .native,
+            includeSystemAudio: false,
+            includeMicrophone: true,
+            showClickHighlight: true,
+            showKeystrokes: true,
+            hideDesktopIcons: true
+        )
+        controller.rememberRecordingOptions(customOptions)
+        #expect(controller.activeRecordingOptions == customOptions)
+        #expect(prefs.shotRecordFormat == .gif && prefs.shotRecordCodec == .hevc && prefs.shotRecordFPS == .fps60)
+        #expect(prefs.shotRecordGIFFPS == .fps24 && prefs.shotRecordGIFScale == .native)
+        #expect(!prefs.shotRecordSystemAudio && prefs.shotRecordMicrophone && prefs.shotRecordClickHighlight && prefs.shotRecordKeystrokes && prefs.shotRecordHideDesktopIcons)
+
+        // 3) `saveRecording`, `copyRecording`, `makeDragFileURL`, `deliverRecording` preference routing.
+        let fm = FileManager.default
+        try await withRestoredPasteboardAsync {
+            let savedURL = try #require(controller.saveRecording(rec1))
+            #expect(fm.fileExists(atPath: savedURL.path(percentEncoded: false)))
+            #expect(rec1.savedURL == savedURL)
+            let revAfterSave = rec1.revision
+            #expect(revAfterSave == 1)
+
+            // `copyRecording` prefers `savedURL` when it exists on disk, and falls back to `exportedURL` when deleted.
+            controller.copyRecording(rec1)
+            let pastedSaved = (NSPasteboard.general.readObjects(forClasses: [NSURL.self]) as? [URL])?.first
+            #expect(pastedSaved?.standardizedFileURL == savedURL.standardizedFileURL)
+
+            try fm.removeItem(at: savedURL)
+            controller.copyRecording(rec1)
+            let pastedFallback = (NSPasteboard.general.readObjects(forClasses: [NSURL.self]) as? [URL])?.first
+            #expect(pastedFallback?.standardizedFileURL == rec1.exportedURL.standardizedFileURL)
+
+            // `deliverRecording` honors `.copyAndSave` (saves first so pasteboard gets saved file URL).
+            prefs.shotAfterCaptureAction = .copyAndSave
+            let recCopySave = makeRecDoc()
+            controller.deliverRecording(recCopySave)
+            let copySaveSaved = try #require(recCopySave.savedURL)
+            let pastedCopySave = (NSPasteboard.general.readObjects(forClasses: [NSURL.self]) as? [URL])?.first
+            #expect(pastedCopySave?.standardizedFileURL == copySaveSaved.standardizedFileURL)
+            prefs.shotAfterCaptureAction = .overlay
+
+            // 4) `applyTrimAndExport`: trim clamping, old temp export deletion while preserving `sourceVideoURL`, `savedURL` reset & `revision` bump.
+            let trimmedMP4 = try #require(await controller.applyTrimAndExport(
+                document: rec1,
+                trimStart: 0.2,
+                trimEnd: 0.8,
+                format: .mp4,
+                gifFPS: .fps12,
+                gifScale: .compact480
+            ))
+            cleanupTempURLs.insert(trimmedMP4)
+            #expect(trimmedMP4 != sourceURL)
+            #expect(fm.fileExists(atPath: trimmedMP4.path(percentEncoded: false)))
+            #expect(rec1.trimStart == 0.2 && rec1.trimEnd == 0.8)
+            #expect(rec1.savedURL == nil)
+            #expect(rec1.revision == revAfterSave + 1)
+            #expect(!rec1.isExporting)
+
+            // Collapsed near-end trim clamps to minSpan = min(0.1, duration) = 0.1 and deletes old temp export while preserving sourceVideoURL.
+            let clampedGIF = try #require(await controller.applyTrimAndExport(
+                document: rec1,
+                trimStart: 0.98,
+                trimEnd: 0.98,
+                format: .gif,
+                gifFPS: .fps12,
+                gifScale: .compact480
+            ))
+            cleanupTempURLs.insert(clampedGIF)
+            #expect(abs(rec1.trimStart - 0.9) < 0.001 && abs(rec1.trimEnd - 1.0) < 0.001)
+            #expect(rec1.format == .gif)
+            #expect(!fm.fileExists(atPath: trimmedMP4.path(percentEncoded: false)))
+            #expect(fm.fileExists(atPath: sourceURL.path(percentEncoded: false)))
+
+            // 5) `toggleRecordingFormat` GIF -> MP4 -> GIF round-trip + untrimmed MP4 sourceVideoURL reuse.
+            let untrimmedMP4 = try #require(await controller.applyTrimAndExport(
+                document: rec1,
+                trimStart: 0,
+                trimEnd: 1.0,
+                format: .mp4,
+                gifFPS: .fps12,
+                gifScale: .compact480
+            ))
+            #expect(untrimmedMP4 == sourceURL)
+            #expect(!fm.fileExists(atPath: clampedGIF.path(percentEncoded: false)))
+            #expect(fm.fileExists(atPath: sourceURL.path(percentEncoded: false)))
+
+            let toggledGIF = try #require(await controller.toggleRecordingFormat(rec1))
+            cleanupTempURLs.insert(toggledGIF)
+            #expect(rec1.format == .gif && rec1.exportedURL == toggledGIF)
+            #expect(fm.fileExists(atPath: toggledGIF.path(percentEncoded: false)))
+
+            let toggledBackMP4 = try #require(await controller.toggleRecordingFormat(rec1))
+            #expect(rec1.format == .mp4 && toggledBackMP4 == sourceURL)
+            #expect(!fm.fileExists(atPath: toggledGIF.path(percentEncoded: false)))
+            #expect(fm.fileExists(atPath: sourceURL.path(percentEncoded: false)))
+        }
+
+        // 6) `makeDragFileURL(for: ShotRecordingDocument)` fallback chain.
+        let missingExport = tempDir.appending(path: "missing-export.mp4")
+        let missingSource = tempDir.appending(path: "missing-source.mp4")
+        let docValidExport = ShotRecordingDocument(sourceVideoURL: sourceURL, exportedURL: sourceURL, format: .mp4, duration: 1, pixelSize: CGSize(width: 320, height: 180), scaleFactor: 1)
+        #expect(controller.makeDragFileURL(for: docValidExport) == sourceURL)
+        let docFallbackSource = ShotRecordingDocument(sourceVideoURL: sourceURL, exportedURL: missingExport, format: .gif, duration: 1, pixelSize: CGSize(width: 320, height: 180), scaleFactor: 1)
+        #expect(controller.makeDragFileURL(for: docFallbackSource) == sourceURL)
+        let docBothMissing = ShotRecordingDocument(sourceVideoURL: missingSource, exportedURL: missingExport, format: .mp4, duration: 1, pixelSize: CGSize(width: 320, height: 180), scaleFactor: 1)
+        #expect(controller.makeDragFileURL(for: docBothMissing) == nil)
+
+        // 7) Screenshot / recording mutual exclusion & safe idle/preparing state handling.
+        let freshController = ShotController(preferences: prefs) // lastSelection == nil
+        defer { freshController.cancelRecording() }
+        var prepDismissCount = 0
+        freshController.onDismissRecordingPrep = { prepDismissCount += 1 }
+
+        // Safe no-ops in `.idle`.
+        freshController.pauseRecording()
+        freshController.resumeRecording()
+        freshController.stopRecording()
+        freshController.restartRecording()
+        #expect(freshController.recordingState == .idle)
+
+        // During active recording/paused/finalizing, `startCapture()` and `repeatLastCapture()` are blocked without emitting toast.
+        for activeState: ShotRecordingState in [
+            .recording(startedAt: Date(), elapsedBeforePause: 0),
+            .paused(elapsed: 2.0),
+            .finalizing,
+        ] {
+            freshController.setRecordingStateForTesting(activeState)
+            freshController.startCapture()
+            freshController.repeatLastCapture()
+            #expect(freshController.recordingState == activeState)
+            #expect(freshController.activeToast == nil)
+        }
+
+        // During `.preparing`, `repeatLastCapture()` cancels prep first before checking `lastSelection`.
+        freshController.setRecordingStateForTesting(.preparing)
+        freshController.repeatLastCapture()
+        #expect(freshController.recordingState == .idle)
+        #expect(prepDismissCount == 1)
+        #expect(freshController.activeToast != nil)
+
+        // Pause/resume state transitions & cleanup.
+        freshController.setRecordingStateForTesting(.recording(startedAt: Date().addingTimeInterval(-1.0), elapsedBeforePause: 2.0))
+        freshController.pauseRecording()
+        #expect(freshController.recordingState.isPaused)
+        #expect(freshController.recordingElapsed >= 2.9)
+        freshController.resumeRecording()
+        #expect(freshController.recordingState.isRecording)
+        freshController.cancelRecording()
+        #expect(freshController.recordingState == .idle)
+    }
+
+    @Test func trimWindowStateClampsHandlesResetsAndGatesExportNeed() {
+        let dummyURL = URL(filePath: "/tmp/trim-state-test.mp4")
+        let mp4Doc = ShotRecordingDocument(
+            sourceVideoURL: dummyURL,
+            format: .mp4,
+            duration: 5.0,
+            pixelSize: CGSize(width: 1280, height: 720),
+            scaleFactor: 2.0,
+            gifFPS: .fps15,
+            gifScale: .standard720
+        )
+        let state = ShotTrimWindowState(document: mp4Doc)
+        defer { state.tearDown() }
+
+        #expect(!state.isTrimModified)
+        #expect(!state.needsExport(comparedTo: mp4Doc))
+        #expect(state.selectedDuration == 5.0)
+
+        // Changing GIF-only options does NOT trigger export need when format == .mp4.
+        state.gifFPS = .fps24
+        state.gifScale = .compact480
+        #expect(!state.needsExport(comparedTo: mp4Doc))
+
+        // Switching to .gif DOES trigger export need; switching back clears it.
+        state.format = .gif
+        #expect(state.needsExport(comparedTo: mp4Doc))
+        state.format = .mp4
+        #expect(!state.needsExport(comparedTo: mp4Doc))
+
+        // Handle clamping enforces 0.2s minimum span and [0, duration] bounds.
+        state.updateTrimStart(-2.0)
+        #expect(state.trimStart == 0)
+        state.updateTrimEnd(99.0)
+        #expect(state.trimEnd == 5.0)
+
+        state.updateTrimStart(4.95)
+        #expect(abs(state.trimStart - 4.8) < 0.0001)
+        #expect(state.isTrimModified)
+        #expect(state.needsExport(comparedTo: mp4Doc))
+
+        state.updateTrimEnd(1.0)
+        #expect(abs(state.trimEnd - 5.0) < 0.0001)
+
+        state.resetTrim()
+        #expect(state.trimStart == 0 && state.trimEnd == 5.0 && state.currentTime == 0)
+        #expect(!state.isTrimModified)
+        #expect(!state.needsExport(comparedTo: mp4Doc))
+
+        // When format == .gif, changing gifFPS or gifScale triggers export need.
+        let gifDoc = ShotRecordingDocument(
+            sourceVideoURL: dummyURL,
+            format: .gif,
+            duration: 5.0,
+            pixelSize: CGSize(width: 1280, height: 720),
+            scaleFactor: 2.0,
+            gifFPS: .fps15,
+            gifScale: .standard720
+        )
+        let gifState = ShotTrimWindowState(document: gifDoc)
+        defer { gifState.tearDown() }
+        #expect(!gifState.needsExport(comparedTo: gifDoc))
+        gifState.gifFPS = .fps24
+        #expect(gifState.needsExport(comparedTo: gifDoc))
+        gifState.gifFPS = .fps15
+        #expect(!gifState.needsExport(comparedTo: gifDoc))
+        gifState.gifScale = .native
+        #expect(gifState.needsExport(comparedTo: gifDoc))
+
+        // Ultra-short clip (<0.2s) clamps minSpan to duration without inverting bounds.
+        let shortDoc = ShotRecordingDocument(
+            sourceVideoURL: dummyURL,
+            format: .mp4,
+            duration: 0.1,
+            pixelSize: CGSize(width: 320, height: 180),
+            scaleFactor: 1.0
+        )
+        let shortState = ShotTrimWindowState(document: shortDoc)
+        defer { shortState.tearDown() }
+        shortState.updateTrimStart(0.08)
+        #expect(shortState.trimStart == 0 && shortState.trimEnd == 0.1)
+    }
+
     // MARK: - Helpers
 
     private func withRestoredShortcuts(_ body: () throws -> Void) rethrows {
         let ud = UserDefaults.standard
-        let keys = ["KeyboardShortcuts_shotCaptureArea", "KeyboardShortcuts_shotRepeatLast"]
+        let keys = [
+            "KeyboardShortcuts_shotCaptureArea",
+            "KeyboardShortcuts_shotRecordScreen",
+            "KeyboardShortcuts_shotRepeatLast",
+        ]
         let saved = keys.map { ud.object(forKey: $0) }
         defer {
             for (key, value) in zip(keys, saved) {
@@ -824,29 +1753,47 @@ struct ShotTests {
         try body()
     }
 
-    private func withRestoredPasteboard(_ body: () throws -> Void) rethrows {
-        let pasteboard = NSPasteboard.general
-        let savedItems: [[(NSPasteboard.PasteboardType, Data)]] = (pasteboard.pasteboardItems ?? []).map { item in
+    private func withRestoredLanguage(_ body: () throws -> Void) rethrows {
+        let savedLanguage = L10n.language
+        defer { L10n.language = savedLanguage }
+        try body()
+    }
+
+    private func snapshotPasteboard() -> [[(NSPasteboard.PasteboardType, Data)]] {
+        (NSPasteboard.general.pasteboardItems ?? []).map { item in
             item.types.compactMap { type in
                 guard let data = item.data(forType: type) else { return nil }
                 return (type, data)
             }
         }
-        defer {
-            pasteboard.clearContents()
-            let restored: [NSPasteboardItem] = savedItems.compactMap { entries in
-                guard !entries.isEmpty else { return nil }
-                let item = NSPasteboardItem()
-                for (type, data) in entries {
-                    item.setData(data, forType: type)
-                }
-                return item
+    }
+
+    private func restorePasteboard(_ savedItems: [[(NSPasteboard.PasteboardType, Data)]]) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let restored: [NSPasteboardItem] = savedItems.compactMap { entries in
+            guard !entries.isEmpty else { return nil }
+            let item = NSPasteboardItem()
+            for (type, data) in entries {
+                item.setData(data, forType: type)
             }
-            if !restored.isEmpty {
-                pasteboard.writeObjects(restored)
-            }
+            return item
         }
+        if !restored.isEmpty {
+            pasteboard.writeObjects(restored)
+        }
+    }
+
+    private func withRestoredPasteboard(_ body: () throws -> Void) rethrows {
+        let savedItems = snapshotPasteboard()
+        defer { restorePasteboard(savedItems) }
         try body()
+    }
+
+    private func withRestoredPasteboardAsync(_ body: () async throws -> Void) async rethrows {
+        let savedItems = snapshotPasteboard()
+        defer { restorePasteboard(savedItems) }
+        try await body()
     }
 
     private func makeQuadrantImage(width: Int, height: Int) throws -> CGImage {
@@ -925,5 +1872,116 @@ struct ShotTests {
         ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.6, blue: 0.9, alpha: 1))
         ctx.fill(CGRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2))
         return try #require(ctx.makeImage())
+    }
+
+    /// Parses GIF89a block framing and returns each frame's Image Descriptor Local Color Table flag (bit 7).
+    private func gifFrameLocalColorTableFlags(in data: Data) -> [Bool] {
+        guard data.count > 13 else { return [] }
+        let lsdPacked = data[10]
+        let gctSize = (lsdPacked & 0x80) != 0 ? (1 << (Int(lsdPacked & 0x07) + 1)) : 0
+        var i = 13 + gctSize * 3
+        var flags: [Bool] = []
+        while i < data.count {
+            let marker = data[i]
+            i += 1
+            if marker == 0x21 {
+                i += 1 // extension label
+                while i < data.count {
+                    let subBlockSize = Int(data[i])
+                    i += 1
+                    if subBlockSize == 0 { break }
+                    i += subBlockSize
+                }
+            } else if marker == 0x2C, i + 8 < data.count {
+                let packed = data[i + 8]
+                let hasLCT = (packed & 0x80) != 0
+                let lctColors = hasLCT ? (1 << (Int(packed & 0x07) + 1)) : 0
+                flags.append(hasLCT)
+                i += 9 + lctColors * 3 + 1 // descriptor + LCT + LZW min code size
+                while i < data.count {
+                    let subBlockSize = Int(data[i])
+                    i += 1
+                    if subBlockSize == 0 { break }
+                    i += subBlockSize
+                }
+            } else if marker == 0x3B {
+                break
+            } else {
+                break
+            }
+        }
+        return flags
+    }
+
+    private func synthesizeTestMP4(
+        at url: URL,
+        width: Int,
+        height: Int,
+        fps: Int,
+        durationSeconds: Double
+    ) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
+            ]
+        )
+        writer.add(input)
+        #expect(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+
+        let totalFrames = max(2, Int((durationSeconds * Double(fps)).rounded()))
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        for frameIndex in 0..<totalFrames {
+            while !input.isReadyForMoreMediaData && writer.status == .writing {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(writer.status == .writing)
+            var pixelBuffer: CVPixelBuffer?
+            let status = CVPixelBufferCreate(
+                kCFAllocatorDefault,
+                width,
+                height,
+                kCVPixelFormatType_32BGRA,
+                nil,
+                &pixelBuffer
+            )
+            #expect(status == kCVReturnSuccess)
+            let buffer = try #require(pixelBuffer)
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let base = CVPixelBufferGetBaseAddress(buffer),
+               let ctx = CGContext(
+                   data: base,
+                   width: width,
+                   height: height,
+                   bitsPerComponent: 8,
+                   bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                   space: colorSpace,
+                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+               )
+            {
+                let progress = CGFloat(frameIndex) / CGFloat(max(1, totalFrames - 1))
+                ctx.setFillColor(CGColor(srgbRed: progress, green: 0.35, blue: 1 - progress, alpha: 1))
+                ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+                ctx.fill(CGRect(x: progress * CGFloat(width - 40), y: CGFloat(height / 2 - 20), width: 40, height: 40))
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            let pts = CMTime(value: CMTimeValue(frameIndex), timescale: CMTimeScale(fps))
+            #expect(adaptor.append(buffer, withPresentationTime: pts))
+        }
+
+        input.markAsFinished()
+        await writer.finishWriting()
+        #expect(writer.status == .completed)
     }
 }

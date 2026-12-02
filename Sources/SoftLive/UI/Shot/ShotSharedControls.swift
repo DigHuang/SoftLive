@@ -22,14 +22,131 @@ final class ShotFirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// GPU-backed static backdrop view hosting a frozen display `CGImage` once without per-frame CPU blitting.
+final class ShotBackdropView: NSView {
+    private let image: CGImage
+    private let scaleFactor: CGFloat
+
+    init(frame: NSRect, image: CGImage, scaleFactor: CGFloat) {
+        self.image = image
+        self.scaleFactor = scaleFactor
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        needsDisplay = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        layer.contents = image
+        layer.contentsScale = scaleFactor
+        layer.contentsGravity = .resize
+        layer.magnificationFilter = .nearest
+        layer.minificationFilter = .nearest
+        layer.isOpaque = true
+    }
+}
+
 /// Shared dark frost surface tokens for Shot floating HUD pills, inline toolbars, and pinned overlays.
 enum ShotSharedPalette {
-    static let darkFrostSurface = Color(nsColor: NSColor(srgbRed: 0.085, green: 0.095, blue: 0.125, alpha: 0.92))
+    fileprivate static let darkFrostSurface = Color(nsColor: NSColor(srgbRed: 0.085, green: 0.095, blue: 0.125, alpha: 0.92))
     static let darkFrostPillNSColor = NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.84)
     static let darkFrostPillSurface = Color(nsColor: darkFrostPillNSColor)
     static let darkFrostBorder = Color.white.opacity(0.16)
     static let darkFrostBorderCGColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.18)
-    static let darkFrostDivider = Color.white.opacity(0.16)
+    fileprivate static let darkFrostDivider = Color.white.opacity(0.16)
+    static let recordCrimsonNSColor = NSColor(srgbRed: 0.88, green: 0.22, blue: 0.24, alpha: 1.0)
+    static let recordCrimson = Color(nsColor: recordCrimsonNSColor)
+}
+
+/// Compact 1 pt vertical divider shared across dark-frost Shot toolbars, docks, and recording HUD bars.
+struct ShotDarkFrostDivider: View {
+    var height: CGFloat = 16
+    var horizontalPadding: CGFloat = 3
+
+    var body: some View {
+        Rectangle()
+            .fill(ShotSharedPalette.darkFrostDivider)
+            .frame(width: 1, height: height)
+            .padding(.horizontal, horizontalPadding)
+    }
+}
+
+/// Compact icon + single-line title label shared by Shot Studio and Trim footer action buttons.
+struct ShotActionButtonLabel: View {
+    let title: String
+    let symbol: String
+
+    init(_ title: String, symbol: String) {
+        self.title = title
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 4) {
+            ShotSymbolIcon(symbol, baseSize: 11.5)
+                .frame(width: 14, height: 14, alignment: .center)
+            Text(title).lineLimit(1)
+        }
+    }
+}
+
+/// Centered click-through translucent play/pause circle badge overlaid on Shot video previews.
+struct ShotPlayBadgeOverlay: View {
+    let isPlaying: Bool
+    var diameter: CGFloat = 48
+    var symbolSize: CGFloat = 18
+    var playOffsetX: CGFloat = 1.5
+
+    var body: some View {
+        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+            .font(.system(size: symbolSize, weight: .semibold))
+            .offset(x: isPlaying ? 0 : playOffsetX)
+            .foregroundStyle(Color.white.opacity(0.95))
+            .frame(width: diameter, height: diameter)
+            .background(Color.black.opacity(0.56), in: Circle())
+            .overlay {
+                Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// Applies SoftLive's translucent dark frost capsule/card chrome for HUD panels inside opaque overlays.
+    func shotDarkFrostChrome<S: InsettableShape>(
+        in shape: S,
+        shadowOpacity: Double = 0.34,
+        shadowRadius: CGFloat = 14,
+        shadowY: CGFloat = 5
+    ) -> some View {
+        background(ShotSharedPalette.darkFrostSurface, in: shape)
+            .overlay {
+                shape.strokeBorder(ShotSharedPalette.darkFrostBorder, lineWidth: 0.75)
+            }
+            .shadow(color: Color.black.opacity(shadowOpacity), radius: shadowRadius, y: shadowY)
+    }
+
+    /// Updates a single optional hovered-item binding without clobbering sibling hover targets.
+    func shotTrackHover<ID: Equatable>(
+        _ id: ID,
+        in hoveredID: Binding<ID?>,
+        isEnabled: Bool = true
+    ) -> some View {
+        onHover { hovering in
+            if hovering, isEnabled {
+                hoveredID.wrappedValue = id
+            } else if hoveredID.wrappedValue == id {
+                hoveredID.wrappedValue = nil
+            }
+        }
+    }
 }
 
 /// Visual chrome variant shared by Shot annotation, beautify, and Live Text SwiftUI controls.
@@ -144,10 +261,10 @@ struct ShotSymbolIcon: View {
         case "textformat": 1.06
         case "pencil.tip": 1.05
         case "doc.on.doc": 0.84
-        case "pin": 0.88
+        case "pin", "stop.fill": 0.88
         case "sparkles": 0.92
-        case "square.and.arrow.down": 0.94
-        case "sun.max", "crop": 0.95
+        case "square.and.arrow.down", "scissors", "mic", "mic.slash", "arrow.left.arrow.right": 0.94
+        case "sun.max", "crop", "arrow.counterclockwise", "gearshape", "speaker.wave.2", "speaker.slash", "record.circle": 0.95
         default: 1.0
         }
         return ((base * factor) * 2).rounded() / 2
@@ -533,13 +650,7 @@ private struct ShotColorPaletteRow: View {
                         }
                     }
                     .contentShape(Circle())
-                    .onHover { hovering in
-                        if hovering {
-                            hoveredColor = color
-                        } else if hoveredColor == color {
-                            hoveredColor = nil
-                        }
-                    }
+                    .shotTrackHover(color, in: $hoveredColor)
                     .onTapGesture {
                         selectedColor = color
                     }
@@ -582,13 +693,7 @@ private struct ShotStrokeSizePicker: View {
                         }
                     }
                     .contentShape(Circle())
-                    .onHover { isHovering in
-                        if isHovering {
-                            hoveredIndex = index
-                        } else if hoveredIndex == index {
-                            hoveredIndex = nil
-                        }
-                    }
+                    .shotTrackHover(index, in: $hoveredIndex)
                     .onTapGesture {
                         lineWidth = width
                     }
@@ -628,10 +733,7 @@ struct ShotAnnotationStyleControls: View {
             }
 
             if tool.supportsColor && tool.supportsSize && isDarkFrost {
-                Rectangle()
-                    .fill(ShotSharedPalette.darkFrostDivider)
-                    .frame(width: 1, height: 16)
-                    .padding(.horizontal, 3)
+                ShotDarkFrostDivider()
             }
 
             if tool.supportsSize {
@@ -675,10 +777,7 @@ struct ShotLiveTextCopyControls: View {
                     .foregroundStyle(Color.white.opacity(0.86))
                     .lineLimit(1)
 
-                Rectangle()
-                    .fill(ShotSharedPalette.darkFrostDivider)
-                    .frame(width: 1, height: 16)
-                    .padding(.horizontal, 3)
+                ShotDarkFrostDivider()
 
                 darkFrostPillButton(id: "copySelected", title: copySelectedTitle, isProminent: true, action: onCopySelected)
 
@@ -732,13 +831,7 @@ struct ShotLiveTextCopyControls: View {
                 }
             }
             .contentShape(Capsule())
-            .onHover { isHovering in
-                if isHovering {
-                    hoveredAction = id
-                } else if hoveredAction == id {
-                    hoveredAction = nil
-                }
-            }
+            .shotTrackHover(id, in: $hoveredAction)
             .onTapGesture(perform: action)
     }
 }

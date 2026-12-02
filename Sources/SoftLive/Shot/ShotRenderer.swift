@@ -12,14 +12,6 @@ nonisolated enum ShotRenderer {
     private static let ciContext = CIContext(options: [
         .cacheIntermediates: false,
     ])
-    private static let filenameDateFormat = Date.VerbatimFormatStyle(
-        format: "\(year: .padded(4))-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)",
-        locale: Locale(identifier: "en_US_POSIX"),
-        timeZone: .autoupdatingCurrent,
-        calendar: Calendar(identifier: .gregorian)
-    )
-    private static let maxDragStagingFiles = 12
-    private static let maxDragStagingAge: TimeInterval = 24 * 60 * 60
 
     /// Renders `baseImage` with annotations, optional crop, and optional beautify backdrop.
     /// Annotation and crop coordinates are expressed in top-left `baseImage` pixels.
@@ -95,20 +87,13 @@ nonisolated enum ShotRenderer {
             throw ShotCaptureError.captureFailed
         }
 
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: directory.path) {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-
-        let baseName = filenameStem(for: date)
-        let ext = format.fileExtension
-        var candidate = directory.appending(path: "\(baseName).\(ext)")
-        var suffix = 2
-        while fm.fileExists(atPath: candidate.path) {
-            candidate = directory.appending(path: "\(baseName) (\(suffix)).\(ext)")
-            suffix += 1
-        }
-
+        try ShotFileStorage.ensureDirectory(directory)
+        let candidate = ShotFileStorage.uniqueSaveURL(
+            prefix: "SoftLive Shot",
+            fileExtension: format.fileExtension,
+            in: directory,
+            date: date
+        )
         try encoded.write(to: candidate, options: .atomic)
         return candidate
     }
@@ -126,53 +111,17 @@ nonisolated enum ShotRenderer {
         }
         let stagingDir = FileManager.default.temporaryDirectory
             .appending(path: "SoftLiveShots", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        try? ShotFileStorage.ensureDirectory(stagingDir)
         let shortID = id.uuidString.prefix(6)
-        let url = stagingDir.appending(path: "\(filenameStem(for: date))-\(shortID).\(format.fileExtension)")
+        let stem = ShotFileStorage.filenameStem(prefix: "SoftLive Shot", date: date)
+        let url = stagingDir.appending(path: "\(stem)-\(shortID).\(format.fileExtension)")
         do {
             try encoded.write(to: url, options: .atomic)
-            pruneDragStagingDirectory(stagingDir, keeping: url)
+            ShotFileStorage.pruneDirectory(stagingDir, keeping: [url])
             return url
         } catch {
             return nil
         }
-    }
-
-    private static func pruneDragStagingDirectory(_ directory: URL, keeping currentFile: URL, now: Date = Date()) {
-        let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-
-        let currentPath = currentFile.standardizedFileURL.path(percentEncoded: false)
-        let cutoff = now.addingTimeInterval(-maxDragStagingAge)
-        var survivors: [(url: URL, modifiedAt: Date)] = []
-
-        for entry in entries {
-            guard entry.standardizedFileURL.path(percentEncoded: false) != currentPath else { continue }
-            let values = try? entry.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
-            guard values?.isRegularFile == true else { continue }
-            let modifiedAt = values?.contentModificationDate ?? .distantPast
-            if modifiedAt < cutoff {
-                try? fm.removeItem(at: entry)
-            } else {
-                survivors.append((entry, modifiedAt))
-            }
-        }
-
-        let allowedOlder = max(0, maxDragStagingFiles - 1)
-        if survivors.count > allowedOlder {
-            survivors.sort { $0.modifiedAt > $1.modifiedAt }
-            for stale in survivors.dropFirst(allowedOlder) {
-                try? fm.removeItem(at: stale.url)
-            }
-        }
-    }
-
-    private static func filenameStem(for date: Date) -> String {
-        "SoftLive Shot \(date.formatted(filenameDateFormat))"
     }
 
     @MainActor

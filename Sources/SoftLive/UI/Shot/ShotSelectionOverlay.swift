@@ -4,7 +4,7 @@ import CoreGraphics
 /// Manages full-screen frozen capture overlay windows across all connected displays.
 final class ShotSelectionOverlaySession {
     private weak var controller: ShotController?
-    private var windows: [ShotSelectionWindow] = []
+    private var windows: [ShotFrozenDisplayPanel<ShotSelectionCanvasView>] = []
     private var isActive = true
 
     init(
@@ -16,14 +16,20 @@ final class ShotSelectionOverlaySession {
         let initialBeautify = controller.makeDefaultBeautifyConfig()
         let defaultIncludeShadow = controller.defaultIncludeWindowShadow
         let mouse = NSEvent.mouseLocation
-        var primaryWindow: ShotSelectionWindow?
+        var primaryWindow: ShotFrozenDisplayPanel<ShotSelectionCanvasView>?
 
         for snapshot in snapshots {
-            let window = ShotSelectionWindow(
+            let canvasView = ShotSelectionCanvasView(
                 snapshot: snapshot,
                 initialBeautify: initialBeautify,
                 defaultIncludeWindowShadow: defaultIncludeShadow
             )
+            let window = ShotFrozenDisplayPanel(snapshot: snapshot, canvasView: canvasView) { [weak canvasView] event in
+                // Track Space reliably even while VisionKit's text selection view holds first responder,
+                // and consume it outside inline text input so Space-pan never triggers a system beep.
+                guard let canvasView, !canvasView.isEditingInlineText else { return false }
+                return canvasView.handleSpaceKey(pressed: event.type == .keyDown)
+            }
             window.canvasView.onCancel = { [weak self] in
                 self?.controller?.cancelCapture()
             }
@@ -89,109 +95,13 @@ final class ShotSelectionOverlaySession {
     }
 }
 
-/// GPU-backed static backdrop view hosting the frozen display `CGImage` once without per-frame CPU blitting.
-private final class ShotBackdropView: NSView {
-    private let image: CGImage
-    private let scaleFactor: CGFloat
-
-    init(frame: NSRect, image: CGImage, scaleFactor: CGFloat) {
-        self.image = image
-        self.scaleFactor = scaleFactor
-        super.init(frame: frame)
-        wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-        needsDisplay = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var isOpaque: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        guard let layer else { return }
-        layer.contents = image
-        layer.contentsScale = scaleFactor
-        layer.contentsGravity = .resize
-        layer.magnificationFilter = .nearest
-        layer.minificationFilter = .nearest
-        layer.isOpaque = true
-    }
-}
-
-private final class ShotSelectionWindow: NSPanel {
-    let canvasView: ShotSelectionCanvasView
-
-    init(
-        snapshot: ShotDisplaySnapshot,
-        initialBeautify: ShotBeautifyConfig,
-        defaultIncludeWindowShadow: Bool
-    ) {
-        self.canvasView = ShotSelectionCanvasView(
-            snapshot: snapshot,
-            initialBeautify: initialBeautify,
-            defaultIncludeWindowShadow: defaultIncludeWindowShadow
-        )
-        super.init(
-            contentRect: snapshot.frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        level = .screenSaver
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        isOpaque = true
-        backgroundColor = .black
-        hasShadow = false
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        acceptsMouseMovedEvents = true
-        ignoresMouseEvents = false
-
-        let backdropView = ShotBackdropView(
-            frame: NSRect(origin: .zero, size: snapshot.frame.size),
-            image: snapshot.image,
-            scaleFactor: snapshot.scaleFactor
-        )
-        canvasView.frame = backdropView.bounds
-        canvasView.autoresizingMask = [.width, .height]
-        backdropView.addSubview(canvasView)
-        contentView = backdropView
-        initialFirstResponder = canvasView
-        setFrame(snapshot.frame, display: true)
-    }
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-
-    override func sendEvent(_ event: NSEvent) {
-        // Track Space reliably even while VisionKit's text selection view holds first responder,
-        // and consume it outside inline text input so Space-pan never triggers a system beep.
-        if (event.type == .keyDown || event.type == .keyUp),
-           event.keyCode == 49,
-           !canvasView.isEditingInlineText,
-           canvasView.handleSpaceKey(pressed: event.type == .keyDown)
-        {
-            return
-        }
-        super.sendEvent(event)
-    }
-}
-
 /// High-frequency AppKit selection, window-lock, pixel magnifier, live beautify preview, and inline annotation canvas.
 private final class ShotSelectionCanvasView: NSView {
-    /// macOS 26 (Tahoe) standard window corner radius for hover highlight, scrim cutout, and window-locked clip.
-    private static let windowCornerRadius: CGFloat = 16
     private static let arrowReanalysisDelay: Duration = .milliseconds(180)
 
     private static let topHintTextAttributes: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 12, weight: .medium),
         .foregroundColor: NSColor.white.withAlphaComponent(0.95),
-    ]
-    private static let infoPillTextAttributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
-        .foregroundColor: NSColor.white,
     ]
     private static let magnifierHexAttributes: [NSAttributedString.Key: Any] = [
         .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold),
@@ -215,25 +125,8 @@ private final class ShotSelectionCanvasView: NSView {
         case draggingNew(start: CGPoint, current: CGPoint)
         case adjusting
         case movingSelection(lastPoint: CGPoint, didMove: Bool)
-        case resizingSelection(handle: Handle, anchorRect: CGRect, startPoint: CGPoint, didResize: Bool)
+        case resizingSelection(handle: ShotSelectionHandle, anchorRect: CGRect, startPoint: CGPoint, didResize: Bool)
         case drawingAnnotation(tool: ShotAnnotationTool, start: CGPoint, current: CGPoint, points: [CGPoint])
-    }
-
-    private enum Handle: CaseIterable {
-        case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
-
-        var cursor: NSCursor {
-            switch self {
-            case .topLeft: .frameResize(position: .topLeft, directions: .all)
-            case .top: .frameResize(position: .top, directions: .all)
-            case .topRight: .frameResize(position: .topRight, directions: .all)
-            case .right: .frameResize(position: .right, directions: .all)
-            case .bottomRight: .frameResize(position: .bottomRight, directions: .all)
-            case .bottom: .frameResize(position: .bottom, directions: .all)
-            case .bottomLeft: .frameResize(position: .bottomLeft, directions: .all)
-            case .left: .frameResize(position: .left, directions: .all)
-            }
-        }
     }
 
     private struct PreviewCacheKey: Equatable {
@@ -279,13 +172,9 @@ private final class ShotSelectionCanvasView: NSView {
     private var cachedSelectionRect: CGRect = .zero
     private var cachedPreviewImage: CGImage?
     private var cachedPreviewKey: PreviewCacheKey?
-    private var cachedMainRowSize: CGSize = .zero
-    private var cachedToolbarSize: CGSize = .zero
-    private var lockedMainRowFrame: CGRect?
-    private var lockedMainRowCentered = false
 
     private let toolbarState: ShotInlineToolbarState
-    private var toolbarHost: ShotFirstMouseHostingView<ShotInlineToolbarView>?
+    private let toolbarHost: ShotAnchoredOverlayHost<ShotInlineToolbarView>
     private let textSession = ShotInlineTextSession()
     private let liveTextOverlay = ShotLiveTextOverlay()
     private var liveTextNeedsReanalysis = false
@@ -297,11 +186,15 @@ private final class ShotSelectionCanvasView: NSView {
     ) {
         self.snapshot = snapshot
         self.defaultIncludeWindowShadow = defaultIncludeWindowShadow
-        self.toolbarState = ShotInlineToolbarState(
+        let toolbarState = ShotInlineToolbarState(
             beautify: initialBeautify,
             includeWindowShadow: defaultIncludeWindowShadow,
             liveText: liveTextOverlay.state
         )
+        self.toolbarState = toolbarState
+        self.toolbarHost = ShotAnchoredOverlayHost(fallbackMainRowSize: CGSize(width: 580, height: 34)) { [weak toolbarState] placement in
+            toolbarState?.applyPlacement(placement)
+        }
         super.init(frame: NSRect(origin: .zero, size: snapshot.frame.size))
         wantsLayer = true
 
@@ -313,7 +206,7 @@ private final class ShotSelectionCanvasView: NSView {
             self?.handleStepwiseEscape()
         }
         liveTextOverlay.onSelectionChanged = { [weak self] _ in
-            self?.repositionToolbar()
+            self?.toolbarHost.reposition()
         }
         liveTextOverlay.shouldPassThroughPoint = { [weak self] point in
             self?.shouldPassThroughLiveText(at: point) == true
@@ -341,14 +234,13 @@ private final class ShotSelectionCanvasView: NSView {
         liveTextDebounceTask = nil
         liveTextOverlay.deactivate()
         textSession.commit(save: false)
-        toolbarHost?.removeFromSuperview()
-        toolbarHost = nil
+        toolbarHost.tearDown()
     }
 
     func clearSelectionFromOtherDisplay() {
         if case .hovering = phase { return }
         resetSelectionToHovering(clearAnnotations: true)
-        cachedMainRowSize = .zero
+        toolbarHost.invalidateMainRowSize()
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -440,7 +332,7 @@ private final class ShotSelectionCanvasView: NSView {
         cursorLocalPoint = local
         switch phase {
         case .hovering:
-            let global = localToScreen(local)
+            let global = snapshot.localToScreen(local)
             hoveredWindow = ShotCoordinateMath.hitTestWindow(at: global, windows: snapshot.windows)
             if window?.isKeyWindow == false {
                 window?.makeKey()
@@ -497,7 +389,7 @@ private final class ShotSelectionCanvasView: NSView {
             if let tool = toolbarState.activeTool, layout.canvasRect.contains(local) {
                 if toolbarState.isBeautifyOpen {
                     toolbarState.isBeautifyOpen = false
-                    repositionToolbar()
+                    toolbarHost.reposition()
                 }
                 if tool == .step {
                     let displayPt = localPointToDisplayPixel(local, selection: sel)
@@ -538,7 +430,7 @@ private final class ShotSelectionCanvasView: NSView {
                 return
             }
 
-            if toolbarState.activeTool == nil, let handle = hitTestHandle(at: local, in: layout.cardRect) {
+            if toolbarState.activeTool == nil, let handle = ShotSelectionHandle.hitTest(at: local, in: layout.cardRect) {
                 toolbarState.isBeautifyOpen = false
                 liveTextOverlay.isInteractionEnabled = false
                 phase = .resizingSelection(handle: handle, anchorRect: sel, startPoint: local, didResize: false)
@@ -551,7 +443,7 @@ private final class ShotSelectionCanvasView: NSView {
             if layout.canvasRect.contains(local) {
                 if toolbarState.isBeautifyOpen {
                     toolbarState.isBeautifyOpen = false
-                    repositionToolbar()
+                    toolbarHost.reposition()
                     syncLiveTextForCurrentStage(reanalyze: false)
                 }
                 if spacePressed {
@@ -580,7 +472,7 @@ private final class ShotSelectionCanvasView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard !isFinishing else { return }
-        let local = clampedLocalPoint(convert(event.locationInWindow, from: nil))
+        let local = snapshot.clampedLocalPoint(convert(event.locationInWindow, from: nil), in: bounds)
         cursorLocalPoint = local
 
         switch phase {
@@ -603,7 +495,7 @@ private final class ShotSelectionCanvasView: NSView {
             let moved = didMove || hypot(local.x - last.x, local.y - last.y) >= 2
             guard moved else { return }
             if !didMove {
-                hideToolbar()
+                toolbarHost.hide()
                 liveTextOverlay.isInteractionEnabled = false
                 downgradeWindowToRegionIfNeeded()
             }
@@ -621,10 +513,10 @@ private final class ShotSelectionCanvasView: NSView {
             let resized = didResize || hypot(local.x - start.x, local.y - start.y) >= 2
             guard resized else { return }
             if !didResize {
-                hideToolbar()
+                toolbarHost.hide()
                 downgradeWindowToRegionIfNeeded()
             }
-            selectionLocalRect = resizedRect(anchor, handle: handle, dx: dx, dy: dy)
+            selectionLocalRect = handle.resizedRect(from: anchor, dx: dx, dy: dy, minSize: 8, in: bounds)
             phase = .resizingSelection(handle: handle, anchorRect: anchor, startPoint: start, didResize: true)
             invalidateSelectionSlices()
             needsDisplay = true
@@ -643,7 +535,7 @@ private final class ShotSelectionCanvasView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard !isFinishing else { return }
-        let local = clampedLocalPoint(convert(event.locationInWindow, from: nil))
+        let local = snapshot.clampedLocalPoint(convert(event.locationInWindow, from: nil), in: bounds)
         cursorLocalPoint = local
 
         switch phase {
@@ -763,25 +655,18 @@ private final class ShotSelectionCanvasView: NSView {
         }
 
         // Arrow keys: 1 pt nudge (`⇧+Arrow` 10 pt nudge; `⌥+Arrow` resize).
-        if case .adjusting = phase, var sel = selectionLocalRect, !textSession.isActive {
+        if case .adjusting = phase, let oldSel = selectionLocalRect, !textSession.isActive {
             let delta: CGFloat = mods.contains(.shift) ? 10 : 1
-            if mods.contains(.option) {
-                switch event.keyCode {
-                case 123: sel.size.width = max(8, sel.width - delta)
-                case 124: sel.size.width = min(bounds.width - sel.origin.x, sel.width + delta)
-                case 125: sel.size.height = max(8, sel.height - delta)
-                case 126: sel.size.height = min(bounds.height - sel.origin.y, sel.height + delta)
-                default: return
-                }
-            } else {
-                switch event.keyCode {
-                case 123: sel.origin.x = max(0, sel.origin.x - delta)
-                case 124: sel.origin.x = min(bounds.width - sel.width, sel.origin.x + delta)
-                case 125: sel.origin.y = max(0, sel.origin.y - delta)
-                case 126: sel.origin.y = min(bounds.height - sel.height, sel.origin.y + delta)
-                default: return
-                }
-            }
+            guard let (dx, dy) = ShotSelectionHandle.arrowDelta(for: event.keyCode, step: delta) else { return }
+            let sel = ShotSelectionHandle.nudgedRect(
+                oldSel,
+                deltaX: dx,
+                deltaY: dy,
+                resize: mods.contains(.option),
+                minSize: 8,
+                in: bounds
+            )
+            guard sel != oldSel else { return }
             downgradeWindowToRegionIfNeeded()
             selectionLocalRect = sel
             invalidateSelectionSlices()
@@ -812,7 +697,7 @@ private final class ShotSelectionCanvasView: NSView {
         }
         toolbarState.isBeautifyOpen = false
         toolbarState.activeTool = nil
-        repositionToolbar()
+        toolbarHost.reposition()
         syncLiveTextForCurrentStage(reanalyze: false)
         updateCursorForCurrentState()
         needsDisplay = true
@@ -833,9 +718,8 @@ private final class ShotSelectionCanvasView: NSView {
         }
         toolbarState.activeTool = nil
         toolbarState.isBeautifyOpen = false
-        lockedMainRowFrame = nil
         invalidateSelectionSlices()
-        hideToolbar()
+        toolbarHost.hide(resetAnchor: true)
         phase = .hovering
         needsDisplay = true
     }
@@ -859,13 +743,13 @@ private final class ShotSelectionCanvasView: NSView {
                 NSCursor.arrow.set()
                 return
             }
-            if toolbarHost?.isHidden == false, toolbarHost?.frame.contains(local) == true {
+            if toolbarHost.contains(local) {
                 NSCursor.arrow.set()
                 return
             }
             if toolbarState.activeTool == nil,
                let sel = selectionLocalRect,
-               let handle = hitTestHandle(at: local, in: beautifyPreviewLayout(for: sel).cardRect)
+               let handle = ShotSelectionHandle.hitTest(at: local, in: beautifyPreviewLayout(for: sel).cardRect)
             {
                 handle.cursor.set()
                 return
@@ -888,7 +772,7 @@ private final class ShotSelectionCanvasView: NSView {
     // MARK: - Window Lock & Fetch
 
     private func selectHoveredWindow(_ candidate: ShotWindowCandidate) {
-        let clamped = ShotCoordinateMath.clampedRect(screenRectToLocal(candidate.frame), within: bounds)
+        let clamped = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(candidate.frame), within: bounds)
         guard clamped.width >= 4, clamped.height >= 4 else {
             phase = .hovering
             selectionLocalRect = nil
@@ -906,7 +790,7 @@ private final class ShotSelectionCanvasView: NSView {
             includeShadow: includeShadow
         )
         if !toolbarState.isWindowLocked {
-            cachedMainRowSize = .zero
+            toolbarHost.invalidateMainRowSize()
         }
         toolbarState.isWindowLocked = true
         toolbarState.includeWindowShadow = includeShadow
@@ -969,7 +853,7 @@ private final class ShotSelectionCanvasView: NSView {
         windowCaptureTask = nil
         lockedWindow = nil
         toolbarState.isWindowLocked = false
-        cachedMainRowSize = .zero
+        toolbarHost.invalidateMainRowSize()
     }
 
     // MARK: - History & Annotations
@@ -1032,7 +916,7 @@ private final class ShotSelectionCanvasView: NSView {
               !toolbarState.isBeautifyOpen
         else { return true }
         let cardRect = beautifyPreviewLayout(for: sel).cardRect
-        return hitTestHandle(at: localCanvasPoint, in: cardRect) != nil
+        return ShotSelectionHandle.hitTest(at: localCanvasPoint, in: cardRect) != nil
     }
 
     private func scheduleDebouncedLiveTextReanalysis() {
@@ -1084,7 +968,7 @@ private final class ShotSelectionCanvasView: NSView {
                 beautify: ShotBeautifyConfig(isEnabled: false),
                 preferShadowlessWindow: false
             ) else { return }
-            liveTextOverlay.activate(in: self, for: ocrImage, frame: cardRect, below: toolbarHost)
+            liveTextOverlay.activate(in: self, for: ocrImage, frame: cardRect, below: toolbarHost.view)
         } else {
             liveTextOverlay.updateFrame(cardRect)
         }
@@ -1094,9 +978,11 @@ private final class ShotSelectionCanvasView: NSView {
 
     private func showToolbar(for selection: CGRect, reanchor: Bool) {
         syncHistoryState()
-
-        if toolbarHost == nil {
-            let view = ShotInlineToolbarView(
+        let hasSubPanel = toolbarState.isBeautifyOpen
+            || toolbarState.liveText.hasSelection
+            || (toolbarState.activeTool?.hasStyleOptions == true)
+        toolbarHost.show(in: self, for: selection, hasSubPanel: hasSubPanel, reanchor: reanchor) { onMainRowSizeChanged, onTotalSizeChanged in
+            ShotInlineToolbarView(
                 state: toolbarState,
                 onSelectTool: { [weak self] tool in
                     guard let self else { return }
@@ -1104,7 +990,7 @@ private final class ShotSelectionCanvasView: NSView {
                     self.toolbarState.isBeautifyOpen = false
                     self.toolbarState.activeTool = (self.toolbarState.activeTool == tool) ? nil : tool
                     self.syncLiveTextForCurrentStage(reanalyze: false)
-                    self.repositionToolbar()
+                    self.toolbarHost.reposition()
                     self.updateCursorForCurrentState()
                     self.needsDisplay = true
                 },
@@ -1119,7 +1005,7 @@ private final class ShotSelectionCanvasView: NSView {
                         self.toolbarState.activeTool = nil
                     }
                     self.syncLiveTextForCurrentStage(reanalyze: false)
-                    self.repositionToolbar()
+                    self.toolbarHost.reposition()
                     self.updateCursorForCurrentState()
                     self.needsDisplay = true
                 },
@@ -1147,96 +1033,10 @@ private final class ShotSelectionCanvasView: NSView {
                     self.finish(selection: sel, action: action)
                 },
                 onCancel: { [weak self] in self?.onCancel?() },
-                onMainRowSizeChanged: { [weak self] mainSize in
-                    guard let self, mainSize.width > 1, mainSize.height > 1 else { return }
-                    self.cachedMainRowSize = mainSize
-                },
-                onSizeChanged: { [weak self] newSize in
-                    guard let self, newSize.width > 1, newSize.height > 1 else { return }
-                    self.cachedToolbarSize = newSize
-                    if self.toolbarHost?.isHidden == false {
-                        self.applyLockedToolbarLayout(totalSize: newSize)
-                    }
-                }
+                onMainRowSizeChanged: onMainRowSizeChanged,
+                onSizeChanged: onTotalSizeChanged
             )
-            let host = ShotFirstMouseHostingView(rootView: view, sizingOptions: [.intrinsicContentSize])
-            host.wantsLayer = true
-            host.layer?.backgroundColor = NSColor.clear.cgColor
-            host.layer?.masksToBounds = false
-            addSubview(host)
-            toolbarHost = host
         }
-
-        guard let host = toolbarHost else { return }
-        host.isHidden = false
-        host.invalidateIntrinsicContentSize()
-        host.layoutSubtreeIfNeeded()
-        let totalSize = host.fittingSize.width > 1 ? host.fittingSize : cachedToolbarSize
-        if totalSize.width > 1, totalSize.height > 1 {
-            cachedToolbarSize = totalSize
-        }
-
-        if reanchor || lockedMainRowFrame == nil {
-            let hasSubPanel = toolbarState.isBeautifyOpen
-                || toolbarState.liveText.hasSelection
-                || (toolbarState.activeTool?.hasStyleOptions == true)
-            let mainSize: CGSize
-            if !hasSubPanel, totalSize.width > 1, totalSize.height > 1 {
-                mainSize = totalSize
-                cachedMainRowSize = totalSize
-            } else if cachedMainRowSize.width > 1, cachedMainRowSize.height > 1 {
-                mainSize = cachedMainRowSize
-            } else {
-                mainSize = CGSize(width: max(totalSize.width, 580), height: 34)
-            }
-
-            let anchored = ShotInlineToolbarLayout.anchorMainRowFrame(
-                for: selection,
-                mainRowSize: mainSize,
-                in: bounds
-            )
-            lockedMainRowFrame = anchored.frame
-            lockedMainRowCentered = anchored.centered
-        }
-
-        if cachedToolbarSize.width > 1, cachedToolbarSize.height > 1 {
-            applyLockedToolbarLayout(totalSize: cachedToolbarSize)
-        }
-    }
-
-    /// Updates sub-panel framing around `lockedMainRowFrame` without ever moving `mainRow`.
-    private func repositionToolbar() {
-        guard let host = toolbarHost, !host.isHidden else { return }
-        host.invalidateIntrinsicContentSize()
-        host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize.width > 1 ? host.fittingSize : cachedToolbarSize
-        if size.width > 1, size.height > 1 {
-            cachedToolbarSize = size
-            applyLockedToolbarLayout(totalSize: size)
-        }
-    }
-
-    private func applyLockedToolbarLayout(totalSize: CGSize) {
-        guard let host = toolbarHost, let lockedFrame = lockedMainRowFrame else { return }
-        let placement = ShotInlineToolbarLayout.resolvePlacement(
-            lockedMainRowFrame: lockedFrame,
-            mainRowCentered: lockedMainRowCentered,
-            totalSize: totalSize,
-            in: bounds
-        )
-        if toolbarState.subPanelAboveMainRow != placement.subPanelAboveMainRow {
-            toolbarState.subPanelAboveMainRow = placement.subPanelAboveMainRow
-        }
-        if toolbarState.subBarCentered != placement.mainRowCentered {
-            toolbarState.subBarCentered = placement.mainRowCentered
-        }
-        if host.frame != placement.hostFrame {
-            host.frame = placement.hostFrame
-        }
-    }
-
-    private func hideToolbar() {
-        toolbarHost?.isHidden = true
     }
 
     // MARK: - Commit & Delivery
@@ -1249,7 +1049,7 @@ private final class ShotSelectionCanvasView: NSView {
         liveTextOverlay.deactivate()
         isFinishing = true
 
-        let screenRect = localRectToScreen(selection)
+        let screenRect = snapshot.localRectToScreen(selection)
         let shotSelection = ShotSelection(rect: screenRect, displayID: snapshot.displayID)
         let currentAnnotations = annotations
         let currentBeautify = toolbarState.beautify
@@ -1378,7 +1178,7 @@ private final class ShotSelectionCanvasView: NSView {
             isWindowHighlight = false
             isWindowLockedSelection = lockedWindow != nil
         } else if case .hovering = phase, let hovered = hoveredWindow {
-            activeCutout = ShotCoordinateMath.clampedRect(screenRectToLocal(hovered.frame), within: bounds)
+            activeCutout = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(hovered.frame), within: bounds)
             isWindowHighlight = true
             isWindowLockedSelection = false
         } else {
@@ -1388,28 +1188,22 @@ private final class ShotSelectionCanvasView: NSView {
         }
 
         // 2. Dimmed scrim outside the cutout.
-        ctx.saveGState()
-        let scrimPath = CGMutablePath()
-        scrimPath.addRect(bounds)
-        if let cutout = activeCutout {
-            if isWindowHighlight || (isWindowLockedSelection && !toolbarState.beautify.isEnabled) {
-                let r = min(Self.windowCornerRadius, min(cutout.width, cutout.height) / 2)
-                scrimPath.addRoundedRect(in: cutout, cornerWidth: r, cornerHeight: r)
-            } else {
-                scrimPath.addRect(cutout)
-            }
-        }
-        ctx.addPath(scrimPath)
-        ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: isWindowHighlight ? 0.24 : 0.36))
-        ctx.fillPath(using: .evenOdd)
-        ctx.restoreGState()
+        ShotOverlayDrawing.drawDimmedScrim(
+            in: bounds,
+            cutout: activeCutout,
+            cornerRadius: (isWindowHighlight || (isWindowLockedSelection && !toolbarState.beautify.isEnabled))
+                ? ShotOverlayDrawing.windowCornerRadius
+                : 0,
+            alpha: isWindowHighlight ? 0.24 : 0.36,
+            context: ctx
+        )
 
         // 3. Annotated + live WYSIWYG beautify preview inside selection.
         if let sel = selectionLocalRect, sel.width >= 2, sel.height >= 2 {
             drawSelectionPreview(in: sel, ctx: ctx)
             drawSelectionChrome(sel, in: ctx)
         } else if isWindowHighlight, let cutout = activeCutout, let hovered = hoveredWindow {
-            drawWindowHighlightChrome(cutout, label: hovered.displayLabel, in: ctx)
+            ShotOverlayDrawing.drawWindowHighlight(cutout, label: hovered.displayLabel, in: bounds, context: ctx)
         }
 
         // 4. Pixel magnifier + live color picker during hover, region drag, or resize.
@@ -1475,7 +1269,7 @@ private final class ShotSelectionCanvasView: NSView {
         }
 
         let isWindowLocked = lockedWindow != nil
-        let cornerRadius = isWindowLocked ? min(Self.windowCornerRadius, min(sel.width, sel.height) / 2) : 0
+        let cornerRadius = isWindowLocked ? min(ShotOverlayDrawing.windowCornerRadius, min(sel.width, sel.height) / 2) : 0
         let identityLayout = ShotBeautifyPreviewLayout(canvasRect: sel, cardRect: sel, scale: 1.0)
 
         // When un-beautified with no prior annotations and a directly-composited live stroke,
@@ -1564,24 +1358,6 @@ private final class ShotSelectionCanvasView: NSView {
         ctx.restoreGState()
     }
 
-    private func drawWindowHighlightChrome(_ rect: CGRect, label: String, in ctx: CGContext) {
-        ctx.saveGState()
-        let r = min(Self.windowCornerRadius, min(rect.width, rect.height) / 2)
-        let border = CGPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerWidth: r, cornerHeight: r, transform: nil)
-        ctx.addPath(border)
-        ctx.setStrokeColor(SoftLiveTheme.accentNSColor.cgColor)
-        ctx.setLineWidth(2.5)
-        ctx.strokePath()
-        ctx.restoreGState()
-
-        let text = "\(label)  ·  \(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))"
-        drawInfoPill(
-            text,
-            anchor: CGPoint(x: rect.minX + 10, y: min(bounds.height - 34, rect.maxY + 8)),
-            in: ctx
-        )
-    }
-
     private func drawSelectionChrome(_ rect: CGRect, in ctx: CGContext) {
         let layout = beautifyPreviewLayout(for: rect)
         let frameRect = layout.canvasRect
@@ -1593,7 +1369,7 @@ private final class ShotSelectionCanvasView: NSView {
             ctx.setLineWidth(1.0)
             ctx.stroke(frameRect.insetBy(dx: 0.5, dy: 0.5))
         } else if lockedWindow != nil {
-            let r = min(Self.windowCornerRadius, min(frameRect.width, frameRect.height) / 2)
+            let r = min(ShotOverlayDrawing.windowCornerRadius, min(frameRect.width, frameRect.height) / 2)
             let rounded = CGPath(roundedRect: frameRect.insetBy(dx: 0.75, dy: 0.75), cornerWidth: r, cornerHeight: r, transform: nil)
             ctx.addPath(rounded)
             ctx.setStrokeColor(SoftLiveTheme.accentNSColor.cgColor)
@@ -1612,17 +1388,7 @@ private final class ShotSelectionCanvasView: NSView {
         ctx.restoreGState()
 
         if case .adjusting = phase, toolbarState.activeTool == nil {
-            for handle in Handle.allCases {
-                let pt = handlePoint(handle, in: handleRect)
-                let dot = CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)
-                ctx.saveGState()
-                ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
-                ctx.fillEllipse(in: dot)
-                ctx.setStrokeColor(SoftLiveTheme.accentNSColor.cgColor)
-                ctx.setLineWidth(1.5)
-                ctx.strokeEllipse(in: dot)
-                ctx.restoreGState()
-            }
+            ShotSelectionHandle.drawHandles(around: handleRect, in: ctx, strokeColor: SoftLiveTheme.accentNSColor.cgColor)
         }
 
         let outputSize: CGSize
@@ -1648,11 +1414,11 @@ private final class ShotSelectionCanvasView: NSView {
         }
 
         let pillY = frameRect.maxY + 8 <= bounds.height - 30 ? frameRect.maxY + 8 : max(10, frameRect.maxY - 30)
-        drawInfoPill(pillText, anchor: CGPoint(x: max(10, frameRect.minX), y: pillY), in: ctx)
+        ShotOverlayDrawing.drawInfoPill(pillText, anchor: CGPoint(x: max(10, frameRect.minX), y: pillY), in: bounds, context: ctx)
     }
 
     private func drawMagnifier(near cursor: CGPoint, in ctx: CGContext) {
-        let global = localToScreen(cursor)
+        let global = snapshot.localToScreen(cursor)
         guard let pixel = ShotCoordinateMath.screenPointToImagePixel(
             screenPoint: global,
             displayFrame: snapshot.frame,
@@ -1759,7 +1525,7 @@ private final class ShotSelectionCanvasView: NSView {
             "拖拽框选或单击窗口 · 拖选文字直接复制 · 空格拖动选区 · ⌘C 复制 · C 取色 · Esc 退出",
             "Drag area or click window · Drag text to copy · Space+drag pan · ⌘C copy · C color · Esc cancel"
         )
-        drawPill(
+        ShotOverlayDrawing.drawPill(
             hint,
             attributes: Self.topHintTextAttributes,
             origin: { size in CGPoint(x: bounds.midX - size.width / 2, y: bounds.height - 56) },
@@ -1767,85 +1533,16 @@ private final class ShotSelectionCanvasView: NSView {
             height: 30,
             cornerRadius: 15,
             hasBorder: true,
-            in: ctx
-        )
-    }
-
-    private func drawInfoPill(_ text: String, anchor: CGPoint, in ctx: CGContext) {
-        drawPill(
-            text,
-            attributes: Self.infoPillTextAttributes,
-            origin: { _ in anchor },
-            horizontalPadding: 8,
-            height: 22,
-            cornerRadius: 6,
-            hasBorder: false,
-            in: ctx
-        )
-    }
-
-    private func drawPill(
-        _ text: String,
-        attributes: [NSAttributedString.Key: Any],
-        origin: (CGSize) -> CGPoint,
-        horizontalPadding: CGFloat,
-        height: CGFloat,
-        cornerRadius: CGFloat,
-        hasBorder: Bool,
-        in ctx: CGContext
-    ) {
-        let textSize = (text as NSString).size(withAttributes: attributes)
-        let pillWidth = min(bounds.width - 20, ceil(textSize.width) + horizontalPadding * 2)
-        let rawOrigin = origin(CGSize(width: pillWidth, height: height))
-        let rect = CGRect(
-            x: round(min(max(10, rawOrigin.x), bounds.width - pillWidth - 10)),
-            y: round(min(max(10, rawOrigin.y), bounds.height - height - 10)),
-            width: pillWidth,
-            height: height
-        )
-        let path = CGPath(roundedRect: rect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
-        ctx.saveGState()
-        ctx.addPath(path)
-        ctx.setFillColor(ShotSharedPalette.darkFrostPillNSColor.cgColor)
-        ctx.fillPath()
-        if hasBorder {
-            ctx.addPath(path)
-            ctx.setStrokeColor(ShotSharedPalette.darkFrostBorderCGColor)
-            ctx.setLineWidth(0.75)
-            ctx.strokePath()
-        }
-        ctx.restoreGState()
-
-        (text as NSString).draw(
-            at: NSPoint(x: rect.minX + horizontalPadding, y: rect.minY + round((height - textSize.height) / 2)),
-            withAttributes: attributes
+            in: bounds,
+            context: ctx
         )
     }
 
     // MARK: - Coordinate & Preview Helpers
 
-    private func localToScreen(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: snapshot.frame.minX + point.x, y: snapshot.frame.minY + point.y)
-    }
-
-    private func localRectToScreen(_ rect: CGRect) -> CGRect {
-        rect.offsetBy(dx: snapshot.frame.minX, dy: snapshot.frame.minY)
-    }
-
-    private func screenRectToLocal(_ rect: CGRect) -> CGRect {
-        rect.offsetBy(dx: -snapshot.frame.minX, dy: -snapshot.frame.minY)
-    }
-
-    private func clampedLocalPoint(_ point: CGPoint) -> CGPoint {
-        CGPoint(
-            x: min(max(point.x, 0), bounds.width),
-            y: min(max(point.y, 0), bounds.height)
-        )
-    }
-
     private func selectionCropPixelRect(for selection: CGRect) -> CGRect {
         ShotCoordinateMath.screenRectToImagePixelRect(
-            screenRect: localRectToScreen(selection),
+            screenRect: snapshot.localRectToScreen(selection),
             displayFrame: snapshot.frame,
             imageSize: CGSize(width: snapshot.image.width, height: snapshot.image.height)
         )
@@ -1927,7 +1624,7 @@ private final class ShotSelectionCanvasView: NSView {
     private func currentCursorColor() -> ShotColor? {
         guard let cursor = cursorLocalPoint,
               let pixel = ShotCoordinateMath.screenPointToImagePixel(
-                  screenPoint: localToScreen(cursor),
+                  screenPoint: snapshot.localToScreen(cursor),
                   displayFrame: snapshot.frame,
                   imageSize: CGSize(width: snapshot.image.width, height: snapshot.image.height)
               )
@@ -2070,54 +1767,5 @@ private final class ShotSelectionCanvasView: NSView {
     private func invalidatePreviewCache() {
         cachedPreviewImage = nil
         cachedPreviewKey = nil
-    }
-
-    private func handlePoint(_ handle: Handle, in rect: CGRect) -> CGPoint {
-        switch handle {
-        case .topLeft: CGPoint(x: rect.minX, y: rect.maxY)
-        case .top: CGPoint(x: rect.midX, y: rect.maxY)
-        case .topRight: CGPoint(x: rect.maxX, y: rect.maxY)
-        case .right: CGPoint(x: rect.maxX, y: rect.midY)
-        case .bottomRight: CGPoint(x: rect.maxX, y: rect.minY)
-        case .bottom: CGPoint(x: rect.midX, y: rect.minY)
-        case .bottomLeft: CGPoint(x: rect.minX, y: rect.minY)
-        case .left: CGPoint(x: rect.minX, y: rect.midY)
-        }
-    }
-
-    private func hitTestHandle(at point: CGPoint, in rect: CGRect) -> Handle? {
-        for handle in Handle.allCases {
-            let hp = handlePoint(handle, in: rect)
-            if hypot(point.x - hp.x, point.y - hp.y) <= 9 {
-                return handle
-            }
-        }
-        return nil
-    }
-
-    private func resizedRect(_ anchor: CGRect, handle: Handle, dx: CGFloat, dy: CGFloat) -> CGRect {
-        var minX = anchor.minX
-        var maxX = anchor.maxX
-        var minY = anchor.minY
-        var maxY = anchor.maxY
-
-        switch handle {
-        case .topLeft: minX += dx; maxY += dy
-        case .top: maxY += dy
-        case .topRight: maxX += dx; maxY += dy
-        case .right: maxX += dx
-        case .bottomRight: maxX += dx; minY += dy
-        case .bottom: minY += dy
-        case .bottomLeft: minX += dx; minY += dy
-        case .left: minX += dx
-        }
-
-        let normalized = CGRect(
-            x: min(minX, maxX),
-            y: min(minY, maxY),
-            width: max(8, abs(maxX - minX)),
-            height: max(8, abs(maxY - minY))
-        )
-        return ShotCoordinateMath.clampedRect(normalized, within: bounds)
     }
 }

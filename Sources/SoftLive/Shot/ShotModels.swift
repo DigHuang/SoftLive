@@ -438,6 +438,29 @@ nonisolated struct ShotDisplaySnapshot: Sendable {
     let image: CGImage
     /// Front-to-back filtered window candidates intersecting this display.
     let windows: [ShotWindowCandidate]
+
+    /// Converts a display-local AppKit point (relative to `frame.origin`) into AppKit global screen coordinates.
+    func localToScreen(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: frame.minX + point.x, y: frame.minY + point.y)
+    }
+
+    /// Converts a display-local AppKit rectangle into AppKit global screen coordinates.
+    func localRectToScreen(_ rect: CGRect) -> CGRect {
+        rect.offsetBy(dx: frame.minX, dy: frame.minY)
+    }
+
+    /// Converts an AppKit global screen rectangle into display-local coordinates relative to `frame.origin`.
+    func screenRectToLocal(_ rect: CGRect) -> CGRect {
+        rect.offsetBy(dx: -frame.minX, dy: -frame.minY)
+    }
+
+    /// Clamps a display-local point within `bounds`.
+    func clampedLocalPoint(_ point: CGPoint, in bounds: CGRect) -> CGPoint {
+        CGPoint(
+            x: min(max(point.x, bounds.minX), bounds.maxX),
+            y: min(max(point.y, bounds.minY), bounds.maxY)
+        )
+    }
 }
 
 /// Editable screenshot document shared across Quick Access cards, the Editor Studio, and Pinned panels.

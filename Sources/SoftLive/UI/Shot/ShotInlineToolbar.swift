@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Observation
 import SwiftUI
@@ -84,6 +85,208 @@ nonisolated enum ShotInlineToolbarLayout {
     }
 }
 
+/// Shared 2-tier dark-frost dock shell that locks `mainRow` in place while rendering an optional
+/// contextual `subPanel` above or below it, reporting intrinsic `mainRow` and total sizes.
+struct ShotAnchoredDockContainer<MainRow: View, SubPanel: View>: View {
+    let subPanelAboveMainRow: Bool
+    let mainRowCentered: Bool
+    var spacing: CGFloat = 6
+    let onMainRowSizeChanged: (CGSize) -> Void
+    let onTotalSizeChanged: (CGSize) -> Void
+    @ViewBuilder let mainRow: () -> MainRow
+    @ViewBuilder let subPanel: () -> SubPanel
+
+    var body: some View {
+        let alignment: HorizontalAlignment = mainRowCentered ? .center : .trailing
+        let frameAlignment: Alignment = switch (subPanelAboveMainRow, mainRowCentered) {
+        case (true, true): .bottom
+        case (true, false): .bottomTrailing
+        case (false, true): .top
+        case (false, false): .topTrailing
+        }
+
+        VStack(alignment: alignment, spacing: spacing) {
+            if subPanelAboveMainRow {
+                subPanel()
+            }
+            mainRow()
+                .onGeometryChange(for: CGSize.self) { proxy in
+                    proxy.size
+                } action: { newSize in
+                    onMainRowSizeChanged(newSize)
+                }
+            if !subPanelAboveMainRow {
+                subPanel()
+            }
+        }
+        .fixedSize()
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            onTotalSizeChanged(newSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Hosts a lazily mounted dark-frost SwiftUI dock inside an AppKit overlay canvas and rigidly locks
+/// its primary row via `ShotInlineToolbarLayout` while contextual sub-panels pop above or below.
+final class ShotAnchoredOverlayHost<Content: View> {
+    private let fallbackMainRowSize: CGSize
+    private let onPlacementChanged: (ShotInlineToolbarLayout.Placement) -> Void
+
+    private var host: ShotFirstMouseHostingView<Content>?
+    private var cachedMainRowSize: CGSize = .zero
+    private var cachedTotalSize: CGSize = .zero
+    private var lockedMainRowFrame: CGRect?
+    private var lockedMainRowCentered = false
+
+    init(
+        fallbackMainRowSize: CGSize,
+        onPlacementChanged: @escaping (ShotInlineToolbarLayout.Placement) -> Void
+    ) {
+        self.fallbackMainRowSize = fallbackMainRowSize
+        self.onPlacementChanged = onPlacementChanged
+    }
+
+    isolated deinit {
+        tearDown()
+    }
+
+    /// Underlying `NSView` for sibling z-order operations (e.g. placing Live Text below the toolbar).
+    var view: NSView? { host }
+
+    func contains(_ pointInSuperview: CGPoint) -> Bool {
+        guard let host, !host.isHidden else { return false }
+        return host.frame.contains(pointInSuperview)
+    }
+
+    func show(
+        in parent: NSView,
+        for selection: CGRect,
+        hasSubPanel: Bool,
+        reanchor: Bool,
+        makeContent: (
+            _ onMainRowSizeChanged: @escaping (CGSize) -> Void,
+            _ onTotalSizeChanged: @escaping (CGSize) -> Void
+        ) -> Content
+    ) {
+        if host == nil {
+            let content = makeContent(
+                { [weak self] in self?.updateMainRowSize($0) },
+                { [weak self] in self?.updateTotalSize($0) }
+            )
+            let hostingView = ShotFirstMouseHostingView(
+                rootView: content,
+                sizingOptions: [.intrinsicContentSize]
+            )
+            hostingView.wantsLayer = true
+            hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+            hostingView.layer?.masksToBounds = false
+            parent.addSubview(hostingView)
+            host = hostingView
+        }
+
+        guard let host else { return }
+        host.isHidden = false
+        host.invalidateIntrinsicContentSize()
+        host.layoutSubtreeIfNeeded()
+        let totalSize = host.fittingSize.width > 1 ? host.fittingSize : cachedTotalSize
+        if totalSize.width > 1, totalSize.height > 1 {
+            cachedTotalSize = totalSize
+        }
+
+        if reanchor || lockedMainRowFrame == nil {
+            let mainSize: CGSize
+            if !hasSubPanel, totalSize.width > 1, totalSize.height > 1 {
+                mainSize = totalSize
+                cachedMainRowSize = totalSize
+            } else if cachedMainRowSize.width > 1, cachedMainRowSize.height > 1 {
+                mainSize = cachedMainRowSize
+            } else {
+                mainSize = CGSize(
+                    width: max(totalSize.width, fallbackMainRowSize.width),
+                    height: fallbackMainRowSize.height
+                )
+            }
+
+            let anchored = ShotInlineToolbarLayout.anchorMainRowFrame(
+                for: selection,
+                mainRowSize: mainSize,
+                in: parent.bounds
+            )
+            lockedMainRowFrame = anchored.frame
+            lockedMainRowCentered = anchored.centered
+        }
+
+        if cachedTotalSize.width > 1, cachedTotalSize.height > 1 {
+            applyLockedLayout(totalSize: cachedTotalSize, in: parent.bounds)
+        }
+    }
+
+    /// Updates sub-panel framing around the locked main-row anchor without moving the main row.
+    /// Must only be called from explicit AppKit/SwiftUI actions, never inside `.onGeometryChange`.
+    func reposition() {
+        guard let host, !host.isHidden, let bounds = host.superview?.bounds else { return }
+        host.invalidateIntrinsicContentSize()
+        host.layoutSubtreeIfNeeded()
+        let size = host.fittingSize.width > 1 ? host.fittingSize : cachedTotalSize
+        if size.width > 1, size.height > 1 {
+            cachedTotalSize = size
+            applyLockedLayout(totalSize: size, in: bounds)
+        }
+    }
+
+    func invalidateMainRowSize() {
+        cachedMainRowSize = .zero
+    }
+
+    func hide(resetAnchor: Bool = false) {
+        if resetAnchor {
+            lockedMainRowFrame = nil
+        }
+        host?.isHidden = true
+    }
+
+    func tearDown() {
+        host?.removeFromSuperview()
+        host = nil
+        cachedMainRowSize = .zero
+        cachedTotalSize = .zero
+        lockedMainRowFrame = nil
+        lockedMainRowCentered = false
+    }
+
+    private func updateMainRowSize(_ size: CGSize) {
+        guard size.width > 1, size.height > 1 else { return }
+        cachedMainRowSize = size
+    }
+
+    /// Applies updated total geometry reported by `.onGeometryChange` without invoking `layoutSubtreeIfNeeded()`.
+    private func updateTotalSize(_ size: CGSize) {
+        guard size.width > 1, size.height > 1 else { return }
+        cachedTotalSize = size
+        if let host, !host.isHidden, let bounds = host.superview?.bounds {
+            applyLockedLayout(totalSize: size, in: bounds)
+        }
+    }
+
+    private func applyLockedLayout(totalSize: CGSize, in bounds: CGRect) {
+        guard let host, let lockedFrame = lockedMainRowFrame else { return }
+        let placement = ShotInlineToolbarLayout.resolvePlacement(
+            lockedMainRowFrame: lockedFrame,
+            mainRowCentered: lockedMainRowCentered,
+            totalSize: totalSize,
+            in: bounds
+        )
+        onPlacementChanged(placement)
+        if host.frame != placement.hostFrame {
+            host.frame = placement.hostFrame
+        }
+    }
+}
+
 @Observable
 final class ShotInlineToolbarState {
     var activeTool: ShotAnnotationTool? = nil
@@ -108,6 +311,15 @@ final class ShotInlineToolbarState {
         self.includeWindowShadow = includeWindowShadow
         self.liveText = liveText
     }
+
+    func applyPlacement(_ placement: ShotInlineToolbarLayout.Placement) {
+        if subPanelAboveMainRow != placement.subPanelAboveMainRow {
+            subPanelAboveMainRow = placement.subPanelAboveMainRow
+        }
+        if subBarCentered != placement.mainRowCentered {
+            subBarCentered = placement.mainRowCentered
+        }
+    }
 }
 
 /// 2-tier translucent dark frost floating toolbar rendered inside the opaque full-screen capture overlay.
@@ -131,93 +343,73 @@ struct ShotInlineToolbarView: View {
     @State private var hoveredID: String?
 
     var body: some View {
-        let alignment: HorizontalAlignment = state.subBarCentered ? .center : .trailing
-        let frameAlignment: Alignment = switch (state.subPanelAboveMainRow, state.subBarCentered) {
-        case (true, true): .bottom
-        case (true, false): .bottomTrailing
-        case (false, true): .top
-        case (false, false): .topTrailing
-        }
-        VStack(alignment: alignment, spacing: 6) {
-            if state.subPanelAboveMainRow {
-                contextualSubPill
-            }
+        ShotAnchoredDockContainer(
+            subPanelAboveMainRow: state.subPanelAboveMainRow,
+            mainRowCentered: state.subBarCentered,
+            onMainRowSizeChanged: onMainRowSizeChanged,
+            onTotalSizeChanged: onSizeChanged
+        ) {
             mainRow
-            if !state.subPanelAboveMainRow {
-                contextualSubPill
-            }
+        } subPanel: {
+            contextualSubPill
         }
-        .fixedSize()
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { newSize in
-            onSizeChanged(newSize)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
-        .environment(\.colorScheme, .dark)
     }
 
     // MARK: - Tier 1: Primary Compact Capsule
 
     private var mainRow: some View {
-        darkFrostChrome(in: Capsule(), shadowOpacity: 0.38, shadowRadius: 16, shadowY: 6) {
-            HStack(spacing: 2) {
-                ForEach(ShotAnnotationTool.inlineTools) { tool in
-                    toolButton(tool)
-                }
-
-                divider
-
-                actionIcon(
-                    id: "undo",
-                    symbol: "arrow.uturn.backward",
-                    help: L10n.tr("撤销 (⌘Z)", "Undo (⌘Z)"),
-                    isEnabled: state.canUndo,
-                    action: onUndo
-                )
-
-                actionIcon(
-                    id: "redo",
-                    symbol: "arrow.uturn.forward",
-                    help: L10n.tr("重做 (⇧⌘Z)", "Redo (⇧⌘Z)"),
-                    isEnabled: state.canRedo,
-                    action: onRedo
-                )
-
-                divider
-
-                beautifyToggleButton
-
-                if state.isWindowLocked {
-                    windowShadowChip
-                }
-
-                divider
-
-                actionIcon(id: "pin", symbol: "pin", help: L10n.tr("贴图置顶 (⌘P)", "Pin to Desktop (⌘P)")) {
-                    onAction(.pin)
-                }
-                actionIcon(id: "save", symbol: "square.and.arrow.down", help: L10n.tr("保存 (⌘S)", "Save (⌘S)")) {
-                    onAction(.save)
-                }
-                actionIcon(id: "copy", symbol: "doc.on.doc", help: L10n.tr("复制 (⌘C)", "Copy (⌘C)")) {
-                    onAction(.copy)
-                }
-
-                divider
-
-                confirmButton
-
-                actionIcon(id: "cancel", symbol: "xmark", help: L10n.tr("取消 (Esc)", "Cancel (Esc)"), action: onCancel)
+        HStack(spacing: 2) {
+            ForEach(ShotAnnotationTool.inlineTools) { tool in
+                toolButton(tool)
             }
-            .padding(4)
-            .frame(height: 34)
+
+            ShotDarkFrostDivider()
+
+            actionIcon(
+                id: "undo",
+                symbol: "arrow.uturn.backward",
+                help: L10n.tr("撤销 (⌘Z)", "Undo (⌘Z)"),
+                isEnabled: state.canUndo,
+                action: onUndo
+            )
+
+            actionIcon(
+                id: "redo",
+                symbol: "arrow.uturn.forward",
+                help: L10n.tr("重做 (⇧⌘Z)", "Redo (⇧⌘Z)"),
+                isEnabled: state.canRedo,
+                action: onRedo
+            )
+
+            ShotDarkFrostDivider()
+
+            beautifyToggleButton
+
+            if state.isWindowLocked {
+                windowShadowChip
+            }
+
+            ShotDarkFrostDivider()
+
+            actionIcon(id: "pin", symbol: "pin", help: L10n.tr("贴图置顶 (⌘P)", "Pin to Desktop (⌘P)")) {
+                onAction(.pin)
+            }
+            actionIcon(id: "save", symbol: "square.and.arrow.down", help: L10n.tr("保存 (⌘S)", "Save (⌘S)")) {
+                onAction(.save)
+            }
+            actionIcon(id: "copy", symbol: "doc.on.doc", help: L10n.tr("复制 (⌘C)", "Copy (⌘C)")) {
+                onAction(.copy)
+            }
+
+            ShotDarkFrostDivider()
+
+            confirmButton
+
+            actionIcon(id: "cancel", symbol: "xmark", help: L10n.tr("取消 (Esc)", "Cancel (Esc)"), action: onCancel)
         }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { newSize in
-            onMainRowSizeChanged(newSize)
-        }
+        .padding(4)
+        .frame(height: 34)
+        .shotDarkFrostChrome(in: Capsule(), shadowOpacity: 0.38, shadowRadius: 16, shadowY: 6)
     }
 
     // MARK: - Tier 2: Contextual Sub-Pill (Beautify Popover OR Drawing Style OR Active Text Selection)
@@ -234,61 +426,43 @@ struct ShotInlineToolbarView: View {
     }
 
     private var liveTextSelectionPill: some View {
-        darkFrostChrome(in: Capsule()) {
-            ShotLiveTextCopyControls(
-                liveText: state.liveText,
-                style: .darkFrost,
-                onCopySelected: onCopySelectedText,
-                onCopyAll: onCopyAllText
-            )
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-        }
+        ShotLiveTextCopyControls(
+            liveText: state.liveText,
+            style: .darkFrost,
+            onCopySelected: onCopySelectedText,
+            onCopyAll: onCopyAllText
+        )
+        .padding(.horizontal, 10)
+        .frame(height: 32)
+        .shotDarkFrostChrome(in: Capsule())
     }
 
     private func drawingStylePill(for tool: ShotAnnotationTool) -> some View {
-        darkFrostChrome(in: Capsule()) {
-            ShotAnnotationStyleControls(
-                tool: tool,
-                activeColor: $state.activeColor,
-                lineWidth: $state.lineWidth,
-                style: .darkFrost
-            )
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-        }
+        ShotAnnotationStyleControls(
+            tool: tool,
+            activeColor: $state.activeColor,
+            lineWidth: $state.lineWidth,
+            style: .darkFrost
+        )
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .shotDarkFrostChrome(in: Capsule())
     }
 
     private var beautifyPopover: some View {
-        darkFrostChrome(
+        ShotBeautifyControls(
+            config: $state.beautify,
+            layout: .popover,
+            onChanged: onBeautifyChanged,
+            onCommitStyle: onBeautifyStyleCommitted
+        )
+        .padding(12)
+        .shotDarkFrostChrome(
             in: RoundedRectangle(cornerRadius: 14, style: .continuous),
             shadowOpacity: 0.40,
             shadowRadius: 18,
             shadowY: 6
-        ) {
-            ShotBeautifyControls(
-                config: $state.beautify,
-                layout: .popover,
-                onChanged: onBeautifyChanged,
-                onCommitStyle: onBeautifyStyleCommitted
-            )
-            .padding(12)
-        }
-    }
-
-    private func darkFrostChrome<S: InsettableShape, Content: View>(
-        in shape: S,
-        shadowOpacity: Double = 0.34,
-        shadowRadius: CGFloat = 14,
-        shadowY: CGFloat = 5,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        content()
-            .background(ShotSharedPalette.darkFrostSurface, in: shape)
-            .overlay {
-                shape.strokeBorder(ShotSharedPalette.darkFrostBorder, lineWidth: 0.75)
-            }
-            .shadow(color: Color.black.opacity(shadowOpacity), radius: shadowRadius, y: shadowY)
+        )
     }
 
     // MARK: - Shared Row Controls
@@ -309,7 +483,7 @@ struct ShotInlineToolbarView: View {
                 }
             }
             .contentShape(Circle())
-            .onHover { updateHover("beautify", hovering: $0) }
+            .shotTrackHover("beautify", in: $hoveredID)
             .onTapGesture(perform: onToggleBeautify)
             .help(L10n.tr("美化套壳", "Beautify"))
     }
@@ -319,9 +493,7 @@ struct ShotInlineToolbarView: View {
         let on = state.includeWindowShadow && !disabledByBeautify
         let hovered = hoveredID == "shadow" && !disabledByBeautify
         return HStack(alignment: .center, spacing: 4) {
-            Image(systemName: "square.filled.on.square")
-                .font(.system(size: 11.5, weight: .medium))
-                .imageScale(.medium)
+            ShotSymbolIcon("square.filled.on.square", baseSize: 11.5)
                 .symbolRenderingMode(.hierarchical)
                 .frame(width: 14, height: 14, alignment: .center)
             Text(L10n.tr("阴影", "Shadow"))
@@ -342,7 +514,7 @@ struct ShotInlineToolbarView: View {
         }
         .opacity(disabledByBeautify ? 0.35 : 1.0)
         .contentShape(Capsule())
-        .onHover { updateHover("shadow", hovering: !disabledByBeautify && $0) }
+        .shotTrackHover("shadow", in: $hoveredID, isEnabled: !disabledByBeautify)
         .onTapGesture {
             guard !disabledByBeautify else { return }
             onToggleWindowShadow()
@@ -366,13 +538,6 @@ struct ShotInlineToolbarView: View {
             .help(L10n.tr("确认到悬浮卡片 (Return)", "Confirm to Quick Access (Return)"))
     }
 
-    private var divider: some View {
-        Rectangle()
-            .fill(ShotSharedPalette.darkFrostDivider)
-            .frame(width: 1, height: 16)
-            .padding(.horizontal, 3)
-    }
-
     private func toolButton(_ tool: ShotAnnotationTool) -> some View {
         let isSelected = state.activeTool == tool
         let id = "tool.\(tool.rawValue)"
@@ -388,7 +553,7 @@ struct ShotInlineToolbarView: View {
                 }
             }
             .contentShape(Circle())
-            .onHover { updateHover(id, hovering: $0) }
+            .shotTrackHover(id, in: $hoveredID)
             .onTapGesture {
                 onSelectTool(tool)
             }
@@ -412,18 +577,10 @@ struct ShotInlineToolbarView: View {
                 }
             }
             .contentShape(Circle())
-            .onHover { updateHover(id, hovering: $0) }
+            .shotTrackHover(id, in: $hoveredID, isEnabled: isEnabled)
             .onTapGesture {
                 if isEnabled { action() }
             }
             .help(help)
-    }
-
-    private func updateHover(_ id: String, hovering: Bool) {
-        if hovering {
-            hoveredID = id
-        } else if hoveredID == id {
-            hoveredID = nil
-        }
     }
 }

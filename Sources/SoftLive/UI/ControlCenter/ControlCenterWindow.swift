@@ -582,7 +582,7 @@ struct ControlCenterView: View {
                                 .font(.system(size: 11.5, weight: .regular).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        Text(L10n.tr("macOS 实时逐字歌词、硬件监控、空间清理与 Shot 截图", "Real-time lyrics, telemetry, disk cleaner, and Shot for macOS"))
+                        Text(L10n.tr("macOS 逐字歌词、硬件监控、空间清理与 Shot 截图/录屏", "Lyrics, telemetry, cleaner & Shot screenshots/recording"))
                             .font(.system(size: 12.5, weight: .regular))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

@@ -175,6 +175,16 @@ final class Preferences {
     var shotBeautifyCornerRadius: CGFloat { didSet { defaults.set(Double(shotBeautifyCornerRadius), forKey: Key.shotBeautifyCornerRadius) } }
     var shotBeautifyShadowRadius: CGFloat { didSet { defaults.set(Double(shotBeautifyShadowRadius), forKey: Key.shotBeautifyShadowRadius) } }
     var shotInterceptSystemShortcuts: Bool { didSet { defaults.set(shotInterceptSystemShortcuts, forKey: Key.shotInterceptSystemShortcuts) } }
+    var shotRecordFormat: ShotRecordingFormat { didSet { defaults.set(shotRecordFormat.rawValue, forKey: Key.shotRecordFormat) } }
+    var shotRecordCodec: ShotVideoCodec { didSet { defaults.set(shotRecordCodec.rawValue, forKey: Key.shotRecordCodec) } }
+    var shotRecordFPS: ShotRecordingFPS { didSet { defaults.set(shotRecordFPS.rawValue, forKey: Key.shotRecordFPS) } }
+    var shotRecordGIFFPS: ShotGIFFPS { didSet { defaults.set(shotRecordGIFFPS.rawValue, forKey: Key.shotRecordGIFFPS) } }
+    var shotRecordGIFScale: ShotGIFScale { didSet { defaults.set(shotRecordGIFScale.rawValue, forKey: Key.shotRecordGIFScale) } }
+    var shotRecordSystemAudio: Bool { didSet { defaults.set(shotRecordSystemAudio, forKey: Key.shotRecordSystemAudio) } }
+    var shotRecordMicrophone: Bool { didSet { defaults.set(shotRecordMicrophone, forKey: Key.shotRecordMicrophone) } }
+    var shotRecordClickHighlight: Bool { didSet { defaults.set(shotRecordClickHighlight, forKey: Key.shotRecordClickHighlight) } }
+    var shotRecordKeystrokes: Bool { didSet { defaults.set(shotRecordKeystrokes, forKey: Key.shotRecordKeystrokes) } }
+    var shotRecordHideDesktopIcons: Bool { didSet { defaults.set(shotRecordHideDesktopIcons, forKey: Key.shotRecordHideDesktopIcons) } }
     var language: AppLanguage {
         didSet {
             defaults.set(language.rawValue, forKey: Key.language)
@@ -214,6 +224,16 @@ final class Preferences {
         static let shotBeautifyCornerRadius = "shotBeautifyCornerRadius"
         static let shotBeautifyShadowRadius = "shotBeautifyShadowRadius"
         static let shotInterceptSystemShortcuts = "shotInterceptSystemShortcuts"
+        static let shotRecordFormat = "shotRecordFormat"
+        static let shotRecordCodec = "shotRecordCodec"
+        static let shotRecordFPS = "shotRecordFPS"
+        static let shotRecordGIFFPS = "shotRecordGIFFPS"
+        static let shotRecordGIFScale = "shotRecordGIFScale"
+        static let shotRecordSystemAudio = "shotRecordSystemAudio"
+        static let shotRecordMicrophone = "shotRecordMicrophone"
+        static let shotRecordClickHighlight = "shotRecordClickHighlight"
+        static let shotRecordKeystrokes = "shotRecordKeystrokes"
+        static let shotRecordHideDesktopIcons = "shotRecordHideDesktopIcons"
         static let language = "appLanguage"
     }
 
@@ -253,6 +273,16 @@ final class Preferences {
             Key.shotBeautifyCornerRadius: Double(ShotBeautifyConfig.defaultCornerRadius),
             Key.shotBeautifyShadowRadius: Double(ShotBeautifyConfig.defaultShadowRadius),
             Key.shotInterceptSystemShortcuts: false,
+            Key.shotRecordFormat: ShotRecordingFormat.mp4.rawValue,
+            Key.shotRecordCodec: ShotVideoCodec.h264.rawValue,
+            Key.shotRecordFPS: ShotRecordingFPS.fps30.rawValue,
+            Key.shotRecordGIFFPS: ShotGIFFPS.fps15.rawValue,
+            Key.shotRecordGIFScale: ShotGIFScale.standard720.rawValue,
+            Key.shotRecordSystemAudio: true,
+            Key.shotRecordMicrophone: false,
+            Key.shotRecordClickHighlight: false,
+            Key.shotRecordKeystrokes: false,
+            Key.shotRecordHideDesktopIcons: false,
             Key.language: AppLanguage.system.rawValue,
         ])
         showsStatusBarLyrics = defaults.bool(forKey: Key.statusBar)
@@ -287,6 +317,16 @@ final class Preferences {
         shotBeautifyCornerRadius = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyCornerRadius)), 0), 32)
         shotBeautifyShadowRadius = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyShadowRadius)), 0), 48)
         shotInterceptSystemShortcuts = defaults.bool(forKey: Key.shotInterceptSystemShortcuts)
+        shotRecordFormat = defaults.string(forKey: Key.shotRecordFormat).flatMap(ShotRecordingFormat.init(rawValue:)) ?? .mp4
+        shotRecordCodec = defaults.string(forKey: Key.shotRecordCodec).flatMap(ShotVideoCodec.init(rawValue:)) ?? .h264
+        shotRecordFPS = ShotRecordingFPS(rawValue: defaults.integer(forKey: Key.shotRecordFPS)) ?? .fps30
+        shotRecordGIFFPS = ShotGIFFPS(rawValue: defaults.integer(forKey: Key.shotRecordGIFFPS)) ?? .fps15
+        shotRecordGIFScale = defaults.string(forKey: Key.shotRecordGIFScale).flatMap(ShotGIFScale.init(rawValue:)) ?? .standard720
+        shotRecordSystemAudio = defaults.bool(forKey: Key.shotRecordSystemAudio)
+        shotRecordMicrophone = defaults.bool(forKey: Key.shotRecordMicrophone)
+        shotRecordClickHighlight = defaults.bool(forKey: Key.shotRecordClickHighlight)
+        shotRecordKeystrokes = defaults.bool(forKey: Key.shotRecordKeystrokes)
+        shotRecordHideDesktopIcons = defaults.bool(forKey: Key.shotRecordHideDesktopIcons)
         let resolvedLanguage = defaults.string(forKey: Key.language).flatMap(AppLanguage.init(rawValue:)) ?? .system
         language = resolvedLanguage
         L10n.language = resolvedLanguage

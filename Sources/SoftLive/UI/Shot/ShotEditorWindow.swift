@@ -299,7 +299,7 @@ private struct ShotEditorView: View {
                 controller.pinDocument(document)
                 onDone()
             } label: {
-                bottomActionLabel(L10n.tr("贴图", "Pin"), symbol: "pin")
+                ShotActionButtonLabel(L10n.tr("贴图", "Pin"), symbol: "pin")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -307,7 +307,7 @@ private struct ShotEditorView: View {
             Button {
                 controller.copyDocument(document)
             } label: {
-                bottomActionLabel(L10n.tr("复制", "Copy"), symbol: "doc.on.doc")
+                ShotActionButtonLabel(L10n.tr("复制", "Copy"), symbol: "doc.on.doc")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -315,7 +315,7 @@ private struct ShotEditorView: View {
             Button {
                 _ = controller.saveDocument(document)
             } label: {
-                bottomActionLabel(L10n.tr("保存", "Save"), symbol: "square.and.arrow.down")
+                ShotActionButtonLabel(L10n.tr("保存", "Save"), symbol: "square.and.arrow.down")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -366,14 +366,6 @@ private struct ShotEditorView: View {
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: true, vertical: false)
-        }
-    }
-
-    private func bottomActionLabel(_ title: String, symbol: String) -> some View {
-        HStack(alignment: .center, spacing: 4) {
-            ShotSymbolIcon(symbol, baseSize: 11.5)
-                .frame(width: 14, height: 14, alignment: .center)
-            Text(title).lineLimit(1)
         }
     }
 }

@@ -239,15 +239,40 @@ final class AppMenu: NSObject, NSMenuDelegate {
             let shotSubmenu = NSMenu()
             shotSubmenu.autoenablesItems = false
 
-            let areaItem = item(L10n.tr("区域 / 窗口截图", "Area / Window Capture")) { [shotController] in
+            let recordingState = shotController.recordingState
+            let canStartScreenshot = !recordingState.isActiveSession
+
+            let areaItem = item(
+                L10n.tr("区域 / 窗口截图", "Area / Window Capture"),
+                isEnabled: canStartScreenshot
+            ) { [shotController] in
                 shotController.startCapture()
             }
             areaItem.setShortcut(for: .shotCaptureArea)
             shotSubmenu.addItem(areaItem)
 
+            let recordItem: NSMenuItem = switch recordingState {
+            case .idle:
+                item(L10n.tr("屏幕录制", "Screen Recording"), isOn: false) { [shotController] in
+                    shotController.startRecordingPreparation()
+                }
+            case .preparing:
+                item(L10n.tr("取消录屏准备", "Cancel Recording Prep"), isOn: true) { [shotController] in
+                    shotController.cancelRecordingPreparation()
+                }
+            case .recording, .paused:
+                item(L10n.tr("停止录制", "Stop Recording"), isOn: true) { [shotController] in
+                    shotController.stopRecording()
+                }
+            case .finalizing:
+                item(L10n.tr("正在处理录屏…", "Finalizing Recording…"), isOn: false, isEnabled: false) {}
+            }
+            recordItem.setShortcut(for: .shotRecordScreen)
+            shotSubmenu.addItem(recordItem)
+
             let repeatItem = item(
                 L10n.tr("复用上次选区", "Repeat Last Selection"),
-                isEnabled: shotController.lastSelection != nil
+                isEnabled: canStartScreenshot && shotController.lastSelection != nil
             ) { [shotController] in
                 shotController.repeatLastCapture()
             }

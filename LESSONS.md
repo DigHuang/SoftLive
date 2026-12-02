@@ -61,6 +61,10 @@ SoftLive 的代码由 agent 编写和验证。每当有改动需要返工、结�
 - 2026-11-21 真机验证发现，在锁屏或用户尚未响应系统授权弹窗时，访问 `~/Documents/GitHub` 或 `~/Downloads` 的工作线程会在 `__open` 阻塞等待 `tccd` / `UserNotificationCenter`；若与 `~/Library` 缓存在同一个 `concurrentPerform` 栅栏内同步等待，会导致整个空间清理页面长期卡死在「扫描中…」，四张分类卡片全部停在 `--`。拆分为两阶段渐进扫描（先并发扫零 TCC 目录并立即渲染结果，再独立异步扫描 `~/Documents/GitHub` 与 `~/Downloads` 并增量合并），同时在 `Info.plist` 与 `InfoPlist.strings` 补齐 `NSDocumentsFolderUsageDescription` / `NSDownloadsFolderUsageDescription` 后解决。
 - 出现 1 次。
 
+**`AVAssetWriter` 在 `writer.status == .failed` 时调用 `markAsFinished()` 或 `finishWriting` 会抛出无法捕获的 ObjC `NSInternalInconsistencyException`；ImageIO 导出动画 GIF 必须逐帧流式写入，且 `kCGImagePropertyGIFHasGlobalColorMap: false` 在 macOS 26 上表现为首帧写入头 GCT、后续帧携带逐帧 LCT（`0x80`）。**
+- 2026-12-02 审查 `Shot` 录屏与导出时发现：① [`ShotRecordingEngine`](Sources/SoftLive/Shot/ShotRecordingEngine.swift) 在磁盘空间不足或编码器异常导致 `writer.status == .failed` 后若继续执行 `finish(at:)` 的 `markAsFinished()` / `finishWriting`，会直接触发不可捕获的 ObjC 异常崩溃；必须在写入失败时立即置停、清理半成品并单次上报错误，同时在尾帧追加前后双重守卫 `writer.status == .writing`。② [`ShotMediaExporter`](Sources/SoftLive/Shot/ShotMediaExporter.swift) 此前先将整段 GIF 帧解码进 `[CGImage]` 数组造成 O(N) RGBA 内存峰值，改为在 `autoreleasepool` 中逐帧解码并流式写入 `CGImageDestination`；实测 macOS 26 ImageIO 在设置 `kCGImagePropertyGIFHasGlobalColorMap: false` 时仍会把第 0 帧色表写入文件头 GCT（导致 `CGImageSourceCopyProperties` 恒报 `HasGlobalColorMap = 1`），但会在第 `1..N` 帧 Image Descriptor 置位 Local Color Table（`0x80`），[`ShotTests`](Tests/SoftLiveTests/ShotTests.swift) 改为按 GIF89a 块结构直接校验逐帧 LCT。
+- 出现 1 次。
+
 ## 边界与方案
 
 **提议方案之前，先判断它是否在绕过保护：看被绕开的是什么，而不是手段像不像破解。**
@@ -91,6 +95,10 @@ SoftLive 的代码由 agent 编写和验证。每当有改动需要返工、结�
 
 **在 macOS 26 上桥接 SwiftUI 与 AppKit 时，`NSHostingView.sizingOptions = []` 会使 `fittingSize` 归零、`.onGeometryChange` 内不能同步调 `layoutSubtreeIfNeeded()`，且 `.disabled(true)` 不会自动禁用自定义 `NSViewRepresentable` 的追踪区域与辅助功能动作。**
 - 2026-12-02，重构与验证 `Shot` 界面时发现：① 对依赖 `fittingSize` 决定尺寸的 `NSHostingView`（如 `ShotPinnedWindow.controlsHost`、`ShotSelectionOverlay.toolbarHost`、[`ShotToastOverlay`](Sources/SoftLive/UI/Shot/ShotToastOverlay.swift)），在读取 `fittingSize` 前设 `sizingOptions = []` 会返回 `.zero`，必须在读取后再置空或传入 `[.intrinsicContentSize]`（[`ShotSharedControls`](Sources/SoftLive/UI/Shot/ShotSharedControls.swift)）；同时在 `.onGeometryChange` 回调内同步调用 `host.layoutSubtreeIfNeeded()`（[`ShotSelectionOverlay`](Sources/SoftLive/UI/Shot/ShotSelectionOverlay.swift)）会触发 AppKit `_NSDetectedLayoutRecursion`，需移除同步调用并交由状态与 `frame` 变更自然调度下一轮布局。② `ShotPaneView` 给「默认套壳背景」的 [`FrostDropdown`](Sources/SoftLive/UI/Theme/FrostDropdown.swift) 套用 `.disabled(true)` 后，底层 `DropdownTriggerNSView` 仍保留 `NSTrackingArea` 悬停高亮且 VoiceOver `accessibilityPerformPress()` 仍可弹出菜单；必须显式将 `context.environment.isEnabled` 接入底层 `NSView`，在禁用时通过 `updateTrackingAreas()` 移除追踪区域、拦截 `mouseDown`/`accessibilityPerformPress()` 并重写 `isAccessibilityEnabled()`。
+- 出现 1 次。
+
+**不透明 `.screenSaver` 层级全屏覆盖窗会压在 macOS TCC 授权弹窗与系统设置窗口之上；发起 `.notDetermined` 授权请求期间必须暂隐遮罩，跳转系统设置前必须先退出准备会话。**
+- 2026-12-02 审查 [`ShotRecordingPrepOverlay`](Sources/SoftLive/UI/Shot/ShotRecordingPrepOverlay.swift) 时发现，用户在 `.screenSaver` 全屏录屏准备层中首次点击麦克风开关触发 `.notDetermined` 麦克风 TCC 弹窗、或点击已拒绝的麦克风/辅助功能入口跳转系统设置时，全屏遮罩窗口层级高于系统弹窗与设置窗口，会将其完全遮挡导致界面假死。改为在 `.notDetermined` 授权请求期间临时 `orderOut` 所有准备窗口并在授权返回后恢复，在打开系统设置（已拒绝麦克风或未授权辅助功能）前先调用 `cancelRecordingPreparation()` 退出全屏准备层。
 - 出现 1 次。
 
 **检查小尺寸透明图形时，不要把“必须存在 Alpha = 255 的像素”当成有效渲染的条件。**
