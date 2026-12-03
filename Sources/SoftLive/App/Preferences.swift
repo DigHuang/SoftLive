@@ -2,25 +2,6 @@ import CoreGraphics
 import Foundation
 import Observation
 
-enum StageStyle: String, CaseIterable, Sendable {
-    case luminous
-    case inkTrace
-
-    var displayName: String {
-        switch self {
-        case .luminous: L10n.tr("流光", "Luminous")
-        case .inkTrace: L10n.tr("描金", "Ink Trace")
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .luminous: L10n.tr("3D 飞散弹射 · 十字星芒与冲击环", "3D scatter bounce · Cross starbursts & shockwave rings")
-        case .inkTrace: L10n.tr("霓虹笔画激光 · 残影重影与几何爆闪", "Neon stroke laser · Ghost echoes & geometric flash")
-        }
-    }
-}
-
 enum DesktopLyricsSize: String, CaseIterable, Sendable {
     case compact
     case standard
@@ -152,9 +133,6 @@ final class Preferences {
     var desktopLyricsSublineMode: DesktopLyricsSublineMode { didSet { defaults.set(desktopLyricsSublineMode.rawValue, forKey: Key.desktopSubline) } }
     var statusBarWidthPreset: StatusBarWidthPreset { didSet { defaults.set(statusBarWidthPreset.rawValue, forKey: Key.statusBarWidth) } }
     var showsDesktopWidget: Bool { didSet { defaults.set(showsDesktopWidget, forKey: Key.widget) } }
-    var showsStageWindow: Bool { didSet { defaults.set(showsStageWindow, forKey: Key.stageWindow) } }
-    var stageStyle: StageStyle { didSet { defaults.set(stageStyle.rawValue, forKey: Key.stageStyle) } }
-    var stageSparks: Bool { didSet { defaults.set(stageSparks, forKey: Key.stageSparks) } }
     var preferredPlayer: PlayerKind { didSet { defaults.set(preferredPlayer.rawValue, forKey: Key.player) } }
     var monitorStatusBarStyle: MonitorStatusBarStyle { didSet { defaults.set(monitorStatusBarStyle.rawValue, forKey: Key.monitorStyle) } }
     var monitorColoredBars: Bool { didSet { defaults.set(monitorColoredBars, forKey: Key.monitorColoredBars) } }
@@ -201,9 +179,6 @@ final class Preferences {
         static let desktopSubline = "desktopLyricsSublineMode"
         static let statusBarWidth = "statusBarWidthPreset"
         static let widget = "showsDesktopWidget"
-        static let stageWindow = "showsStageWindow"
-        static let stageStyle = "stageStyle"
-        static let stageSparks = "stageSparks"
         static let player = "preferredPlayer"
         static let monitorStyle = "monitorStatusBarStyle"
         static let monitorColoredBars = "monitorColoredBars"
@@ -250,9 +225,6 @@ final class Preferences {
             Key.desktopSubline: DesktopLyricsSublineMode.translationThenNext.rawValue,
             Key.statusBarWidth: StatusBarWidthPreset.standard.rawValue,
             Key.widget: false,
-            Key.stageWindow: false,
-            Key.stageStyle: StageStyle.luminous.rawValue,
-            Key.stageSparks: true,
             Key.player: PlayerKind.netEase.rawValue,
             Key.monitorStyle: MonitorStatusBarStyle.rateAndBars.rawValue,
             Key.monitorColoredBars: false,
@@ -293,9 +265,6 @@ final class Preferences {
         desktopLyricsSublineMode = defaults.decoded(Key.desktopSubline, default: .translationThenNext)
         statusBarWidthPreset = defaults.decoded(Key.statusBarWidth, default: .standard)
         showsDesktopWidget = defaults.bool(forKey: Key.widget)
-        showsStageWindow = defaults.bool(forKey: Key.stageWindow)
-        stageStyle = defaults.decoded(Key.stageStyle, default: .luminous)
-        stageSparks = defaults.bool(forKey: Key.stageSparks)
         preferredPlayer = defaults.decoded(Key.player, default: .netEase)
         monitorStatusBarStyle = defaults.decoded(Key.monitorStyle, default: .rateAndBars)
         monitorColoredBars = defaults.bool(forKey: Key.monitorColoredBars)

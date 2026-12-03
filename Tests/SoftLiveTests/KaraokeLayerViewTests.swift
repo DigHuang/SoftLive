@@ -214,7 +214,7 @@ struct KaraokeLayerViewTests {
         #expect(view.layer?.animation(forKey: "interludeBreath") == nil)
     }
 
-    @Test func rendersDesktopWidgetLyricsAndStageHUDViewsAcrossStates() throws {
+    @Test func rendersDesktopWidgetLyricsAndControlCenterViewsAcrossStates() throws {
         let suiteName = "SoftLiveComponentRenderTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -222,7 +222,6 @@ struct KaraokeLayerViewTests {
         let preferences = Preferences(defaults: defaults)
         preferences.showsDesktopWidget = true
         preferences.showsDesktopLyrics = true
-        preferences.showsStageWindow = true
 
         let model = PlaybackModel(sources: [])
         let interaction = LyricsInteraction()
@@ -245,23 +244,6 @@ struct KaraokeLayerViewTests {
         let lyricsRep = try #require(lyricsHost.bitmapImageRepForCachingDisplay(in: lyricsHost.bounds))
         lyricsHost.cacheDisplay(in: lyricsHost.bounds, to: lyricsRep)
         #expect(lyricsRep.pixelsWide >= Int(DesktopLyricsView.panelSize.width))
-
-        let stageState = StageWindowState()
-        stageState.isHovered = true
-        let stageHost = NSHostingView(
-            rootView: StageWindowView(
-                model: model,
-                preferences: preferences,
-                windowState: stageState,
-                onToggleZoom: {},
-                onClose: {}
-            )
-        )
-        stageHost.frame = NSRect(origin: .zero, size: StageWindow.defaultSize)
-        stageHost.layoutSubtreeIfNeeded()
-        let stageRep = try #require(stageHost.bitmapImageRepForCachingDisplay(in: stageHost.bounds))
-        stageHost.cacheDisplay(in: stageHost.bounds, to: stageRep)
-        #expect(stageRep.pixelsWide >= Int(StageWindow.defaultSize.width))
 
         let monitor = SystemMonitor(preferences: preferences)
         let centerState = ControlCenterState()
@@ -323,7 +305,6 @@ struct KaraokeLayerViewTests {
         #expect(defaults.string(forKey: "appLanguage") == "en")
         #expect(L10n.isEnglish)
         #expect(PlayerKind.netEase.displayName == "NetEase Music")
-        #expect(StageStyle.luminous.displayName == "Luminous")
         #expect(ControlCenterSection.player.title == "Player")
 
         let model = PlaybackModel(sources: [])
@@ -341,7 +322,6 @@ struct KaraokeLayerViewTests {
             "Desktop Lyrics",
             "Lock Desktop Lyrics",
             "Desktop Widget",
-            "Stage Window",
             "Lyrics Offset",
             "Control Center…",
             "Quit SoftLive"
@@ -352,7 +332,6 @@ struct KaraokeLayerViewTests {
         #expect(defaults.string(forKey: "appLanguage") == "zh-Hans")
         #expect(!L10n.isEnglish)
         #expect(PlayerKind.netEase.displayName == "网易云音乐")
-        #expect(StageStyle.luminous.displayName == "流光")
         #expect(ControlCenterSection.player.title == "播放器")
 
         appMenu.menuNeedsUpdate(appMenu.menu)
@@ -362,7 +341,6 @@ struct KaraokeLayerViewTests {
             "桌面歌词",
             "锁定桌面歌词",
             "桌面组件",
-            "演示舞台",
             "歌词偏移",
             "配置中心…",
             "退出 SoftLive"
@@ -473,15 +451,44 @@ struct KaraokeLayerViewTests {
         #expect(screens[0].contains(reset))
         #expect(reset.minY == 48)
 
-        // Undersized frame expands to minSize and clamps cleanly inside visible screen.
-        let tiny = NSRect(x: 1300, y: 800, width: 300, height: 200)
-        let minSize = NSSize(width: 680, height: 440)
-        let clamped = NSWindow.clampedFrame(tiny, visibleFrames: [screens[0]], minSize: minSize)
-        #expect(clamped.size == minSize)
+        // Partially off-screen frame clamps cleanly inside visible screen without resizing.
+        let partial = NSRect(x: 1300, y: 800, width: 396, height: 182)
+        let clamped = NSWindow.clampedFrame(partial, visibleFrames: [screens[0]])
+        #expect(clamped.size == partial.size)
         #expect(screens[0].contains(clamped))
     }
 
-    @Test func resolvesOverlayAndStageSystemSymbolsAndRendersActiveOffsetsAcrossAppearances() async throws {
+    @Test func extractsArtworkPaletteCachesByIdentityAndKeepsMonochromeNeutral() {
+        #expect(ArtworkPalette.cached(for: nil) == .fallback)
+
+        let white = NSImage(size: NSSize(width: 24, height: 24))
+        white.lockFocus()
+        NSColor(deviceWhite: 0.96, alpha: 1).setFill()
+        NSBezierPath.fill(NSRect(x: 0, y: 0, width: 24, height: 24))
+        white.unlockFocus()
+
+        let crimson = NSImage(size: NSSize(width: 24, height: 24))
+        crimson.lockFocus()
+        NSColor(deviceRed: 0.92, green: 0.22, blue: 0.35, alpha: 1).setFill()
+        NSBezierPath.fill(NSRect(x: 0, y: 0, width: 24, height: 24))
+        crimson.unlockFocus()
+
+        let crimsonExtracted = ArtworkPalette.extract(from: crimson)
+        #expect(crimsonExtracted != .fallback)
+
+        let whitePalette = ArtworkPalette.cached(for: white)
+        let accentRGB = whitePalette.accent.usingColorSpace(.deviceRGB)
+        #expect((accentRGB?.saturationComponent ?? 1) < 0.12)
+
+        // Two distinct images must stay cached simultaneously without thrashing.
+        let crimsonPalette = ArtworkPalette.cached(for: crimson)
+        #expect(crimsonPalette == crimsonExtracted)
+        #expect(ArtworkPalette.cached(for: white) == whitePalette)
+        #expect(ArtworkPalette.cached(for: crimson) == crimsonPalette)
+        #expect(whitePalette != crimsonPalette)
+    }
+
+    @Test func resolvesOverlaySystemSymbolsAndRendersActiveOffsetsAcrossAppearances() async throws {
         final class PreviewSource: PlayerSource {
             let kind: PlayerKind = .netEase
             var state: PlaybackState?
@@ -495,7 +502,6 @@ struct KaraokeLayerViewTests {
             "cursorarrow",
             "eye.slash",
             "stop.fill",
-            "sparkle",
             "play.fill",
             "pause.fill",
         ]

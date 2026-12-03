@@ -51,7 +51,7 @@ struct DesktopWidgetView: View {
             let recent = model.recentTracks[selected]
             let activeImage = playback != nil ? model.artwork : model.recentArtworks[selected]
             let hasArtwork = activeImage != nil
-            let palette = StagePalette.cached(for: activeImage)
+            let palette = ArtworkPalette.cached(for: activeImage)
             let accent = hasArtwork ? Color(nsColor: palette.accent) : SoftLiveTheme.accent
 
             VStack(alignment: .leading, spacing: 0) {
@@ -99,11 +99,11 @@ struct DesktopWidgetView: View {
 
     // MARK: - Artwork Aura + Frost Glass Surface
 
-    private func cardSurface(palette: StagePalette, hasArtwork: Bool) -> some View {
+    private func cardSurface(palette: ArtworkPalette, hasArtwork: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         let isDark = colorScheme == .dark
         let primaryGlow = Color(nsColor: palette.accent)
-        let secondaryGlow = Color(nsColor: palette.orbSecondary)
+        let secondaryGlow = Color(nsColor: palette.secondaryGlow)
 
         return ZStack {
             shape.fill(

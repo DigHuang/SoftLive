@@ -434,30 +434,6 @@ struct ControlCenterView: View {
                     label: { $0.displayName }
                 )
             }
-
-            ControlCenterForm.group(title: L10n.tr("演示舞台", "Stage Mode")) {
-                ControlCenterForm.toggleRow(
-                    L10n.tr("开启演示舞台", "Enable Stage Window"),
-                    isOn: ControlCenterForm.binding(preferences, \.showsStageWindow)
-                )
-
-                ControlCenterForm.rowDivider
-
-                ControlCenterForm.row(L10n.tr("律动风格", "Kinetic Style")) {
-                    ControlCenterForm.segmentedPicker(
-                        options: StageStyle.allCases,
-                        selection: ControlCenterForm.binding(preferences, \.stageStyle),
-                        label: { $0.displayName }
-                    )
-                }
-
-                ControlCenterForm.rowDivider
-
-                ControlCenterForm.toggleRow(
-                    L10n.tr("星火粒子特效", "Spark Particles"),
-                    isOn: ControlCenterForm.binding(preferences, \.stageSparks)
-                )
-            }
         }
     }
 
@@ -593,7 +569,7 @@ struct ControlCenterView: View {
                 )
                 ControlCenterForm.rowDivider
                 shortcutRow(
-                    title: L10n.tr("切下一首（悬浮歌词 / 桌面组件 / 舞台）", "Skip to next track (Lyrics / Widget / Stage)"),
+                    title: L10n.tr("切下一首（悬浮歌词 / 桌面组件）", "Skip to next track (Lyrics / Widget)"),
                     shortcut: L10n.tr("双击", "Double-Click")
                 )
                 ControlCenterForm.rowDivider

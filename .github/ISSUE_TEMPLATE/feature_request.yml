@@ -20,7 +20,7 @@ body:
     id: proposal
     attributes:
       label: Proposed Behavior / UI
-      description: How should it work across the menu bar, desktop overlay, desktop widget, Stage Mode, or system monitor?
+      description: How should it work across the menu bar, desktop overlay, desktop widget, or system monitor?
     validations:
       required: true
 

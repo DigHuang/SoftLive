@@ -14,7 +14,6 @@ body:
       label: Component
       options:
         - Menu Bar Lyrics / Desktop Floating Lyrics / Desktop Widget
-        - Stage Mode Window
         - NetEase Cloud Music Playback & Seek Sync
         - Apple Music Playback & Seek Sync
         - Lyrics Parsing & Translation Matching (YRC / LRC / LRCLIB)

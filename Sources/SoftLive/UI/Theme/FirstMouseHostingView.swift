@@ -14,7 +14,6 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content>, FirstM
     var hitTestMargin: CGFloat = 0
     var isWindowMovableByDrag = false
     var stripsCommandModifier = false
-    var makesKeyWhenAppActive = false
     var forwardsRightClickMenu = false
 
     private var mouseDownPoint: NSPoint?
@@ -30,7 +29,6 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content>, FirstM
         hitTestMargin: CGFloat = 0,
         isWindowMovableByDrag: Bool = false,
         stripsCommandModifier: Bool = false,
-        makesKeyWhenAppActive: Bool = false,
         forwardsRightClickMenu: Bool = false
     ) {
         self.init(rootView: rootView)
@@ -38,7 +36,6 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content>, FirstM
         self.hitTestMargin = hitTestMargin
         self.isWindowMovableByDrag = isWindowMovableByDrag
         self.stripsCommandModifier = stripsCommandModifier
-        self.makesKeyWhenAppActive = makesKeyWhenAppActive
         self.forwardsRightClickMenu = forwardsRightClickMenu
     }
 
@@ -64,9 +61,6 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content>, FirstM
     }
 
     override func mouseDown(with event: NSEvent) {
-        if makesKeyWhenAppActive, NSApp.isActive {
-            window?.makeKey()
-        }
         mouseDownPoint = isWindowMovableByDrag ? event.locationInWindow : nil
         super.mouseDown(with: eventForForwarding(event))
     }

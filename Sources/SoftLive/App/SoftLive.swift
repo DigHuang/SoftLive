@@ -28,7 +28,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitorStatusBar: MonitorStatusBar?
     private var desktopLyrics: OverlayPanel?
     private var desktopWidget: OverlayPanel?
-    private var stageWindow: StageWindow?
     private var controlCenterWindow: ControlCenterWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -46,7 +45,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         lyricsStatusBar = LyricsStatusBar(model: model, preferences: preferences, menu: appMenu.menu)
         desktopLyrics = DesktopLyrics.makePanel(model: model, preferences: preferences, menu: appMenu.menu)
         desktopWidget = DesktopWidget.makePanel(model: model, preferences: preferences, menu: appMenu.menu)
-        stageWindow = StageWindow(model: model, preferences: preferences, menu: appMenu.menu)
         shotCoordinator = ShotCoordinator(controller: shotController)
         controlCenterWindow = ControlCenterWindow(
             model: model,
