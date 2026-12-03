@@ -2,6 +2,67 @@ import AppKit
 @preconcurrency import AVFoundation
 import CoreGraphics
 import CoreMedia
+import QuartzCore
+
+// MARK: - Shared AppKit & Screen Helpers
+
+extension NSScreen {
+    /// Active screen currently under the mouse cursor, falling back to `.main` or the first connected display.
+    static var shotActiveScreen: NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return screens.first { $0.frame.contains(mouse) } ?? main ?? screens.first
+    }
+
+    /// Visible frame of `shotActiveScreen`, falling back to a 1440×900 desktop rectangle when headless.
+    static var shotActiveVisibleFrame: NSRect {
+        shotActiveScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+}
+
+extension NSPanel {
+    /// Configures common non-activating floating panel behavior across Shot HUD, toast, pin, and card panels.
+    func configureShotFloatingPanel(
+        level: NSWindow.Level,
+        collectionBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle],
+        hasShadow: Bool = false,
+        ignoresMouseEvents: Bool = false
+    ) {
+        self.level = level
+        self.collectionBehavior = collectionBehavior
+        isOpaque = false
+        backgroundColor = .clear
+        self.hasShadow = hasShadow
+        self.ignoresMouseEvents = ignoresMouseEvents
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+    }
+}
+
+extension NSView {
+    /// Replaces any prior tracking area with a full-bounds active mouse/cursor tracking region.
+    func installShotOverlayTrackingArea(_ trackingArea: inout NSTrackingArea?) {
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+}
+
+extension CALayer {
+    /// Performs layer geometry updates without Core Animation's implicit 0.25 s interpolation.
+    static func shotWithoutAnimation(_ updates: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        updates()
+        CATransaction.commit()
+    }
+}
 
 // MARK: - 8-Handle Selection Geometry & Drawing
 
@@ -89,6 +150,35 @@ enum ShotSelectionHandle: CaseIterable, Equatable, Sendable {
         }
     }
 
+    static let corners: [ShotSelectionHandle] = [.bottomLeft, .bottomRight, .topLeft, .topRight]
+
+    /// Updates a drag-creation `anchor` (shifting on Space-pan) and returns the clamped selection rect.
+    static func draggedRect(
+        anchor start: inout CGPoint,
+        current: CGPoint,
+        previous: CGPoint,
+        spacePressed: Bool,
+        in bounds: CGRect
+    ) -> CGRect {
+        if spacePressed {
+            start = CGPoint(x: start.x + current.x - previous.x, y: start.y + current.y - previous.y)
+        }
+        return ShotCoordinateMath.clampedRect(
+            ShotCoordinateMath.normalizedRect(from: start, to: current),
+            within: bounds
+        )
+    }
+
+    /// Translates `rect` by `(dx, dy)` while keeping it wholly within `bounds`.
+    static func movedRect(_ rect: CGRect, dx: CGFloat, dy: CGFloat, in bounds: CGRect) -> CGRect {
+        var result = rect
+        let maxOriginX = max(bounds.minX, bounds.maxX - result.width)
+        let maxOriginY = max(bounds.minY, bounds.maxY - result.height)
+        result.origin.x = min(max(bounds.minX, result.origin.x + dx), maxOriginX)
+        result.origin.y = min(max(bounds.minY, result.origin.y + dy), maxOriginY)
+        return result
+    }
+
     /// Moves or resizes `rect` by `(deltaX, deltaY)` clamped to `bounds` with minimum edge `minSize`.
     static func nudgedRect(
         _ rect: CGRect,
@@ -112,23 +202,26 @@ enum ShotSelectionHandle: CaseIterable, Equatable, Sendable {
             }
         } else {
             if deltaX != 0 {
-                let maxOriginX = max(bounds.minX, bounds.maxX - result.width)
-                result.origin.x = min(max(bounds.minX, result.origin.x + deltaX), maxOriginX)
+                result.origin.x = movedRect(result, dx: deltaX, dy: 0, in: bounds).origin.x
             }
             if deltaY != 0 {
-                let maxOriginY = max(bounds.minY, bounds.maxY - result.height)
-                result.origin.y = min(max(bounds.minY, result.origin.y + deltaY), maxOriginY)
+                result.origin.y = movedRect(result, dx: 0, dy: deltaY, in: bounds).origin.y
             }
         }
         return result
     }
 
-    static func drawHandles(around rect: CGRect, in ctx: CGContext, strokeColor: CGColor) {
+    static func drawHandles(
+        around rect: CGRect,
+        handles: [ShotSelectionHandle] = allCases,
+        in ctx: CGContext,
+        strokeColor: CGColor
+    ) {
         ctx.saveGState()
         ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
         ctx.setStrokeColor(strokeColor)
         ctx.setLineWidth(1.5)
-        for handle in allCases {
+        for handle in handles {
             let pt = handle.point(in: rect)
             let dot = CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)
             ctx.fillEllipse(in: dot)
@@ -194,6 +287,35 @@ final class ShotFrozenDisplayPanel<Canvas: NSView>: NSPanel {
         }
         super.sendEvent(event)
     }
+
+    /// Presents all display panels and activates/focuses the display containing the cursor.
+    static func presentAll(_ panels: [ShotFrozenDisplayPanel<Canvas>]) {
+        let mouse = NSEvent.mouseLocation
+        let primary = panels.first { $0.frame.contains(mouse) } ?? panels.first
+        NSApp.activate()
+        for panel in panels {
+            panel.orderFrontRegardless()
+        }
+        if let primary {
+            primary.makeKeyAndOrderFront(nil)
+            primary.makeFirstResponder(primary.canvasView)
+        }
+        NSCursor.crosshair.set()
+    }
+
+    /// Tears down all display panels, clears their canvas views, and restores the arrow cursor.
+    static func tearDownAll(
+        _ panels: inout [ShotFrozenDisplayPanel<Canvas>],
+        tearDownCanvas: (Canvas) -> Void
+    ) {
+        for panel in panels {
+            tearDownCanvas(panel.canvasView)
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+        panels.removeAll()
+        NSCursor.arrow.set()
+    }
 }
 
 // MARK: - Shared Overlay CoreGraphics Drawing
@@ -233,23 +355,77 @@ enum ShotOverlayDrawing {
         ctx.restoreGState()
     }
 
-    /// Strokes a rounded accent hover border around a window candidate and draws its dimension badge pill.
+    /// Clips `ctx` to `rect`, optionally rounding corners when `cornerRadius > 0`.
+    static func clip(to rect: CGRect, cornerRadius: CGFloat, in ctx: CGContext) {
+        if cornerRadius > 0 {
+            let r = min(cornerRadius, min(rect.width, rect.height) / 2)
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+            ctx.clip()
+        } else {
+            ctx.clip(to: rect)
+        }
+    }
+
+    /// Strokes an inset rounded rectangle clamped to half the shorter edge.
+    static func drawRoundedStroke(
+        in rect: CGRect,
+        inset: CGFloat,
+        cornerRadius: CGFloat,
+        color: CGColor,
+        lineWidth: CGFloat,
+        in ctx: CGContext
+    ) {
+        let insetRect = rect.insetBy(dx: inset, dy: inset)
+        guard insetRect.width > 0, insetRect.height > 0 else { return }
+        ctx.saveGState()
+        let r = min(cornerRadius, min(insetRect.width, insetRect.height) / 2)
+        ctx.addPath(CGPath(roundedRect: insetRect, cornerWidth: r, cornerHeight: r, transform: nil))
+        ctx.setStrokeColor(color)
+        ctx.setLineWidth(lineWidth)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    /// Strokes a crisp two-pass selection/recording border: solid under-stroke topped by a dashed accent stroke.
+    static func drawDashedRectBorder(
+        in rect: CGRect,
+        inset: CGFloat,
+        baseColor: CGColor,
+        baseWidth: CGFloat,
+        dashColor: CGColor,
+        dashWidth: CGFloat,
+        dashPattern: [CGFloat],
+        in ctx: CGContext
+    ) {
+        let strokeRect = rect.insetBy(dx: inset, dy: inset)
+        guard strokeRect.width > 0, strokeRect.height > 0 else { return }
+        ctx.saveGState()
+        ctx.setStrokeColor(baseColor)
+        ctx.setLineWidth(baseWidth)
+        ctx.stroke(strokeRect)
+
+        ctx.setStrokeColor(dashColor)
+        ctx.setLineWidth(dashWidth)
+        ctx.setLineDash(phase: 0, lengths: dashPattern)
+        ctx.stroke(strokeRect)
+        ctx.restoreGState()
+    }
+
+    /// Draws a rounded accent hover border around a window candidate and draws its dimension badge pill.
     static func drawWindowHighlight(
         _ rect: CGRect,
         label: String,
         in bounds: CGRect,
         context ctx: CGContext
     ) {
-        let insetRect = rect.insetBy(dx: 1, dy: 1)
-        guard insetRect.width > 0, insetRect.height > 0 else { return }
-        ctx.saveGState()
-        let r = min(windowCornerRadius, min(insetRect.width, insetRect.height) / 2)
-        let border = CGPath(roundedRect: insetRect, cornerWidth: r, cornerHeight: r, transform: nil)
-        ctx.addPath(border)
-        ctx.setStrokeColor(SoftLiveTheme.accentNSColor.cgColor)
-        ctx.setLineWidth(2.5)
-        ctx.strokePath()
-        ctx.restoreGState()
+        drawRoundedStroke(
+            in: rect,
+            inset: 1,
+            cornerRadius: windowCornerRadius,
+            color: SoftLiveTheme.accentNSColor.cgColor,
+            lineWidth: 2.5,
+            in: ctx
+        )
 
         let text = "\(label)  ·  \(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))"
         drawInfoPill(
@@ -258,6 +434,27 @@ enum ShotOverlayDrawing {
             in: bounds,
             context: ctx
         )
+    }
+
+    /// Draws an info pill anchored just above `rect`, falling back inside the top edge when near the screen top.
+    static func drawSelectionInfoPill(
+        _ text: String,
+        around rect: CGRect,
+        in bounds: CGRect,
+        context ctx: CGContext
+    ) {
+        let pillY = rect.maxY + 8 <= bounds.height - 30 ? rect.maxY + 8 : max(10, rect.maxY - 30)
+        drawInfoPill(text, anchor: CGPoint(x: max(10, rect.minX), y: pillY), in: bounds, context: ctx)
+    }
+
+    /// Fills a dark video stage backdrop and draws an optional aspect-fitted poster thumbnail.
+    static func drawVideoPoster(_ image: NSImage?, in bounds: CGRect, backgroundColor: NSColor) {
+        backgroundColor.setFill()
+        bounds.fill()
+        guard let image else { return }
+        let target = ShotCoordinateMath.aspectFitRect(size: image.size, in: bounds)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1.0)
     }
 
     /// Draws a compact dark-frost info pill clamped within `bounds`.

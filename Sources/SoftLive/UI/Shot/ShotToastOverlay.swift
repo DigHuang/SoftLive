@@ -16,14 +16,10 @@ final class ShotToastWindow: NSPanel {
             defer: false
         )
         // Stay above the full-screen `.screenSaver` selection overlay so on-screen Live Text copy feedback is always visible.
-        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        ignoresMouseEvents = true
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
+        configureShotFloatingPanel(
+            level: NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1),
+            ignoresMouseEvents: true
+        )
 
         host.frame = NSRect(origin: .zero, size: size)
         contentView = host
@@ -32,11 +28,7 @@ final class ShotToastWindow: NSPanel {
     }
 
     private func positionOnActiveScreen(size: NSSize) {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-        guard let visible = screen?.visibleFrame else { return }
+        guard let visible = NSScreen.shotActiveScreen?.visibleFrame else { return }
         let origin = NSPoint(
             x: round(visible.midX - size.width / 2),
             y: round(visible.minY + 64)

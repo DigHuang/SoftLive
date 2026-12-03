@@ -6,19 +6,6 @@ import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-private extension NSPanel {
-    func configureFloatingHUD(level: NSWindow.Level, ignoresMouseEvents: Bool) {
-        self.level = level
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        self.ignoresMouseEvents = ignoresMouseEvents
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-    }
-}
-
 /// Owns all active screen-recording chrome (outer area border, floating control bar, and optional
 /// click-ripple / keystroke HUD / wallpaper desktop-icons veil). Allocated ONLY during recording and
 /// torn down atomically on stop, cancel, or app exit.
@@ -210,7 +197,7 @@ private final class ShotRecordingBorderPanel: NSPanel {
             defer: false
         )
 
-        configureFloatingHUD(level: .floating, ignoresMouseEvents: true)
+        configureShotFloatingPanel(level: .floating, ignoresMouseEvents: true)
 
         let borderView = ShotRecordingBorderView(
             frame: NSRect(origin: .zero, size: panelFrame.size),
@@ -333,30 +320,33 @@ private final class ShotRecordingBorderView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.saveGState()
-        let strokeRect = bounds.insetBy(dx: 1.5, dy: 1.5)
         if isFullDisplay {
+            ctx.saveGState()
             ctx.setStrokeColor(ShotSharedPalette.recordCrimsonNSColor.withAlphaComponent(0.75).cgColor)
             ctx.setLineWidth(3.0)
-            ctx.stroke(strokeRect)
+            ctx.stroke(bounds.insetBy(dx: 1.5, dy: 1.5))
+            ctx.restoreGState()
         } else if cornerRadius > 4 {
-            let r = min(cornerRadius, min(strokeRect.width, strokeRect.height) / 2)
-            let path = CGPath(roundedRect: strokeRect, cornerWidth: r, cornerHeight: r, transform: nil)
-            ctx.addPath(path)
-            ctx.setStrokeColor(ShotSharedPalette.recordCrimsonNSColor.withAlphaComponent(0.92).cgColor)
-            ctx.setLineWidth(2.0)
-            ctx.strokePath()
+            ShotOverlayDrawing.drawRoundedStroke(
+                in: bounds,
+                inset: 1.5,
+                cornerRadius: cornerRadius,
+                color: ShotSharedPalette.recordCrimsonNSColor.withAlphaComponent(0.92).cgColor,
+                lineWidth: 2.0,
+                in: ctx
+            )
         } else {
-            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.72))
-            ctx.setLineWidth(1.5)
-            ctx.stroke(strokeRect)
-
-            ctx.setStrokeColor(ShotSharedPalette.recordCrimsonNSColor.withAlphaComponent(0.95).cgColor)
-            ctx.setLineWidth(1.5)
-            ctx.setLineDash(phase: 0, lengths: [6, 5])
-            ctx.stroke(strokeRect)
+            ShotOverlayDrawing.drawDashedRectBorder(
+                in: bounds,
+                inset: 1.5,
+                baseColor: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.72),
+                baseWidth: 1.5,
+                dashColor: ShotSharedPalette.recordCrimsonNSColor.withAlphaComponent(0.95).cgColor,
+                dashWidth: 1.5,
+                dashPattern: [6, 5],
+                in: ctx
+            )
         }
-        ctx.restoreGState()
     }
 }
 
@@ -364,7 +354,7 @@ private final class ShotRecordingBorderView: NSView {
 
 /// Draggable, non-activating floating dark-frost control bar excluded from `SCStream`.
 private final class ShotRecordingControlBarPanel: NSPanel {
-    private static let shadowInset: CGFloat = 18
+    fileprivate static let shadowInset: CGFloat = 18
 
     init(
         target: ShotRecordingTarget,
@@ -389,7 +379,7 @@ private final class ShotRecordingControlBarPanel: NSPanel {
             defer: false
         )
 
-        configureFloatingHUD(
+        configureShotFloatingPanel(
             level: NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1),
             ignoresMouseEvents: false
         )
@@ -443,7 +433,7 @@ private struct ShotRecordingControlBarObservedView: View {
             onRestart: { controller.restartRecording() },
             onCancel: { controller.cancelRecording() }
         )
-        .padding(18)
+        .padding(ShotRecordingControlBarPanel.shadowInset)
     }
 }
 
@@ -535,18 +525,15 @@ private struct ShotRecordingControlBarView: View {
     }
 
     private var stopButton: some View {
-        let hovered = hoveredID == "stop"
-        return ShotSymbolIcon("stop.fill", baseSize: 12.5)
-            .foregroundStyle(Color.white)
-            .frame(width: 28, height: 28)
-            .background(
-                ShotSharedPalette.recordCrimson.opacity(hovered ? 0.88 : 1.0),
-                in: Circle()
-            )
-            .contentShape(Circle())
-            .shotTrackHover("stop", in: $hoveredID)
-            .onTapGesture(perform: onStop)
-            .help(L10n.tr("停止录制", "Stop Recording"))
+        ShotDarkFrostIconButton(
+            id: "stop",
+            hoveredID: $hoveredID,
+            symbol: "stop.fill",
+            diameter: 28,
+            tone: .crimson,
+            help: L10n.tr("停止录制", "Stop Recording"),
+            action: onStop
+        )
     }
 
     private func controlButton(
@@ -556,20 +543,18 @@ private struct ShotRecordingControlBarView: View {
         help: String,
         action: @escaping () -> Void
     ) -> some View {
-        let hovered = hoveredID == id
-        return ShotSymbolIcon(symbol, baseSize: 12.5)
-            .offset(x: xOffset)
-            .foregroundStyle(Color.white.opacity(hovered ? 1.0 : 0.88))
-            .frame(width: 28, height: 28)
-            .background {
-                if hovered {
-                    Circle().fill(Color.white.opacity(0.14))
-                }
-            }
-            .contentShape(Circle())
-            .shotTrackHover(id, in: $hoveredID)
-            .onTapGesture(perform: action)
-            .help(help)
+        ShotDarkFrostIconButton(
+            id: id,
+            hoveredID: $hoveredID,
+            symbol: symbol,
+            diameter: 28,
+            xOffset: xOffset,
+            idleOpacity: 0.88,
+            brightenOnHover: true,
+            tone: .standard(hoverOpacity: 0.14),
+            help: help,
+            action: action
+        )
     }
 
     private func updatePulseAnimation() {
@@ -624,7 +609,7 @@ private final class ShotClickRippleOverlay: NSPanel {
             defer: false
         )
 
-        configureFloatingHUD(level: .floating, ignoresMouseEvents: true)
+        configureShotFloatingPanel(level: .floating, ignoresMouseEvents: true)
         alphaValue = 1.0
 
         let host = NSView(frame: NSRect(origin: .zero, size: screenFrame.size))
@@ -756,7 +741,7 @@ private final class ShotKeystrokeOverlay: NSPanel {
             defer: false
         )
 
-        configureFloatingHUD(level: .floating, ignoresMouseEvents: true)
+        configureShotFloatingPanel(level: .floating, ignoresMouseEvents: true)
         // Keep panel alpha at 1.0 so `SCShareableContent` includes its window ID on start;
         // visibility is driven strictly by the inner pill view.
         alphaValue = 1.0

@@ -342,8 +342,7 @@ final class ShotLiveTextOverlay: NSObject, ImageAnalysisOverlayViewDelegate {
         return true
     }
 
-    @discardableResult
-    func selectAll() -> Bool {
+    private func selectAll() -> Bool {
         guard state.isActive, isInteractionEnabled, hasRecognizedText, let overlay = containerView?.overlayView else {
             return false
         }

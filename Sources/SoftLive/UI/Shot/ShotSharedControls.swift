@@ -78,6 +78,165 @@ struct ShotDarkFrostDivider: View {
     }
 }
 
+/// Crisp `0.5 pt` hairline separator shared across Shot Studio and Trim window chrome.
+struct ShotHairlineDivider: View {
+    var axis: Axis = .horizontal
+
+    var body: some View {
+        Rectangle()
+            .fill(SoftLiveTheme.hairline)
+            .frame(
+                width: axis == .vertical ? 0.5 : nil,
+                height: axis == .horizontal ? 0.5 : nil
+            )
+    }
+}
+
+/// Shared circular dark-frost icon toggle/action button used across Shot inline toolbars,
+/// recording docks, recording HUD bars, and pinned image controls.
+struct ShotDarkFrostIconButton: View {
+    enum Tone: Equatable {
+        case standard(hoverOpacity: Double = 0.12)
+        case active
+        case prominent
+        case crimson
+    }
+
+    let id: String
+    @Binding var hoveredID: String?
+    let symbol: String
+    var symbolSize: CGFloat = 12.5
+    var diameter: CGFloat = 26
+    var xOffset: CGFloat = 0
+    var idleOpacity: Double = 0.86
+    var disabledOpacity: Double = 0.30
+    var brightenOnHover: Bool = false
+    var tone: Tone = .standard()
+    var isEnabled: Bool = true
+    let help: String
+    let action: () -> Void
+
+    private var isHovered: Bool { hoveredID == id && isEnabled }
+
+    private var foregroundColor: Color {
+        guard isEnabled else { return Color.white.opacity(disabledOpacity) }
+        switch tone {
+        case .prominent, .active, .crimson:
+            return .white
+        case .standard:
+            return Color.white.opacity(isHovered && brightenOnHover ? 1.0 : idleOpacity)
+        }
+    }
+
+    var body: some View {
+        ShotSymbolIcon(symbol, baseSize: symbolSize)
+            .offset(x: xOffset)
+            .foregroundStyle(foregroundColor)
+            .frame(width: diameter, height: diameter)
+            .background {
+                switch tone {
+                case .crimson:
+                    Circle().fill(ShotSharedPalette.recordCrimson.opacity(isHovered ? 0.88 : 1.0))
+                case .prominent:
+                    Circle().fill(SoftLiveTheme.accent)
+                case .active:
+                    Circle().fill(SoftLiveTheme.accent.opacity(0.45))
+                case .standard(let hoverOpacity):
+                    if isHovered {
+                        Circle().fill(Color.white.opacity(hoverOpacity))
+                    }
+                }
+            }
+            .contentShape(Circle())
+            .shotTrackHover(id, in: $hoveredID, isEnabled: isEnabled)
+            .onTapGesture {
+                if isEnabled { action() }
+            }
+            .help(help)
+    }
+}
+
+/// Shared resizable `.fullSizeContentView` window base enforcing minimum size across `NSHostingView`
+/// layout passes and unloading its SwiftUI subtree immediately on close.
+class ShotStudioWindow: NSWindow, NSWindowDelegate {
+    class var minimumWindowSize: NSSize { NSSize(width: 760, height: 540) }
+
+    override var minSize: NSSize {
+        get { type(of: self).minimumWindowSize }
+        set { super.minSize = type(of: self).minimumWindowSize }
+    }
+
+    override var contentMinSize: NSSize {
+        get { type(of: self).minimumWindowSize }
+        set { super.contentMinSize = type(of: self).minimumWindowSize }
+    }
+
+    init(title: String, defaultSize: NSSize) {
+        super.init(
+            contentRect: NSRect(origin: .zero, size: defaultSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        self.title = title
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isMovableByWindowBackground = false
+        isReleasedWhenClosed = false
+        collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
+        delegate = self
+    }
+
+    func installStudioContent(_ rootView: some View) {
+        let host = NSHostingView(rootView: rootView)
+        host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
+        host.frame = NSRect(origin: .zero, size: frame.size)
+        contentView = host
+
+        let enforcedMin = type(of: self).minimumWindowSize
+        minSize = enforcedMin
+        contentMinSize = enforcedMin
+
+        if let visible = NSScreen.main?.visibleFrame {
+            setFrameOrigin(NSPoint(
+                x: round(visible.midX - frame.width / 2),
+                y: round(visible.midY - frame.height / 2)
+            ))
+        }
+        didUpdateWindowSize(frame.size)
+    }
+
+    func show() {
+        didUpdateWindowSize(frame.size)
+        contentView?.frame = NSRect(origin: .zero, size: frame.size)
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+    }
+
+    func didUpdateWindowSize(_ size: NSSize) {}
+
+    func willCloseStudioWindow() {}
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        let enforcedMin = type(of: self).minimumWindowSize
+        return NSSize(
+            width: max(frameSize.width, enforcedMin.width),
+            height: max(frameSize.height, enforcedMin.height)
+        )
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        didUpdateWindowSize(frame.size)
+        contentView?.frame = NSRect(origin: .zero, size: frame.size)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        willCloseStudioWindow()
+        contentView = nil
+    }
+}
+
 /// Compact icon + single-line title label shared by Shot Studio and Trim footer action buttons.
 struct ShotActionButtonLabel: View {
     let title: String
@@ -340,12 +499,13 @@ private struct ShotBackdropSwatch: View {
     var body: some View {
         let isDarkFrost = style == .darkFrost
         let cornerRadius: CGFloat = isDarkFrost ? 6 : 8
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let stops = preset.gradientStops
 
         VStack(spacing: isDarkFrost ? 3 : 4) {
             ZStack {
                 if stops.isEmpty {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    shape
                         .fill(isDarkFrost ? Color.white.opacity(0.10) : SoftLiveTheme.insetWell)
                         .overlay {
                             Image(systemName: "checkerboard.rectangle")
@@ -353,10 +513,10 @@ private struct ShotBackdropSwatch: View {
                                 .foregroundStyle(isDarkFrost ? Color.white.opacity(0.75) : Color.secondary)
                         }
                 } else if stops.count == 1 {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    shape
                         .fill(Color(nsColor: stops[0].nsColor))
                 } else {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    shape
                         .fill(
                             LinearGradient(
                                 colors: stops.map { Color(nsColor: $0.nsColor) },
@@ -368,7 +528,7 @@ private struct ShotBackdropSwatch: View {
             }
             .frame(width: isDarkFrost ? 48 : nil, height: isDarkFrost ? 24 : 36)
             .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                shape
                     .strokeBorder(
                         isSelected
                             ? (isDarkFrost ? Color.white : SoftLiveTheme.accent)
