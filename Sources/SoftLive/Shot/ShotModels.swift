@@ -156,9 +156,17 @@ nonisolated struct ShotColor: Equatable, Hashable, Sendable {
 }
 
 nonisolated struct ShotBeautifyConfig: Equatable, Sendable {
+    static let paddingRange: ClosedRange<CGFloat> = 0...120
+    static let cornerRadiusRange: ClosedRange<CGFloat> = 0...32
+    static let shadowRadiusRange: ClosedRange<CGFloat> = 0...48
+
     static let defaultPadding: CGFloat = 36
     static let defaultCornerRadius: CGFloat = 12
     static let defaultShadowRadius: CGFloat = 24
+
+    static func clamp(_ value: CGFloat, to range: ClosedRange<CGFloat>) -> CGFloat {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
 
     var isEnabled: Bool
     var preset: ShotBackdropPreset
@@ -649,5 +657,26 @@ struct ShotToastMessage: Identifiable, Equatable, Sendable {
         self.title = title
         self.subtitle = subtitle
         self.swatchColor = swatchColor
+    }
+}
+
+/// Shared localized error contract for Shot capture and recording errors.
+/// `nonisolated` ensures `NSError` bridging on background queues safely reads the English fallback
+/// without touching `@MainActor`-isolated `L10n` state.
+nonisolated protocol ShotLocalizedError: LocalizedError {
+    var bilingualMessages: (zh: String, en: String) { get }
+}
+
+nonisolated extension ShotLocalizedError {
+    @MainActor var localizedMessage: String {
+        let pair = bilingualMessages
+        return L10n.tr(pair.zh, pair.en)
+    }
+
+    var errorDescription: String? {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { localizedMessage }
+        }
+        return bilingualMessages.en
     }
 }

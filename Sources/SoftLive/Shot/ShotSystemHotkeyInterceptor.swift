@@ -22,7 +22,7 @@ final class ShotSystemHotkeyInterceptor {
 
     init(
         onTriggerSoftLiveShot: @escaping () -> Void,
-        onTriggerSoftLiveRecord: @escaping () -> Void = {}
+        onTriggerSoftLiveRecord: @escaping () -> Void
     ) {
         self.onTriggerSoftLiveShot = onTriggerSoftLiveShot
         self.onTriggerSoftLiveRecord = onTriggerSoftLiveRecord
@@ -43,10 +43,7 @@ final class ShotSystemHotkeyInterceptor {
     }
 
     static func openAccessibilitySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
-            return
-        }
-        NSWorkspace.shared.open(url)
+        ShotSystemSettings.open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
     }
 
     /// Pure shortcut matcher for macOS built-in screenshot chords (`⌘⇧3/4/5` and `⌃⌘⇧3/4`).
@@ -167,14 +164,16 @@ final class ShotSystemHotkeyInterceptor {
         swallowedKeyCodes.insert(keyCode)
         if !isAutoRepeat {
             switch action {
-            case .triggerSoftLiveShot:
-                // Return from the HID tap in microseconds and trigger capture on the next main-queue turn.
-                DispatchQueue.main.async { [weak self] in
-                    self?.onTriggerSoftLiveShot()
-                }
-            case .triggerSoftLiveRecord:
-                DispatchQueue.main.async { [weak self] in
-                    self?.onTriggerSoftLiveRecord()
+            case .triggerSoftLiveShot, .triggerSoftLiveRecord:
+                let isRecord = action == .triggerSoftLiveRecord
+                // Return from the HID tap in microseconds and trigger capture on the next main-actor turn.
+                Task { [weak self] in
+                    guard let self, self.machPort != nil else { return }
+                    if isRecord {
+                        self.onTriggerSoftLiveRecord()
+                    } else {
+                        self.onTriggerSoftLiveShot()
+                    }
                 }
             case .suppress:
                 break

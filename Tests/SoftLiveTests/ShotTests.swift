@@ -1173,6 +1173,31 @@ struct ShotTests {
         #expect(ShotRecordingFormatters.formatDuration(3661.0, includeTenths: false) == "61:01")
     }
 
+    @Test func localizedErrorsExposeBilingualMessagesAndNonisolatedFallback() async {
+        let savedLanguage = L10n.language
+        defer { L10n.language = savedLanguage }
+
+        let captureErr = ShotCaptureError.permissionDenied
+        let recordErr = ShotRecordingError.exportFailed("disk full")
+
+        L10n.language = .zhHans
+        #expect(captureErr.localizedMessage == "需要「屏幕录制」权限才能截图")
+        #expect(captureErr.errorDescription == captureErr.localizedMessage)
+        #expect(recordErr.localizedMessage == "导出失败：disk full")
+        #expect(recordErr.errorDescription == recordErr.localizedMessage)
+
+        // Background-thread `errorDescription` uses the nonisolated English fallback without touching MainActor `L10n`.
+        let bgDescriptions = await Task.detached {
+            (captureErr.errorDescription, recordErr.errorDescription)
+        }.value
+        #expect(bgDescriptions.0 == "Screen Recording permission is required to capture.")
+        #expect(bgDescriptions.1 == "Export failed: disk full")
+
+        L10n.language = .en
+        #expect(captureErr.localizedMessage == "Screen Recording permission is required to capture.")
+        #expect(recordErr.localizedMessage == "Export failed: disk full")
+    }
+
     @Test func recordingTimeMapperAndEngineHandleEdgeCases() throws {
         var mapper = ShotRecordingTimeMapper()
         let t: (Double) -> CMTime = { CMTime(seconds: $0, preferredTimescale: 1_000) }

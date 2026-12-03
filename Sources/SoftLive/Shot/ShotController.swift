@@ -29,7 +29,7 @@ final class ShotController {
     }
 
     static let maxQuickAccessItems = 3
-    private static let hotkeyDebounceInterval: CFAbsoluteTime = 0.15
+    private static let hotkeyDebounceInterval: Duration = .milliseconds(150)
 
     private(set) var hasScreenCapturePermission: Bool
     private(set) var hasAccessibilityPermission: Bool
@@ -67,7 +67,7 @@ final class ShotController {
     @ObservationIgnored private var recordingEngine: ShotRecordingEngine?
     @ObservationIgnored private var hotkeyInterceptor: ShotSystemHotkeyInterceptor?
     @ObservationIgnored private var interceptPreferenceTask: Task<Void, Never>?
-    @ObservationIgnored private var lastHotkeyTriggerTime: CFAbsoluteTime = 0
+    @ObservationIgnored private var lastHotkeyTriggerTime: ContinuousClock.Instant?
     @ObservationIgnored private var ownedTempRecordingURLs: Set<URL> = []
 
     init(preferences: Preferences) {
@@ -89,9 +89,7 @@ final class ShotController {
         hotkeyInterceptor?.stop()
         hotkeyInterceptor = nil
         unregisterShortcuts()
-        for url in ownedTempRecordingURLs {
-            ShotMediaExporter.removeFileIfTemporary(url)
-        }
+        ownedTempRecordingURLs.forEach(ShotMediaExporter.removeFileIfTemporary)
         ownedTempRecordingURLs.removeAll()
     }
 
@@ -100,12 +98,10 @@ final class ShotController {
         shortcutsRegistered = true
 
         KeyboardShortcuts.onKeyUp(for: .shotCaptureArea) { [weak self] in
-            guard let self else { return }
-            self.runDebouncedHotkey { self.startCapture() }
+            self?.triggerCaptureFromHotkey()
         }
         KeyboardShortcuts.onKeyUp(for: .shotRecordScreen) { [weak self] in
-            guard let self else { return }
-            self.runDebouncedHotkey { self.startRecordingPreparation() }
+            self?.triggerRecordFromHotkey()
         }
         KeyboardShortcuts.onKeyUp(for: .shotRepeatLast) { [weak self] in
             self?.repeatLastCapture()
@@ -144,7 +140,7 @@ final class ShotController {
     @discardableResult
     func requestScreenCapturePermission() -> Bool {
         let granted = ShotCaptureEngine.requestPermission()
-        hasScreenCapturePermission = granted
+        if hasScreenCapturePermission != granted { hasScreenCapturePermission = granted }
         if !granted { ShotCaptureEngine.openScreenRecordingSettings() }
         return granted
     }
@@ -191,14 +187,8 @@ final class ShotController {
         }
 
         let interceptor = hotkeyInterceptor ?? ShotSystemHotkeyInterceptor(
-            onTriggerSoftLiveShot: { [weak self] in
-                guard let self else { return }
-                self.runDebouncedHotkey { self.startCapture() }
-            },
-            onTriggerSoftLiveRecord: { [weak self] in
-                guard let self else { return }
-                self.runDebouncedHotkey { self.startRecordingPreparation() }
-            }
+            onTriggerSoftLiveShot: { [weak self] in self?.triggerCaptureFromHotkey() },
+            onTriggerSoftLiveRecord: { [weak self] in self?.triggerRecordFromHotkey() }
         )
         hotkeyInterceptor = interceptor
         let active = interceptor.start(verifiedTrusted: true)
@@ -217,7 +207,7 @@ final class ShotController {
     }
 
     func updateSaveDirectory(_ url: URL) {
-        preferences.shotSaveDirectoryPath = url.path(percentEncoded: false)
+        setPref(\.shotSaveDirectoryPath, url.path(percentEncoded: false))
     }
 
     var defaultIncludeWindowShadow: Bool {
@@ -241,9 +231,9 @@ final class ShotController {
     /// Persists the user's chosen Beautify style without altering `shotDefaultBeautify`.
     func rememberBeautifyStyle(_ config: ShotBeautifyConfig) {
         setPref(\.shotBeautifyPreset, config.preset)
-        setPref(\.shotBeautifyPadding, min(max(config.padding, 0), 120))
-        setPref(\.shotBeautifyCornerRadius, min(max(config.cornerRadius, 0), 32))
-        setPref(\.shotBeautifyShadowRadius, min(max(config.shadowRadius, 0), 48))
+        setPref(\.shotBeautifyPadding, ShotBeautifyConfig.clamp(config.padding, to: ShotBeautifyConfig.paddingRange))
+        setPref(\.shotBeautifyCornerRadius, ShotBeautifyConfig.clamp(config.cornerRadius, to: ShotBeautifyConfig.cornerRadiusRange))
+        setPref(\.shotBeautifyShadowRadius, ShotBeautifyConfig.clamp(config.shadowRadius, to: ShotBeautifyConfig.shadowRadiusRange))
     }
 
     /// Persists recording options updated from the preparation dock.
@@ -443,12 +433,13 @@ final class ShotController {
             } catch {
                 guard !Task.isCancelled else { return }
                 self.resetRecordingRuntime()
-                let message = (error as? ShotRecordingError)?.localizedMessage
-                    ?? L10n.tr(
+                self.showErrorToast(
+                    for: error,
+                    fallback: L10n.tr(
                         "录屏启动失败：\(error.localizedDescription)",
                         "Recording failed to start: \(error.localizedDescription)"
                     )
-                self.showErrorToast(message)
+                )
             }
         }
     }
@@ -565,9 +556,10 @@ final class ShotController {
             } catch {
                 guard !Task.isCancelled else { return }
                 self.resetRecordingRuntime()
-                let message = (error as? ShotRecordingError)?.localizedMessage
-                    ?? L10n.tr("结束录屏失败", "Unable to Finalize Recording")
-                self.showErrorToast(message)
+                self.showErrorToast(
+                    for: error,
+                    fallback: L10n.tr("结束录屏失败", "Unable to Finalize Recording")
+                )
             }
         }
     }
@@ -686,9 +678,7 @@ final class ShotController {
     // MARK: - Recording Document Actions
 
     func copyRecording(_ document: ShotRecordingDocument) {
-        let pasteURL = if let saved = document.savedURL,
-                          FileManager.default.fileExists(atPath: saved.path(percentEncoded: false))
-        {
+        let pasteURL = if let saved = document.savedURL, ShotFileStorage.exists(saved) {
             saved
         } else {
             document.exportedURL
@@ -752,8 +742,7 @@ final class ShotController {
         document.isExporting = true
         defer { document.isExporting = false }
 
-        let reuseSource = format == .mp4 && !isTrimmed
-            && FileManager.default.fileExists(atPath: document.sourceVideoURL.path(percentEncoded: false))
+        let reuseSource = format == .mp4 && !isTrimmed && ShotFileStorage.exists(document.sourceVideoURL)
         var uncommittedTempURL: URL? = reuseSource
             ? nil
             : ShotMediaExporter.makeTempURL(prefix: "export", format: format)
@@ -813,9 +802,13 @@ final class ShotController {
         } catch {
             guard !Task.isCancelled else { return nil }
             if !wasActiveInUI || isDocumentActiveInUI(document.id) {
-                let message = (error as? ShotRecordingError)?.localizedMessage
-                    ?? L10n.tr("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)")
-                showErrorToast(message)
+                showErrorToast(
+                    for: error,
+                    fallback: L10n.tr(
+                        "导出失败：\(error.localizedDescription)",
+                        "Export failed: \(error.localizedDescription)"
+                    )
+                )
             }
             return nil
         }
@@ -863,11 +856,7 @@ final class ShotController {
     }
 
     func makeDragFileURL(for document: ShotRecordingDocument) -> URL? {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: document.exportedURL.path(percentEncoded: false)) {
-            return document.exportedURL
-        }
-        return fm.fileExists(atPath: document.sourceVideoURL.path(percentEncoded: false)) ? document.sourceVideoURL : nil
+        [document.exportedURL, document.sourceVideoURL].first(where: ShotFileStorage.exists)
     }
 
     func showToast(_ message: ShotToastMessage, duration: TimeInterval = 2.0) {
@@ -903,16 +892,26 @@ final class ShotController {
         }
     }
 
+    private func triggerCaptureFromHotkey() {
+        runDebouncedHotkey { startCapture() }
+    }
+
+    private func triggerRecordFromHotkey() {
+        runDebouncedHotkey { startRecordingPreparation() }
+    }
+
     private func runDebouncedHotkey(_ action: () -> Void) {
-        let now = CFAbsoluteTimeGetCurrent()
-        guard now - lastHotkeyTriggerTime >= Self.hotkeyDebounceInterval else { return }
+        let now = ContinuousClock.now
+        if let last = lastHotkeyTriggerTime, now - last < Self.hotkeyDebounceInterval {
+            return
+        }
         lastHotkeyTriggerTime = now
         action()
     }
 
     private func replaceTask(
         _ keyPath: ReferenceWritableKeyPath<ShotController, TaskSlot>,
-        _ operation: @escaping @MainActor () async -> Void
+        _ operation: @escaping () async -> Void
     ) {
         self[keyPath: keyPath].cancel()
         let token = self[keyPath: keyPath].token
@@ -927,10 +926,10 @@ final class ShotController {
     }
 
     private func launchDisplayCapture(
-        isStillValid: @escaping @MainActor (ShotController) -> Bool,
+        isStillValid: @escaping (ShotController) -> Bool,
         fallbackErrorMessage: String,
-        onCaptured: @escaping @MainActor (ShotController, [ShotDisplaySnapshot]) -> Void,
-        onFailure: @escaping @MainActor (ShotController) -> Void
+        onCaptured: @escaping (ShotController, [ShotDisplaySnapshot]) -> Void,
+        onFailure: @escaping (ShotController) -> Void
     ) {
         let excludeOwn = preferences.shotExcludeSoftLiveWindows
         replaceTask(\.captureSlot) { [weak self] in
@@ -943,7 +942,7 @@ final class ShotController {
                 guard !Task.isCancelled else { return }
                 onFailure(self)
                 self.refreshPermissionStatus()
-                self.showErrorToast((error as? ShotCaptureError)?.localizedMessage ?? fallbackErrorMessage)
+                self.showErrorToast(for: error, fallback: fallbackErrorMessage)
             }
         }
     }
@@ -984,12 +983,13 @@ final class ShotController {
         }
         guard isLaunchingRecording else { return }
         resetRecordingRuntime(clearTarget: true, cancelTasks: true)
-        let message = (error as? ShotRecordingError)?.localizedMessage
-            ?? L10n.tr(
+        showErrorToast(
+            for: error,
+            fallback: L10n.tr(
                 "录屏意外中断：\(error.localizedDescription)",
                 "Recording stopped unexpectedly: \(error.localizedDescription)"
             )
-        showErrorToast(message)
+        )
     }
 
     private func isDocumentActiveInUI(_ id: UUID) -> Bool {
@@ -1015,7 +1015,7 @@ final class ShotController {
         refreshPermissionStatus()
         if hasScreenCapturePermission { return true }
         let granted = ShotCaptureEngine.requestPermission()
-        hasScreenCapturePermission = granted
+        if hasScreenCapturePermission != granted { hasScreenCapturePermission = granted }
         if !granted {
             showToast(
                 symbol: "lock.shield",
@@ -1090,5 +1090,10 @@ final class ShotController {
 
     private func showErrorToast(_ title: String, subtitle: String? = nil) {
         showToast(symbol: "exclamationmark.triangle", title: title, subtitle: subtitle)
+    }
+
+    private func showErrorToast(for error: Error, fallback: String) {
+        let message = (error as? any ShotLocalizedError)?.localizedMessage ?? fallback
+        showErrorToast(message)
     }
 }

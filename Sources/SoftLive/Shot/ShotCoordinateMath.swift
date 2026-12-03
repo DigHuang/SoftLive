@@ -12,7 +12,25 @@ nonisolated struct ShotBeautifyPreviewLayout: Equatable, Sendable {
 
 /// Pure coordinate transforms, window hit-testing, and pixel sampling helpers for Shot.
 nonisolated enum ShotCoordinateMath {
-    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    /// Allocates an 8-bpc premultiplied-last RGBA `CGContext` with automatic stride.
+    static func makeRGBAContext(
+        width: Int,
+        height: Int,
+        colorSpace: CGColorSpace = sRGB
+    ) -> CGContext? {
+        guard width > 0, height > 0 else { return nil }
+        return CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+    }
 
     /// Returns the primary display's height in AppKit points (fallback to first screen when unavailable).
     @MainActor
@@ -269,16 +287,7 @@ nonisolated enum ShotCoordinateMath {
     static func samplePixelPatch(from image: CGImage, centerX: Int, centerY: Int, radius: Int) -> CGImage? {
         guard radius > 0, image.width > 0, image.height > 0 else { return nil }
         let side = radius * 2 + 1
-        guard let context = CGContext(
-            data: nil,
-            width: side,
-            height: side,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: sRGB,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )
-        else { return nil }
+        guard let context = makeRGBAContext(width: side, height: side) else { return nil }
 
         context.setFillColor(CGColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: side, height: side))

@@ -22,10 +22,13 @@ nonisolated enum ShotFileStorage {
         "\(prefix) \(date.formatted(filenameDateFormat))"
     }
 
+    static func exists(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+    }
+
     static func ensureDirectory(_ directory: URL) throws {
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: directory.path(percentEncoded: false)) {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        if !exists(directory) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
     }
 
@@ -35,23 +38,22 @@ nonisolated enum ShotFileStorage {
         in directory: URL,
         date: Date = Date()
     ) -> URL {
-        let fm = FileManager.default
         let baseName = filenameStem(prefix: prefix, date: date)
         var candidate = directory.appending(path: "\(baseName).\(fileExtension)")
         var suffix = 2
-        while fm.fileExists(atPath: candidate.path(percentEncoded: false)) {
+        while exists(candidate) {
             candidate = directory.appending(path: "\(baseName) (\(suffix)).\(fileExtension)")
             suffix += 1
         }
         return candidate
     }
 
-    static func canonicalPath(_ url: URL) -> String {
+    fileprivate static func canonicalPath(_ url: URL) -> String {
         let path = url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
         return path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
     }
 
-    static func isFile(_ url: URL, inside directory: URL) -> Bool {
+    fileprivate static func isFile(_ url: URL, inside directory: URL) -> Bool {
         let root = canonicalPath(directory)
         let target = canonicalPath(url)
         return target.hasPrefix(root + "/")
@@ -168,31 +170,16 @@ nonisolated enum ShotMediaExporter {
         codec: ShotVideoCodec = .h264,
         to destinationURL: URL
     ) async throws -> URL {
-        try Task.checkCancellation()
-        let asset = AVURLAsset(url: sourceURL)
-        let duration = try await asset.load(.duration).seconds
-        guard duration.isFinite, duration > 0 else {
-            throw ShotRecordingError.exportFailed("Invalid source duration")
-        }
-        try Task.checkCancellation()
-
-        let isTrimmed: Bool
-        let resolvedRange: CMTimeRange
-        if let trimRange {
-            let start = min(max(0, trimRange.lowerBound), max(0, duration - 0.05))
-            let end = min(max(start + 0.05, trimRange.upperBound), duration)
-            isTrimmed = start > 0.05 || (duration - end) > 0.05
-            resolvedRange = CMTimeRange(
+        let (asset, duration, start, end, isTrimmed) = try await loadExportWindow(
+            sourceURL: sourceURL,
+            trimRange: trimRange
+        )
+        let resolvedRange = trimRange == nil
+            ? CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 600))
+            : CMTimeRange(
                 start: CMTime(seconds: start, preferredTimescale: 600),
                 end: CMTime(seconds: end, preferredTimescale: 600)
             )
-        } else {
-            isTrimmed = false
-            resolvedRange = CMTimeRange(
-                start: .zero,
-                duration: CMTime(seconds: duration, preferredTimescale: 600)
-            )
-        }
 
         let sameFile = ShotFileStorage.canonicalPath(sourceURL) == ShotFileStorage.canonicalPath(destinationURL)
         let sourceMatchesCodec = await videoTrackMatchesCodec(asset: asset, codec: codec)
@@ -257,17 +244,12 @@ nonisolated enum ShotMediaExporter {
         maxWidth: Int? = 720,
         to destinationURL: URL
     ) async throws -> URL {
-        try Task.checkCancellation()
-        let asset = AVURLAsset(url: sourceURL)
-        let duration = try await asset.load(.duration).seconds
-        guard duration.isFinite, duration > 0 else {
-            throw ShotRecordingError.exportFailed("Invalid source duration")
-        }
-        try Task.checkCancellation()
+        let (asset, _, start, end, _) = try await loadExportWindow(
+            sourceURL: sourceURL,
+            trimRange: trimRange
+        )
 
         let clampedFPS = min(max(fps, 1), 30)
-        let start = min(max(0, trimRange?.lowerBound ?? 0), max(0, duration - 0.05))
-        let end = min(max(start + 0.05, trimRange?.upperBound ?? duration), duration)
         let span = max(0.05, end - start)
         let frameDelay = 1.0 / Double(clampedFPS)
 
@@ -454,6 +436,27 @@ nonisolated enum ShotMediaExporter {
 
     // MARK: - Private Helpers
 
+    private static func loadExportWindow(
+        sourceURL: URL,
+        trimRange: ClosedRange<TimeInterval>?
+    ) async throws -> (asset: AVURLAsset, duration: TimeInterval, start: TimeInterval, end: TimeInterval, isTrimmed: Bool) {
+        try Task.checkCancellation()
+        let asset = AVURLAsset(url: sourceURL)
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0 else {
+            throw ShotRecordingError.exportFailed("Invalid source duration")
+        }
+        try Task.checkCancellation()
+
+        guard let trimRange else {
+            return (asset, duration, 0, duration, false)
+        }
+        let start = min(max(0, trimRange.lowerBound), max(0, duration - 0.05))
+        let end = min(max(start + 0.05, trimRange.upperBound), duration)
+        let isTrimmed = start > 0.05 || (duration - end) > 0.05
+        return (asset, duration, start, end, isTrimmed)
+    }
+
     private static func exportPreset(for codec: ShotVideoCodec) -> String {
         switch codec {
         case .h264: AVAssetExportPresetHighestQuality
@@ -486,9 +489,8 @@ nonisolated enum ShotMediaExporter {
 
     private static func prepareDestination(_ url: URL) throws {
         try ShotFileStorage.ensureDirectory(url.deletingLastPathComponent())
-        let fm = FileManager.default
-        if fm.fileExists(atPath: url.path(percentEncoded: false)) {
-            try fm.removeItem(at: url)
+        if ShotFileStorage.exists(url) {
+            try FileManager.default.removeItem(at: url)
         }
     }
 }
