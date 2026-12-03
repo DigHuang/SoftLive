@@ -131,7 +131,7 @@ nonisolated struct CleanEnvironment: Sendable {
             )
         } else {
             let cwd = PathUtilities.canonicalPath(URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory))
-            lexicalExcluded = [cwd]
+            lexicalExcluded = cwd == "/" ? [] : [cwd]
         }
         self.excludedPaths = lexicalExcluded
         self.resolvedExcludedPaths = Set(
@@ -210,8 +210,17 @@ nonisolated struct CleanEnvironment: Sendable {
     }
 
     fileprivate func isPathExcluded(lexical: String, resolved: String) -> Bool {
-        excludedPaths.contains { lexical == $0 || lexical.hasPrefix($0 + "/") }
-            || resolvedExcludedPaths.contains { resolved == $0 || resolved.hasPrefix($0 + "/") }
+        Self.matchesAnyExcludedPath(lexical, excluded: excludedPaths)
+            || Self.matchesAnyExcludedPath(resolved, excluded: resolvedExcludedPaths)
+    }
+
+    private static func matchesAnyExcludedPath(_ path: String, excluded: Set<String>) -> Bool {
+        excluded.contains { root in
+            if root == "/" {
+                return path.hasPrefix("/")
+            }
+            return path == root || path.hasPrefix(root + "/")
+        }
     }
 }
 

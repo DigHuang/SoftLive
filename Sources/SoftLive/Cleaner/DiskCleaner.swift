@@ -578,6 +578,8 @@ final class DiskCleaner {
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) {
         dropInspectTask?.cancel()
+        dropInspectTask = nil
+        isInspectingDrop = false
         dropErrorMessage = nil
         let stdURL = url.standardizedFileURL
         guard stdURL.isFileURL, stdURL.pathExtension.lowercased() == "app" else {

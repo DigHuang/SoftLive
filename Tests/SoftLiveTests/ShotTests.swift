@@ -365,6 +365,35 @@ struct ShotTests {
         )
         let cornerAlpha = try #require(ShotCoordinateMath.samplePixelColor(from: transparentBackdrop, x: 12, y: 12)).alpha
         #expect(cornerAlpha < 0.05)
+
+        // Narrow `ShotOverlayDrawing.drawPill` must clip/truncate overflowing text strictly within the pill bounds.
+        let narrowBounds = CGRect(x: 0, y: 0, width: 64, height: 48)
+        let pillContext = try #require(ShotCoordinateMath.makeRGBAContext(width: 64, height: 48))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: pillContext, flipped: false)
+        ShotOverlayDrawing.drawPill(
+            "Opacity 80%",
+            attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ],
+            origin: { size in CGPoint(x: narrowBounds.midX - size.width / 2, y: 12) },
+            horizontalPadding: 9,
+            height: 24,
+            cornerRadius: 12,
+            hasBorder: false,
+            in: narrowBounds,
+            context: pillContext
+        )
+        NSGraphicsContext.restoreGraphicsState()
+        let pillImage = try #require(pillContext.makeImage())
+        // Pill spans x = 10..<54, y = 12..<36; pixels outside right margin (x = 58) must stay transparent.
+        for sampleY in stride(from: 14, through: 34, by: 4) {
+            let outsideRight = try #require(ShotCoordinateMath.samplePixelColor(from: pillImage, x: 58, y: sampleY))
+            #expect(outsideRight.alpha < 0.01)
+        }
+        let insidePill = try #require(ShotCoordinateMath.samplePixelColor(from: pillImage, x: 32, y: 24))
+        #expect(insidePill.alpha > 0.7)
     }
 
     @Test func writeImageAvoidsFilenameCollisions() throws {
@@ -823,6 +852,23 @@ struct ShotTests {
         #expect(clampedHighLow.shotBeautifyPadding == 120)
         #expect(clampedHighLow.shotBeautifyCornerRadius == 0)
         #expect(clampedHighLow.shotBeautifyShadowRadius == 48)
+
+        // String-stored numeric values (e.g. `defaults write ... 90` without `-int`/`-float`) still decode cleanly.
+        defaults.set("90", forKey: "monitorCPUAlertThreshold")
+        defaults.set("1", forKey: "monitorSampleInterval")
+        defaults.set("60", forKey: "shotRecordFPS")
+        defaults.set("24", forKey: "shotRecordGIFFPS")
+        let coerced = Preferences(defaults: defaults)
+        #expect(coerced.monitorCPUAlertThreshold == .high)
+        #expect(coerced.monitorSampleInterval == .fast)
+        #expect(coerced.shotRecordFPS == .fps60)
+        #expect(coerced.shotRecordGIFFPS == .fps24)
+
+        defaults.set("not-a-number", forKey: "monitorCPUAlertThreshold")
+        defaults.set("not-a-number", forKey: "monitorSampleInterval")
+        let fallbackOnInvalidString = Preferences(defaults: defaults)
+        #expect(fallbackOnInvalidString.monitorCPUAlertThreshold == .standard)
+        #expect(fallbackOnInvalidString.monitorSampleInterval == .standard)
 
         #expect(PathUtilities.abbreviatedPath("/Users/alice/Desktop/", homePath: "/Users/alice/") == "~/Desktop")
         #expect(PathUtilities.abbreviatedPath("/Users/alice/", homePath: "/Users/alice/") == "~")

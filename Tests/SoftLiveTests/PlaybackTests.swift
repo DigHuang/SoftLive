@@ -714,4 +714,41 @@ struct FileWatcherTests {
         try await Task.sleep(for: .milliseconds(50))
         #expect(callbacks == 0)
     }
+
+    @Test func rewatchesAfterNonAtomicDeleteAndRecreate() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveFileWatcherNonAtomic-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let file = tempDir.appending(path: "watched.txt")
+        try Data("v0".utf8).write(to: file)
+
+        var callbacks = 0
+        var continuation: CheckedContinuation<Void, Never>?
+        let watcher = FileWatcher(url: file, debounce: 0.02) {
+            callbacks += 1
+            continuation?.resume()
+            continuation = nil
+        }
+        watcher.start()
+        defer { watcher.stop() }
+
+        // 1. Delete while missing and await the delete notification so `start()` fails and schedules reopen.
+        try FileManager.default.removeItem(at: file)
+        await withCheckedContinuation { continuation = $0 }
+        let countAfterDelete = callbacks
+        #expect(countAfterDelete == 1)
+
+        // 2. Recreate the file; reopen retry must re-attach and notify.
+        try Data("recreated".utf8).write(to: file)
+        await withCheckedContinuation { continuation = $0 }
+        let countAfterRecreate = callbacks
+        #expect(countAfterRecreate == 2)
+
+        // 3. Subsequent writes to the recreated file must continue triggering notifications.
+        try Data("updated-after-recreate".utf8).write(to: file)
+        await withCheckedContinuation { continuation = $0 }
+        #expect(callbacks == 3)
+    }
 }

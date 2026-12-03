@@ -342,10 +342,20 @@ final class Preferences {
 }
 
 private extension UserDefaults {
-    func decoded<T: RawRepresentable>(_ key: String, default fallback: T) -> T {
-        guard let raw = object(forKey: key) as? T.RawValue, let value = T(rawValue: raw) else {
+    func decoded<T: RawRepresentable>(_ key: String, default fallback: T) -> T where T.RawValue == String {
+        guard let raw = string(forKey: key), let value = T(rawValue: raw) else {
             return fallback
         }
         return value
+    }
+
+    func decoded<T: RawRepresentable>(_ key: String, default fallback: T) -> T where T.RawValue == Int {
+        guard object(forKey: key) != nil else { return fallback }
+        return T(rawValue: integer(forKey: key)) ?? fallback
+    }
+
+    func decoded<T: RawRepresentable>(_ key: String, default fallback: T) -> T where T.RawValue == Double {
+        guard object(forKey: key) != nil else { return fallback }
+        return T(rawValue: double(forKey: key)) ?? fallback
     }
 }

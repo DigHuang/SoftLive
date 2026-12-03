@@ -640,12 +640,17 @@ enum ShotOverlayDrawing {
         context ctx: CGContext
     ) {
         let textSize = (text as NSString).size(withAttributes: attributes)
-        let pillWidth = min(bounds.width - 20, ceil(textSize.width) + horizontalPadding * 2)
+        let maxWidth = max(0, bounds.width - 20)
+        let pillWidth = min(maxWidth, ceil(textSize.width) + horizontalPadding * 2)
         guard pillWidth > 0 else { return }
         let rawOrigin = origin(CGSize(width: pillWidth, height: height))
+        let minMarginX = min(10, max(0, (bounds.width - pillWidth) / 2))
+        let maxOriginX = max(minMarginX, bounds.width - pillWidth - minMarginX)
+        let minMarginY = min(10, max(0, (bounds.height - height) / 2))
+        let maxOriginY = max(minMarginY, bounds.height - height - minMarginY)
         let rect = CGRect(
-            x: round(min(max(10, rawOrigin.x), bounds.width - pillWidth - 10)),
-            y: round(min(max(10, rawOrigin.y), bounds.height - height - 10)),
+            x: round(min(max(minMarginX, rawOrigin.x), maxOriginX)),
+            y: round(min(max(minMarginY, rawOrigin.y), maxOriginY)),
             width: pillWidth,
             height: height
         )
@@ -663,10 +668,34 @@ enum ShotOverlayDrawing {
         }
         ctx.restoreGState()
 
-        (text as NSString).draw(
-            at: NSPoint(x: rect.minX + horizontalPadding, y: rect.minY + round((height - textSize.height) / 2)),
-            withAttributes: attributes
+        let insetX = min(horizontalPadding, rect.width / 2)
+        let availableWidth = max(0, rect.width - insetX * 2)
+        guard availableWidth > 0 else { return }
+
+        let textOrigin = NSPoint(
+            x: rect.minX + insetX,
+            y: rect.minY + round((height - textSize.height) / 2)
         )
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        if ceil(textSize.width) <= availableWidth {
+            (text as NSString).draw(at: textOrigin, withAttributes: attributes)
+        } else {
+            var truncatedAttributes = attributes
+            let paragraphStyle = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+                ?? NSMutableParagraphStyle()
+            paragraphStyle.lineBreakMode = .byTruncatingTail
+            truncatedAttributes[.paragraphStyle] = paragraphStyle
+            let textRect = NSRect(
+                x: textOrigin.x,
+                y: textOrigin.y,
+                width: availableWidth,
+                height: ceil(textSize.height)
+            )
+            (text as NSString).draw(in: textRect, withAttributes: truncatedAttributes)
+        }
+        ctx.restoreGState()
     }
 }
 

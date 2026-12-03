@@ -64,24 +64,17 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content>, FirstM
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isWindowMovableByDrag else {
-            super.mouseDown(with: event)
-            return
-        }
         if makesKeyWhenAppActive, NSApp.isActive {
             window?.makeKey()
         }
-        mouseDownPoint = event.locationInWindow
+        mouseDownPoint = isWindowMovableByDrag ? event.locationInWindow : nil
         super.mouseDown(with: eventForForwarding(event))
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isWindowMovableByDrag else {
-            super.mouseDragged(with: event)
-            return
-        }
         let forwarded = eventForForwarding(event)
-        if let start = mouseDownPoint,
+        if isWindowMovableByDrag,
+           let start = mouseDownPoint,
            hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 4
         {
             mouseDownPoint = nil
@@ -92,10 +85,6 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content>, FirstM
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard isWindowMovableByDrag else {
-            super.mouseUp(with: event)
-            return
-        }
         mouseDownPoint = nil
         super.mouseUp(with: eventForForwarding(event))
     }

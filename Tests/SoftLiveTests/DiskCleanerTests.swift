@@ -580,6 +580,14 @@ import Testing
         cleaner.performSynchronousAppScan(homeDirectory: tempHome, applicationDirectories: [tempApps])
         #expect(cleaner.installedApps.contains { $0.id == PathUtilities.canonicalPath(droppedApp) })
         #expect(cleaner.selectedApp?.displayName == "Dropped Tool")
+
+        // Rejecting a non-`.app` drop while a prior `.app` inspection is in flight must clear `isInspectingDrop`.
+        cleaner.inspectDroppedAppURL(droppedApp, homeDirectory: tempHome)
+        #expect(cleaner.isInspectingDrop)
+        let invalidDrop = externalDir.appending(path: "readme.txt")
+        cleaner.inspectDroppedAppURL(invalidDrop, homeDirectory: tempHome)
+        #expect(!cleaner.isInspectingDrop)
+        #expect(cleaner.dropErrorMessage != nil)
     }
 
     @Test func skipsActiveMonorepoSubpackagesFreshArtifactsAndGitWorktreeActivity() throws {
@@ -689,7 +697,7 @@ import Testing
         )
         #expect(CleanRuleEngine.canSafelyTrash(dmgCandidate, environment: env))
 
-        // 2b. Excluded paths (direct or ancestor) must block `canSafelyTrash`
+        // 2b. Excluded paths (direct, ancestor, or root `"/"`) must block `canSafelyTrash`
         let envWithExcluded = CleanEnvironment(
             homeDirectory: tempHome,
             runningBundleIDs: [],
@@ -700,6 +708,17 @@ import Testing
             minimumInstallerBytes: 1024
         )
         #expect(!CleanRuleEngine.canSafelyTrash(dmgCandidate, environment: envWithExcluded))
+
+        let envExcludingRoot = CleanEnvironment(
+            homeDirectory: tempHome,
+            runningBundleIDs: [],
+            runningProcessNames: [],
+            excludedPaths: ["/"],
+            staleDays: 7,
+            minimumCacheEntryBytes: 1024,
+            minimumInstallerBytes: 1024
+        )
+        #expect(!CleanRuleEngine.canSafelyTrash(dmgCandidate, environment: envExcludingRoot))
 
         // 3. Invalid .app bundles, SoftLive itself, and bundles inside ~/.Trash must be rejected
         let fakeFileApp = outsideDir.appending(path: "FakeFile.app")

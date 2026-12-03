@@ -129,6 +129,7 @@ nonisolated enum ShotMediaExporter {
     }
 
     /// Dispatches a trim/conversion export to either MP4 or GIF based on `format`.
+    @concurrent
     static func export(
         sourceURL: URL,
         trimRange: ClosedRange<TimeInterval>? = nil,
@@ -159,6 +160,7 @@ nonisolated enum ShotMediaExporter {
 
     /// Exports `sourceURL` as MP4, optionally trimmed to `trimRange` and encoded with `codec`.
     /// Uses an instant lossless copy when untrimmed and the source already uses `codec`.
+    @concurrent
     static func exportMP4(
         sourceURL: URL,
         trimRange: ClosedRange<TimeInterval>? = nil,
@@ -232,6 +234,7 @@ nonisolated enum ShotMediaExporter {
 
     /// Exports `sourceURL` (optionally trimmed to `trimRange`) as an animated GIF via native ImageIO.
     /// Streams one decoded frame at a time into `CGImageDestination` for O(1) RAM usage and crisp per-frame local color tables.
+    @concurrent
     static func exportGIF(
         sourceURL: URL,
         trimRange: ClosedRange<TimeInterval>? = nil,
@@ -336,6 +339,7 @@ nonisolated enum ShotMediaExporter {
     }
 
     /// Generates a single thumbnail frame at `time` (seconds), falling back to `0s` if needed.
+    @concurrent
     static func generateThumbnail(for url: URL, at time: TimeInterval = 0) async -> CGImage? {
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
@@ -370,6 +374,7 @@ nonisolated enum ShotMediaExporter {
     }
 
     /// Generates `count` evenly spaced filmstrip frames scaled to `targetHeight` for the trim timeline.
+    @concurrent
     static func generateFilmstrip(for url: URL, count: Int, targetHeight: CGFloat) async -> [CGImage] {
         let clampedCount = min(max(count, 1), 32)
         let asset = AVURLAsset(url: url)

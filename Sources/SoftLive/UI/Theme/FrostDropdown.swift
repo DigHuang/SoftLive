@@ -123,8 +123,7 @@ enum FrostDropdownLayout {
         entries: [FrostMenuEntry],
         minimumWidth: CGFloat = 0,
         font: NSFont? = NSFont.menuFont(ofSize: 13),
-        target: AnyObject? = nil,
-        action: Selector? = nil
+        customAction: (target: AnyObject, action: Selector)? = nil
     ) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -143,14 +142,13 @@ enum FrostDropdownLayout {
                     entries: childEntries,
                     minimumWidth: 0,
                     font: font,
-                    target: target,
-                    action: action
+                    customAction: customAction
                 )
                 menu.addItem(parent)
             case let .item(title, image, isSelected, isEnabled, handler):
                 let box = FrostMenuActionBox(handler: handler)
-                let resolvedTarget: AnyObject? = isEnabled ? (target ?? box) : nil
-                let resolvedAction: Selector? = isEnabled ? (action ?? #selector(FrostMenuActionBox.invoke(_:))) : nil
+                let resolvedTarget: AnyObject? = isEnabled ? (customAction?.target ?? box) : nil
+                let resolvedAction: Selector? = isEnabled ? (customAction?.action ?? #selector(FrostMenuActionBox.invoke(_:))) : nil
                 let item = NSMenuItem(
                     title: title,
                     action: resolvedAction,
