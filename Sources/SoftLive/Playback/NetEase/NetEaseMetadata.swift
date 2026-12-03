@@ -1,5 +1,3 @@
-import Foundation
-
 /// Song details used when the local player storage has no metadata.
 enum NetEaseMetadata {
     private static let headers = ["Referer": "https://music.163.com"]

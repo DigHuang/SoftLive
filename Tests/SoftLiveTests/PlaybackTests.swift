@@ -650,3 +650,65 @@ struct NetEaseSongTests {
         #expect(fromPlayingInfo.artworkURL?.absoluteString == "https://p1.music.126.net/d.jpg?param=300y300")
     }
 }
+
+struct FileWatcherTests {
+    @Test func coalescesRapidWritesAndRewatchesAtomicReplacements() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveFileWatcher-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let file = tempDir.appending(path: "watched.txt")
+        try Data("v0".utf8).write(to: file)
+
+        var callbacks = 0
+        var continuation: CheckedContinuation<Void, Never>?
+        let watcher = FileWatcher(url: file, debounce: 0.04) {
+            callbacks += 1
+            continuation?.resume()
+            continuation = nil
+        }
+        watcher.start()
+        defer { watcher.stop() }
+
+        // Burst of writes coalesces into one debounced callback.
+        let handle = try FileHandle(forWritingTo: file)
+        for chunk in ["a", "b", "c"] {
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(chunk.utf8))
+        }
+        try handle.close()
+
+        await withCheckedContinuation { continuation = $0 }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(callbacks == 1)
+
+        // Atomic write replaces the inode; FileWatcher must follow the new item at the same path.
+        try Data("replaced".utf8).write(to: file, options: .atomic)
+        await withCheckedContinuation { continuation = $0 }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(callbacks == 2)
+    }
+
+    @Test func stopCancelsPendingDebouncedCallback() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveFileWatcherStop-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let file = tempDir.appending(path: "watched.txt")
+        try Data("v0".utf8).write(to: file)
+
+        var callbacks = 0
+        let watcher = FileWatcher(url: file, debounce: 10) {
+            callbacks += 1
+        }
+        watcher.start()
+
+        try Data("v1".utf8).write(to: file)
+        try await Task.sleep(for: .milliseconds(30))
+        watcher.stop()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(callbacks == 0)
+    }
+}

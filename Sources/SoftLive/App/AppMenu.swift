@@ -14,8 +14,8 @@ final class AppMenu: NSObject, NSMenuDelegate {
     private static let maxTrackTitleLength = 22
 
     let menu = NSMenu()
-    var onOpenControlCenter: ((ControlCenterSection?) -> Void)?
     var onQuit: () -> Void = { NSApp.terminate(nil) }
+    private let onOpenControlCenter: ((ControlCenterSection?) -> Void)?
     private let model: PlaybackModel
     private let preferences: Preferences
     private let shotController: ShotController?
@@ -54,124 +54,103 @@ final class AppMenu: NSObject, NSMenuDelegate {
         let mainMenu = NSMenu()
         mainMenuUpdaters.removeAll()
 
+        func localizedSubmenu(_ title: @escaping () -> String) -> NSMenu {
+            let submenu = NSMenu(title: title())
+            submenu.delegate = self
+            mainMenuUpdaters.append { [weak submenu] in submenu?.title = title() }
+            return submenu
+        }
+
+        func addLocalizedItem(
+            to submenu: NSMenu,
+            action: Selector,
+            keyEquivalent: String = "",
+            modifiers: NSEvent.ModifierFlags? = nil,
+            target: AnyObject? = nil,
+            tag: Int = 0,
+            title: @escaping () -> String
+        ) {
+            let item = NSMenuItem(title: title(), action: action, keyEquivalent: keyEquivalent)
+            if let modifiers {
+                item.keyEquivalentModifierMask = modifiers
+            }
+            item.target = target
+            item.tag = tag
+            submenu.addItem(item)
+            mainMenuUpdaters.append { [weak item] in item?.title = title() }
+        }
+
         let appRootItem = NSMenuItem()
         mainMenu.addItem(appRootItem)
         let appSubmenu = NSMenu(title: "SoftLive")
         appSubmenu.delegate = self
-        let settingsItem = NSMenuItem(
-            title: L10n.tr("配置中心…", "Control Center…"),
+        addLocalizedItem(
+            to: appSubmenu,
             action: #selector(openControlCenterFromShortcut(_:)),
-            keyEquivalent: ","
-        )
-        settingsItem.target = self
-        appSubmenu.addItem(settingsItem)
+            keyEquivalent: ",",
+            target: self
+        ) { L10n.tr("配置中心…", "Control Center…") }
         appSubmenu.addItem(.separator())
-        let hideItem = appSubmenu.addItem(
-            withTitle: L10n.tr("隐藏 SoftLive", "Hide SoftLive"),
+        addLocalizedItem(
+            to: appSubmenu,
             action: #selector(NSApplication.hide(_:)),
             keyEquivalent: "h"
-        )
-        let quitItem = NSMenuItem(
-            title: L10n.tr("退出 SoftLive", "Quit SoftLive"),
+        ) { L10n.tr("隐藏 SoftLive", "Hide SoftLive") }
+        addLocalizedItem(
+            to: appSubmenu,
             action: #selector(quitFromShortcut(_:)),
-            keyEquivalent: "q"
-        )
-        quitItem.target = self
-        appSubmenu.addItem(quitItem)
+            keyEquivalent: "q",
+            target: self
+        ) { L10n.tr("退出 SoftLive", "Quit SoftLive") }
         appRootItem.submenu = appSubmenu
 
         let editRootItem = NSMenuItem()
         mainMenu.addItem(editRootItem)
-        let editSubmenu = NSMenu(title: L10n.tr("编辑", "Edit"))
-        editSubmenu.delegate = self
-        let undoItem = editSubmenu.addItem(
-            withTitle: L10n.tr("撤销", "Undo"),
-            action: #selector(EditMenuActions.undo(_:)),
-            keyEquivalent: "z"
-        )
-        let redoItem = editSubmenu.addItem(
-            withTitle: L10n.tr("重做", "Redo"),
+        let editSubmenu = localizedSubmenu { L10n.tr("编辑", "Edit") }
+        addLocalizedItem(to: editSubmenu, action: #selector(EditMenuActions.undo(_:)), keyEquivalent: "z") {
+            L10n.tr("撤销", "Undo")
+        }
+        addLocalizedItem(
+            to: editSubmenu,
             action: #selector(EditMenuActions.redo(_:)),
-            keyEquivalent: "z"
-        )
-        redoItem.keyEquivalentModifierMask = [.command, .shift]
+            keyEquivalent: "z",
+            modifiers: [.command, .shift]
+        ) { L10n.tr("重做", "Redo") }
         editSubmenu.addItem(.separator())
-        let cutItem = editSubmenu.addItem(
-            withTitle: L10n.tr("剪切", "Cut"),
-            action: #selector(NSText.cut(_:)),
-            keyEquivalent: "x"
-        )
-        let copyItem = editSubmenu.addItem(
-            withTitle: L10n.tr("复制", "Copy"),
-            action: #selector(NSText.copy(_:)),
-            keyEquivalent: "c"
-        )
-        let pasteItem = editSubmenu.addItem(
-            withTitle: L10n.tr("粘贴", "Paste"),
-            action: #selector(NSText.paste(_:)),
-            keyEquivalent: "v"
-        )
-        let selectAllItem = editSubmenu.addItem(
-            withTitle: L10n.tr("全选", "Select All"),
-            action: #selector(NSText.selectAll(_:)),
-            keyEquivalent: "a"
-        )
+        addLocalizedItem(to: editSubmenu, action: #selector(NSText.cut(_:)), keyEquivalent: "x") {
+            L10n.tr("剪切", "Cut")
+        }
+        addLocalizedItem(to: editSubmenu, action: #selector(NSText.copy(_:)), keyEquivalent: "c") {
+            L10n.tr("复制", "Copy")
+        }
+        addLocalizedItem(to: editSubmenu, action: #selector(NSText.paste(_:)), keyEquivalent: "v") {
+            L10n.tr("粘贴", "Paste")
+        }
+        addLocalizedItem(to: editSubmenu, action: #selector(NSText.selectAll(_:)), keyEquivalent: "a") {
+            L10n.tr("全选", "Select All")
+        }
         editRootItem.submenu = editSubmenu
 
         let windowRootItem = NSMenuItem()
         mainMenu.addItem(windowRootItem)
-        let windowSubmenu = NSMenu(title: L10n.tr("窗口", "Window"))
-        windowSubmenu.delegate = self
-        let closeItem = windowSubmenu.addItem(
-            withTitle: L10n.tr("关闭窗口", "Close Window"),
-            action: #selector(NSWindow.performClose(_:)),
-            keyEquivalent: "w"
-        )
-        let minimizeItem = windowSubmenu.addItem(
-            withTitle: L10n.tr("最小化", "Minimize"),
-            action: #selector(NSWindow.performMiniaturize(_:)),
-            keyEquivalent: "m"
-        )
+        let windowSubmenu = localizedSubmenu { L10n.tr("窗口", "Window") }
+        addLocalizedItem(to: windowSubmenu, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w") {
+            L10n.tr("关闭窗口", "Close Window")
+        }
+        addLocalizedItem(to: windowSubmenu, action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m") {
+            L10n.tr("最小化", "Minimize")
+        }
         windowSubmenu.addItem(.separator())
-        var tabItems: [(ControlCenterSection, NSMenuItem)] = []
         for (index, section) in ControlCenterSection.allCases.enumerated() {
-            let tabItem = NSMenuItem(
-                title: section.title,
+            addLocalizedItem(
+                to: windowSubmenu,
                 action: #selector(openSectionFromShortcut(_:)),
-                keyEquivalent: "\(index + 1)"
-            )
-            tabItem.tag = index
-            tabItem.target = self
-            windowSubmenu.addItem(tabItem)
-            tabItems.append((section, tabItem))
+                keyEquivalent: "\(index + 1)",
+                target: self,
+                tag: index
+            ) { section.title }
         }
         windowRootItem.submenu = windowSubmenu
-
-        mainMenuUpdaters.append {
-            [
-                weak settingsItem, weak hideItem, weak quitItem,
-                weak editSubmenu, weak undoItem, weak redoItem, weak cutItem, weak copyItem, weak pasteItem, weak selectAllItem,
-                weak windowSubmenu, weak closeItem, weak minimizeItem,
-            ] in
-            settingsItem?.title = L10n.tr("配置中心…", "Control Center…")
-            hideItem?.title = L10n.tr("隐藏 SoftLive", "Hide SoftLive")
-            quitItem?.title = L10n.tr("退出 SoftLive", "Quit SoftLive")
-            editSubmenu?.title = L10n.tr("编辑", "Edit")
-            undoItem?.title = L10n.tr("撤销", "Undo")
-            redoItem?.title = L10n.tr("重做", "Redo")
-            cutItem?.title = L10n.tr("剪切", "Cut")
-            copyItem?.title = L10n.tr("复制", "Copy")
-            pasteItem?.title = L10n.tr("粘贴", "Paste")
-            selectAllItem?.title = L10n.tr("全选", "Select All")
-            windowSubmenu?.title = L10n.tr("窗口", "Window")
-            closeItem?.title = L10n.tr("关闭窗口", "Close Window")
-            minimizeItem?.title = L10n.tr("最小化", "Minimize")
-        }
-        for (section, item) in tabItems {
-            mainMenuUpdaters.append { [weak item] in
-                item?.title = section.title
-            }
-        }
 
         return mainMenu
     }

@@ -289,46 +289,54 @@ final class Preferences {
         showsSystemMonitor = defaults.bool(forKey: Key.monitor)
         showsDesktopLyrics = defaults.bool(forKey: Key.desktop)
         desktopLyricsLocked = defaults.bool(forKey: Key.locked)
-        desktopLyricsSize = defaults.string(forKey: Key.desktopSize).flatMap(DesktopLyricsSize.init(rawValue:)) ?? .standard
-        desktopLyricsSublineMode = defaults.string(forKey: Key.desktopSubline).flatMap(DesktopLyricsSublineMode.init(rawValue:)) ?? .translationThenNext
-        statusBarWidthPreset = defaults.string(forKey: Key.statusBarWidth).flatMap(StatusBarWidthPreset.init(rawValue:)) ?? .standard
+        desktopLyricsSize = defaults.decoded(Key.desktopSize, default: .standard)
+        desktopLyricsSublineMode = defaults.decoded(Key.desktopSubline, default: .translationThenNext)
+        statusBarWidthPreset = defaults.decoded(Key.statusBarWidth, default: .standard)
         showsDesktopWidget = defaults.bool(forKey: Key.widget)
         showsStageWindow = defaults.bool(forKey: Key.stageWindow)
-        stageStyle = defaults.string(forKey: Key.stageStyle).flatMap(StageStyle.init(rawValue:)) ?? .luminous
+        stageStyle = defaults.decoded(Key.stageStyle, default: .luminous)
         stageSparks = defaults.bool(forKey: Key.stageSparks)
-        preferredPlayer = defaults.string(forKey: Key.player).flatMap(PlayerKind.init(rawValue:)) ?? .netEase
-        monitorStatusBarStyle = defaults.string(forKey: Key.monitorStyle).flatMap(MonitorStatusBarStyle.init(rawValue:)) ?? .rateAndBars
+        preferredPlayer = defaults.decoded(Key.player, default: .netEase)
+        monitorStatusBarStyle = defaults.decoded(Key.monitorStyle, default: .rateAndBars)
         monitorColoredBars = defaults.bool(forKey: Key.monitorColoredBars)
-        monitorDefaultTab = defaults.string(forKey: Key.monitorDefaultTab).flatMap(MonitorTab.init(rawValue:)) ?? .cpu
-        let rawInterval = defaults.double(forKey: Key.monitorInterval)
-        monitorSampleInterval = MonitorSampleInterval(rawValue: rawInterval) ?? .standard
-        monitorCPUAlertThreshold = MonitorCPUAlertThreshold(rawValue: defaults.integer(forKey: Key.monitorCPUAlert)) ?? .standard
-        monitorRAMAlertThreshold = MonitorRAMAlertThreshold(rawValue: defaults.integer(forKey: Key.monitorRAMAlert)) ?? .standard
-        monitorThermalAlertThreshold = MonitorThermalAlertThreshold(rawValue: defaults.integer(forKey: Key.monitorThermalAlert)) ?? .standard
-        cleanStaleThreshold = CleanStaleThreshold(rawValue: defaults.integer(forKey: Key.cleanStaleDays)) ?? .sevenDays
-        shotImageFormat = defaults.string(forKey: Key.shotImageFormat).flatMap(ShotImageFormat.init(rawValue:)) ?? .png
-        shotAfterCaptureAction = defaults.string(forKey: Key.shotAfterCaptureAction).flatMap(ShotAfterCaptureAction.init(rawValue:)) ?? .overlay
+        monitorDefaultTab = defaults.decoded(Key.monitorDefaultTab, default: .cpu)
+        monitorSampleInterval = defaults.decoded(Key.monitorInterval, default: .standard)
+        monitorCPUAlertThreshold = defaults.decoded(Key.monitorCPUAlert, default: .standard)
+        monitorRAMAlertThreshold = defaults.decoded(Key.monitorRAMAlert, default: .standard)
+        monitorThermalAlertThreshold = defaults.decoded(Key.monitorThermalAlert, default: .standard)
+        cleanStaleThreshold = defaults.decoded(Key.cleanStaleDays, default: .sevenDays)
+        shotImageFormat = defaults.decoded(Key.shotImageFormat, default: .png)
+        shotAfterCaptureAction = defaults.decoded(Key.shotAfterCaptureAction, default: .overlay)
         shotIncludeWindowShadow = defaults.bool(forKey: Key.shotIncludeWindowShadow)
         shotExcludeSoftLiveWindows = defaults.bool(forKey: Key.shotExcludeSoftLiveWindows)
         shotSaveDirectoryPath = defaults.string(forKey: Key.shotSaveDirectoryPath) ?? ""
         shotDefaultBeautify = defaults.bool(forKey: Key.shotDefaultBeautify)
-        shotBeautifyPreset = defaults.string(forKey: Key.shotBeautifyPreset).flatMap(ShotBackdropPreset.init(rawValue:)) ?? .frost
+        shotBeautifyPreset = defaults.decoded(Key.shotBeautifyPreset, default: .frost)
         shotBeautifyPadding = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyPadding)), 0), 120)
         shotBeautifyCornerRadius = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyCornerRadius)), 0), 32)
         shotBeautifyShadowRadius = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyShadowRadius)), 0), 48)
         shotInterceptSystemShortcuts = defaults.bool(forKey: Key.shotInterceptSystemShortcuts)
-        shotRecordFormat = defaults.string(forKey: Key.shotRecordFormat).flatMap(ShotRecordingFormat.init(rawValue:)) ?? .mp4
-        shotRecordCodec = defaults.string(forKey: Key.shotRecordCodec).flatMap(ShotVideoCodec.init(rawValue:)) ?? .h264
-        shotRecordFPS = ShotRecordingFPS(rawValue: defaults.integer(forKey: Key.shotRecordFPS)) ?? .fps30
-        shotRecordGIFFPS = ShotGIFFPS(rawValue: defaults.integer(forKey: Key.shotRecordGIFFPS)) ?? .fps15
-        shotRecordGIFScale = defaults.string(forKey: Key.shotRecordGIFScale).flatMap(ShotGIFScale.init(rawValue:)) ?? .standard720
+        shotRecordFormat = defaults.decoded(Key.shotRecordFormat, default: .mp4)
+        shotRecordCodec = defaults.decoded(Key.shotRecordCodec, default: .h264)
+        shotRecordFPS = defaults.decoded(Key.shotRecordFPS, default: .fps30)
+        shotRecordGIFFPS = defaults.decoded(Key.shotRecordGIFFPS, default: .fps15)
+        shotRecordGIFScale = defaults.decoded(Key.shotRecordGIFScale, default: .standard720)
         shotRecordSystemAudio = defaults.bool(forKey: Key.shotRecordSystemAudio)
         shotRecordMicrophone = defaults.bool(forKey: Key.shotRecordMicrophone)
         shotRecordClickHighlight = defaults.bool(forKey: Key.shotRecordClickHighlight)
         shotRecordKeystrokes = defaults.bool(forKey: Key.shotRecordKeystrokes)
         shotRecordHideDesktopIcons = defaults.bool(forKey: Key.shotRecordHideDesktopIcons)
-        let resolvedLanguage = defaults.string(forKey: Key.language).flatMap(AppLanguage.init(rawValue:)) ?? .system
+        let resolvedLanguage: AppLanguage = defaults.decoded(Key.language, default: .system)
         language = resolvedLanguage
         L10n.language = resolvedLanguage
+    }
+}
+
+private extension UserDefaults {
+    func decoded<T: RawRepresentable>(_ key: String, default fallback: T) -> T {
+        guard let raw = object(forKey: key) as? T.RawValue, let value = T(rawValue: raw) else {
+            return fallback
+        }
+        return value
     }
 }

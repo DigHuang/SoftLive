@@ -9,7 +9,7 @@ final class LyricsService {
         var lrcLibMatch: (Track) async throws -> Lyrics? = LRCLibAPI.lyrics(matching:)
     }
 
-    static let defaultDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    private static let defaultDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appending(path: "SoftLive/Lyrics-v4", directoryHint: .isDirectory) // v4: non-empty lines + word-based endTime
 
     private var memory: [String: Lyrics?] = [:]

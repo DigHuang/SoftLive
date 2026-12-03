@@ -55,9 +55,7 @@ final class NetEaseSource: PlayerSource {
 
     func play() {
         let isRunning = runningObserver?.isRunning == true
-        launchPlay?.cancel()
-        launchPlay = nil
-        launchTaskID = nil
+        cancelLaunchPlay()
 
         // When the client is already running with a loaded track, `resume` continues from the paused position.
         if isRunning, var current = state {
@@ -101,9 +99,7 @@ final class NetEaseSource: PlayerSource {
     }
 
     func pause() {
-        launchPlay?.cancel()
-        launchPlay = nil
-        launchTaskID = nil
+        cancelLaunchPlay()
         guard runningObserver?.isRunning == true else { return }
         Self.log.info("pause requested")
         sendOrpheus(#"{"cmd":"pause"}"#)
@@ -153,9 +149,7 @@ final class NetEaseSource: PlayerSource {
 
     private func runningChanged(_ isRunning: Bool) {
         guard isRunning else {
-            launchPlay?.cancel()
-            launchPlay = nil
-            launchTaskID = nil
+            cancelLaunchPlay()
             history.stopWatching()
             playCache.stopWatching()
             lastPlaying.stopWatching()
@@ -170,6 +164,12 @@ final class NetEaseSource: PlayerSource {
         playCache.startWatching()
         lastPlaying.startWatching()
         reload()
+    }
+
+    private func cancelLaunchPlay() {
+        launchPlay?.cancel()
+        launchPlay = nil
+        launchTaskID = nil
     }
 
     private func reload() {
@@ -299,7 +299,7 @@ struct NetEasePlay: Equatable {
     let start: Date
 
     /// Reports lag up to this much behind song changes.
-    static let reportLag: TimeInterval = 3
+    private static let reportLag: TimeInterval = 3
 
     /// The play in progress: the newest of the streaming-cache starts and the latest history row, or the
     /// page's report when it names a song neither of them saw start.

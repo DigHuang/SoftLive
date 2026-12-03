@@ -42,19 +42,11 @@ enum ResolvedLanguage: String, Equatable, Sendable {
 /// Observable language store so SwiftUI views and `Observations` streams automatically
 /// refresh when the user switches the interface language at runtime without restarting.
 @Observable
-final class LocalizationStore {
-    var language: AppLanguage = .system {
-        didSet {
-            let next = language.resolved()
-            if resolved != next {
-                resolved = next
-            }
-        }
-    }
-
+private final class LocalizationStore {
+    var language: AppLanguage = .system
     private(set) var resolved: ResolvedLanguage = AppLanguage.system.resolved()
 
-    func sync(language newLanguage: AppLanguage, preferredLanguages: [String] = Locale.preferredLanguages) {
+    func setLanguage(_ newLanguage: AppLanguage, preferredLanguages: [String] = Locale.preferredLanguages) {
         if language != newLanguage {
             language = newLanguage
         }
@@ -67,11 +59,11 @@ final class LocalizationStore {
 
 /// Zero-dependency, compile-time safe bilingual (`zh-Hans` / `en`) localization helper.
 enum L10n {
-    static let store = LocalizationStore()
+    private static let store = LocalizationStore()
 
     static var language: AppLanguage {
         get { store.language }
-        set { store.sync(language: newValue) }
+        set { store.setLanguage(newValue) }
     }
 
     static var resolved: ResolvedLanguage {

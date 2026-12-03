@@ -13,8 +13,7 @@ final class NetEasePlayCache {
     private var lastDirectoryModDate: Date?
     private lazy var watcher = directory.map { url in
         FileWatcher(url: url) { [weak self] in
-            self?.cachedStarts = nil
-            self?.lastDirectoryModDate = nil
+            self?.invalidateCache()
             self?.onChange?()
         }
     }
@@ -26,6 +25,10 @@ final class NetEasePlayCache {
     func startWatching() { watcher?.start() }
     func stopWatching() {
         watcher?.stop()
+        invalidateCache()
+    }
+
+    private func invalidateCache() {
         cachedStarts = nil
         lastDirectoryModDate = nil
     }

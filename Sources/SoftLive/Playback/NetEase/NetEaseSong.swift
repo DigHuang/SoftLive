@@ -18,8 +18,8 @@ struct NetEaseSong: Decodable {
         }
     }
 
-    struct Named: Decodable { let name: String }
-    struct Album: Decodable {
+    private struct Named: Decodable { let name: String }
+    private struct Album: Decodable {
         let name: String
         let picUrl: String?
         let cover: String?
@@ -34,8 +34,8 @@ struct NetEaseSong: Decodable {
     let name: String
     /// Milliseconds.
     let duration: Double
-    let artists: [Named]?
-    let album: Album?
+    private let artists: [Named]?
+    private let album: Album?
 
     var artistNames: [String] { (artists ?? []).map(\.name) }
 

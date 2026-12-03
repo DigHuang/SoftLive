@@ -88,15 +88,12 @@ final class PlaybackModel {
 
     var isPlaying: Bool { playback?.isPlaying == true }
 
-    /// The line `distance` lines away from the current one (before the first line, 1 is the first line).
-    func line(_ distance: Int) -> LyricLine? {
-        guard let lyrics else { return nil }
-        let index = (currentIndex ?? -1) + distance
-        guard lyrics.lines.indices.contains(index) else { return nil }
-        return lyrics.lines[index]
+    var currentLine: LyricLine? {
+        guard interlude == nil, let lyrics, let currentIndex, lyrics.lines.indices.contains(currentIndex) else {
+            return nil
+        }
+        return lyrics.lines[currentIndex]
     }
-
-    var currentLine: LyricLine? { interlude == nil ? line(0) : nil }
 
     /// Main text: the current lyric line, or the track while there is none.
     var headline: String {
@@ -144,8 +141,8 @@ final class PlaybackModel {
             loadLyrics(for: newPlayback?.track)
             loadArtwork(for: newPlayback?.track)
             offset = 0 // Also re-syncs the current line.
-        } else if trackChanged {
-            if let track = newPlayback?.track {
+        } else {
+            if trackChanged, let track = newPlayback?.track {
                 if lyrics == nil, lyricsTask == nil || track.netEaseSongID == nil {
                     loadLyrics(for: track)
                 }
@@ -153,8 +150,6 @@ final class PlaybackModel {
                     loadArtwork(for: track)
                 }
             }
-            syncCurrentLine()
-        } else {
             syncCurrentLine()
         }
     }

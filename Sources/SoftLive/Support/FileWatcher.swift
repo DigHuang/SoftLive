@@ -7,7 +7,7 @@ final class FileWatcher {
     private let debounce: TimeInterval
     private let onChange: () -> Void
     private var source: DispatchSourceFileSystemObject?
-    private var pendingNotify: DispatchWorkItem?
+    private var pendingNotify: Task<Void, Never>?
 
     init(url: URL, debounce: TimeInterval = 0.15, onChange: @escaping () -> Void) {
         self.url = url
@@ -48,14 +48,11 @@ final class FileWatcher {
             start()
         }
         pendingNotify?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.pendingNotify = nil
-                self.onChange()
-            }
+        pendingNotify = Task { [weak self, debounce] in
+            try? await Task.sleep(for: .seconds(debounce))
+            guard let self, !Task.isCancelled else { return }
+            self.pendingNotify = nil
+            self.onChange()
         }
-        pendingNotify = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + debounce, execute: work)
     }
 }

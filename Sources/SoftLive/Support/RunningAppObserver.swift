@@ -2,7 +2,7 @@ import AppKit
 
 /// Tracks whether an app with a given bundle identifier is running.
 final class RunningAppObserver {
-    let bundleID: String
+    private let bundleID: String
     private var tokens: [NSObjectProtocol] = []
 
     init(bundleID: String, onChange: @escaping @MainActor (_ isRunning: Bool) -> Void) {
