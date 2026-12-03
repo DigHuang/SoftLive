@@ -1,6 +1,6 @@
 # 给编程 agent 的说明
 
-SoftLive 是原生 macOS 歌词、系统监控、空间清理与 Shot 截图/录屏应用，提供状态栏、桌面悬浮歌词、桌面组件和独立舞台窗口。
+SoftLive 是原生 macOS 歌词、系统监控、空间清理与 Shot 截图/录屏应用，提供状态栏、桌面悬浮歌词和桌面组件。
 技术栈：Swift 6.2 · SwiftPM · AppKit + SwiftUI · macOS 26+ · 核心原生（全局快捷键引入 MIT 许可的 `KeyboardShortcuts`）。
 
 ## 开始工作
@@ -20,7 +20,7 @@ SoftLive 是原生 macOS 歌词、系统监控、空间清理与 Shot 截图/录
 | `Sources/SoftLive/Monitor/` | 监控模型与采样编排；独立系统接口采样器放在 `Samplers/` |
 | `Sources/SoftLive/Cleaner/` | 按需空间扫描、纯白名单规则校验与移入废纸篓编排 |
 | `Sources/SoftLive/Shot/` | 按需 `ScreenCaptureKit` 截屏与 `SCStream`/`AVAssetWriter` 录屏、MP4/GIF 裁剪导出、坐标与像素取色、离屏标注与套壳渲染、`VisionKit` Live Text、全局快捷键与可选 `CGEventTap` 系统截屏拦截 |
-| `Sources/SoftLive/UI/` | 按 `StatusBar/`、`Overlay/`、`Karaoke/`、`Stage/`、`ControlCenter/`、`Cleaner/`、`Shot/` 组织界面与渲染 |
+| `Sources/SoftLive/UI/` | 按 `StatusBar/`、`Overlay/`、`Karaoke/`、`ControlCenter/`、`Cleaner/`、`Shot/` 组织界面与渲染 |
 | `Sources/SoftLive/Support/` | 跨子系统复用的基础设施；模块专用 helper 留在所属模块 |
 | `Tests/SoftLiveTests/` | 按被测职责组织 Swift Testing 测试 |
 | `Resources/`、`Scripts/` | App 打包资源与开发脚本 |

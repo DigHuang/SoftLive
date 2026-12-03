@@ -14,6 +14,10 @@
   - **缓存与残留模式**：无需完全磁盘访问权限或特权守护进程，基于 POSIX `fts_open(FTS_PHYSICAL)` 与硬链接 inode 去重并发扫描四大白名单分类（应用缓存与日志、开发工具与包缓存、支持 monorepo `.git` 活跃感知的闲置项目构建产物、已卸载应用残留与安装包）。
   - **应用卸载与重置模式**：主从双栏展示 `/Applications` 与 `~/Applications` 已安装应用（支持直接从访达拖入 `.app` 自动解析），自动关联 `Application Support`、`Caches`、`Containers`、`Preferences` 等 8 类 `~/Library` 残留文件，支持一键切换「完整卸载」与保留 `.app` 本体的「仅清数据」，二次确认后统一移入系统废纸篓。
 
+### Removed
+
+- **独立舞台模式（`UI/Stage`）**：完整移除演示舞台窗口、律动排版渲染器（「流光」/「描金」）、星火特效、黑胶间奏以及相关偏好项、右键菜单入口与配置中心分组；将桌面组件使用的封面取色缓存收敛为 `UI/Overlay/ArtworkPalette.swift`。
+
 ## [0.0.2] - 2026-11-08
 
 ### Added

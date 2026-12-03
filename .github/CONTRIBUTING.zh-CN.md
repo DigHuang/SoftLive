@@ -39,5 +39,5 @@
 
 4. **提交与 Pull Request 规范**
    - 每个独立任务从最新 `main` 切出独立分支。
-   - Commit 标题采用 Conventional Commits 格式（如 `feat(stage): ...`、`fix(monitor): ...`、`perf(lyrics): ...`、`docs: ...`）。
+   - Commit 标题采用 Conventional Commits 格式（如 `feat(shot): ...`、`fix(monitor): ...`、`perf(lyrics): ...`、`docs: ...`）。
    - 在 PR 描述中如实写明**已验证的场景**与**受条件限制尚未验证的部分**。

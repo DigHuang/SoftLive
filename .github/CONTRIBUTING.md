@@ -39,5 +39,5 @@ Thank you for your interest in contributing to SoftLive! Please read the guideli
 
 4. **Commit & Pull Request Guidelines**
    - Create a dedicated branch from the latest `main` for each independent task.
-   - Follow **Conventional Commits** for commit and PR titles (`feat(stage): ...`, `fix(monitor): ...`, `perf(lyrics): ...`, `docs: ...`).
+   - Follow **Conventional Commits** for commit and PR titles (`feat(shot): ...`, `fix(monitor): ...`, `perf(lyrics): ...`, `docs: ...`).
    - State clearly in your PR description **what was verified** and **what could not be verified** under your local test setup.

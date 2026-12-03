@@ -1,24 +1,18 @@
 import AppKit
 
-/// Cohesive color palette derived from album artwork for Stage Mode's backdrop, word glow, and sparks.
-struct StagePalette: Equatable {
-    let backgroundTop: NSColor
-    let backgroundBottom: NSColor
-    let orbPrimary: NSColor
-    let orbSecondary: NSColor
+/// Cohesive color palette derived from album artwork for the desktop widget's ambient aura and accent.
+struct ArtworkPalette: Equatable {
     let accent: NSColor
+    let secondaryGlow: NSColor
 
-    static let fallback = StagePalette(
-        backgroundTop: NSColor(deviceRed: 0.07, green: 0.09, blue: 0.16, alpha: 1),
-        backgroundBottom: NSColor(deviceRed: 0.03, green: 0.04, blue: 0.08, alpha: 1),
-        orbPrimary: NSColor(deviceRed: 0.24, green: 0.52, blue: 0.96, alpha: 0.42),
-        orbSecondary: NSColor(deviceRed: 0.62, green: 0.28, blue: 0.92, alpha: 0.34),
-        accent: NSColor(deviceRed: 0.52, green: 0.82, blue: 1.0, alpha: 1)
+    static let fallback = ArtworkPalette(
+        accent: NSColor(deviceRed: 0.52, green: 0.82, blue: 1.0, alpha: 1),
+        secondaryGlow: NSColor(deviceRed: 0.62, green: 0.28, blue: 0.92, alpha: 0.34)
     )
 
     private final class PaletteEntry: NSObject {
-        let palette: StagePalette
-        init(_ palette: StagePalette) { self.palette = palette }
+        let palette: ArtworkPalette
+        init(_ palette: ArtworkPalette) { self.palette = palette }
     }
 
     private static let cache = NSMapTable<NSImage, PaletteEntry>(
@@ -27,7 +21,7 @@ struct StagePalette: Equatable {
     )
 
     /// Returns a palette for `image`, reusing extracted results while each `NSImage` instance stays alive.
-    static func cached(for image: NSImage?) -> StagePalette {
+    static func cached(for image: NSImage?) -> ArtworkPalette {
         guard let image else { return .fallback }
         if let entry = cache.object(forKey: image) {
             return entry.palette
@@ -40,7 +34,7 @@ struct StagePalette: Equatable {
         return extracted
     }
 
-    static func extract(from image: NSImage?) -> StagePalette {
+    static func extract(from image: NSImage?) -> ArtworkPalette {
         guard let image,
               let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         else { return .fallback }
@@ -116,14 +110,10 @@ struct StagePalette: Equatable {
 
         let pColor = NSColor(deviceRed: primary.r, green: primary.g, blue: primary.b, alpha: 1)
         let sColor = NSColor(deviceRed: secondary.r, green: secondary.g, blue: secondary.b, alpha: 1)
-        let boostedAccent = Self.boostedAccent(from: pColor)
 
-        return StagePalette(
-            backgroundTop: Self.mix(pColor, with: NSColor(deviceRed: 0.04, green: 0.05, blue: 0.08, alpha: 1), ratio: 0.76),
-            backgroundBottom: Self.mix(sColor, with: NSColor(deviceRed: 0.02, green: 0.02, blue: 0.04, alpha: 1), ratio: 0.86),
-            orbPrimary: boostedAccent.withAlphaComponent(0.40),
-            orbSecondary: Self.boostedAccent(from: sColor).withAlphaComponent(0.32),
-            accent: boostedAccent
+        return ArtworkPalette(
+            accent: Self.boostedAccent(from: pColor),
+            secondaryGlow: Self.boostedAccent(from: sColor).withAlphaComponent(0.32)
         )
     }
 
@@ -141,17 +131,5 @@ struct StagePalette: Equatable {
         let targetS = min(0.85, max(0.42, s * 1.15))
         let targetB = min(1.0, max(0.84, b * 1.25))
         return NSColor(deviceHue: h, saturation: targetS, brightness: targetB, alpha: 1)
-    }
-
-    private static func mix(_ first: NSColor, with second: NSColor, ratio: CGFloat) -> NSColor {
-        let a = first.usingColorSpace(.deviceRGB) ?? first
-        let b = second.usingColorSpace(.deviceRGB) ?? second
-        let t = min(1, max(0, ratio))
-        return NSColor(
-            deviceRed: a.redComponent * (1 - t) + b.redComponent * t,
-            green: a.greenComponent * (1 - t) + b.greenComponent * t,
-            blue: a.blueComponent * (1 - t) + b.blueComponent * t,
-            alpha: 1
-        )
     }
 }

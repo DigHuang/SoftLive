@@ -185,9 +185,6 @@ final class AppMenu: NSObject, NSMenuDelegate {
         menu.addItem(item(L10n.tr("桌面组件", "Desktop Widget"), isOn: preferences.showsDesktopWidget) { [preferences] in
             preferences.showsDesktopWidget.toggle()
         })
-        menu.addItem(item(L10n.tr("演示舞台", "Stage Window"), isOn: preferences.showsStageWindow) { [preferences] in
-            preferences.showsStageWindow.toggle()
-        })
 
         let hasLyrics = model.lyrics != nil
         let offsetSubmenu = NSMenu()

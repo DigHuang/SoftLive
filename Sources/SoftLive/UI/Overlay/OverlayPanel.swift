@@ -104,32 +104,26 @@ extension NSWindow {
     static func clampedFrame(
         _ frame: NSRect,
         visibleFrames: [NSRect] = NSScreen.screens.map(\.visibleFrame),
-        minSize: NSSize? = nil,
         defaultOrigin: ((_ visibleFrame: NSRect, _ size: NSSize) -> NSPoint)? = nil
     ) -> NSRect {
-        let targetWidth = minSize.map { max(frame.width, $0.width) } ?? frame.width
-        let targetHeight = minSize.map { max(frame.height, $0.height) } ?? frame.height
-        let targetSize = NSSize(width: targetWidth, height: targetHeight)
-        let sizedFrame = NSRect(x: frame.minX, y: frame.maxY - targetHeight, width: targetWidth, height: targetHeight)
-
         let bestScreen = visibleFrames.max { a, b in
-            let ia = sizedFrame.intersection(a)
-            let ib = sizedFrame.intersection(b)
+            let ia = frame.intersection(a)
+            let ib = frame.intersection(b)
             let areaA = ia.isNull ? 0 : ia.width * ia.height
             let areaB = ib.isNull ? 0 : ib.width * ib.height
             return areaA < areaB
         }
-        guard let screen = bestScreen else { return sizedFrame }
+        guard let screen = bestScreen else { return frame }
 
-        let intersection = sizedFrame.intersection(screen)
+        let intersection = frame.intersection(screen)
         if intersection.isNull || intersection.width < 24 || intersection.height < 24, let defaultOrigin {
-            return NSRect(origin: defaultOrigin(screen, targetSize), size: targetSize)
+            return NSRect(origin: defaultOrigin(screen, frame.size), size: frame.size)
         }
 
-        let clampedWidth = min(targetWidth, screen.width)
-        let clampedHeight = min(targetHeight, screen.height)
-        let clampedX = min(max(sizedFrame.minX, screen.minX), max(screen.minX, screen.maxX - clampedWidth))
-        let clampedY = min(max(sizedFrame.minY, screen.minY), max(screen.minY, screen.maxY - clampedHeight))
+        let clampedWidth = min(frame.width, screen.width)
+        let clampedHeight = min(frame.height, screen.height)
+        let clampedX = min(max(frame.minX, screen.minX), max(screen.minX, screen.maxX - clampedWidth))
+        let clampedY = min(max(frame.minY, screen.minY), max(screen.minY, screen.maxY - clampedHeight))
         return NSRect(x: clampedX, y: clampedY, width: clampedWidth, height: clampedHeight)
     }
 }

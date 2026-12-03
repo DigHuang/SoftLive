@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog 2.0.0](https://keepachangelog.com/en/2.
   - **Junk & Caches Mode**: Scans 4 allowlisted categories in parallel via POSIX `fts_open(FTS_PHYSICAL)` with hard-link inode deduplication (App Caches & Logs, Dev Tools & Packages, Stale Project Builds with monorepo-aware `.git` activity checks, and Orphaned App Leftovers & Installers) without requiring Full Disk Access or a privileged helper.
   - **App Uninstaller & Reset Mode**: Discovers installed applications in `/Applications` and `~/Applications` (and accepts `.app` bundles dropped from Finder), correlates 8 categories of associated `~/Library` files (`Application Support`, `Caches`, `Containers`, `Preferences`, `Saved State`, `HTTPStorages`, `Logs`, `Group Containers` & `LaunchAgents`), and supports both **Full Uninstall** and **Reset Data Only** (keeping the `.app` bundle while moving its data to the macOS Trash).
 
+### Removed
+
+- **Stage Mode Window (`UI/Stage`)**: Removed the standalone Stage Mode window, kinetic typography renderers (`Luminous` / `Ink Trace`), spark particles, vinyl interlude renderer, and associated preferences, menu entries, and Control Center controls. Extracted the shared album-artwork color palette cache into `ArtworkPalette` under `UI/Overlay/` for the desktop widget.
+
 ## [0.0.2] - 2026-11-08
 
 ### Added
