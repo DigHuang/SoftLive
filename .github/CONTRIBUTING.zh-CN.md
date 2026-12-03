@@ -40,4 +40,5 @@
 4. **提交与 Pull Request 规范**
    - 每个独立任务从最新 `main` 切出独立分支。
    - Commit 标题采用 Conventional Commits 格式（如 `feat(shot): ...`、`fix(monitor): ...`、`perf(lyrics): ...`、`docs: ...`）。
+   - 日常 PR 无需修改 `CHANGELOG.md`——变更日志仅维护英文版，统一在发版时基于 Conventional Commits 集中整理（遵循 Keep a Changelog 2.0.0，文末仅维护版本对比链接）。
    - 在 PR 描述中如实写明**已验证的场景**与**受条件限制尚未验证的部分**。

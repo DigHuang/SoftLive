@@ -40,4 +40,5 @@ Thank you for your interest in contributing to SoftLive! Please read the guideli
 4. **Commit & Pull Request Guidelines**
    - Create a dedicated branch from the latest `main` for each independent task.
    - Follow **Conventional Commits** for commit and PR titles (`feat(shot): ...`, `fix(monitor): ...`, `perf(lyrics): ...`, `docs: ...`).
+   - Do not edit `CHANGELOG.md` in regular PRs — the changelog is maintained in English only and curated once per release from Conventional Commits (Keep a Changelog 2.0.0, version compare links only).
    - State clearly in your PR description **what was verified** and **what could not be verified** under your local test setup.
