@@ -49,7 +49,7 @@ Apple Music requires granting **Automation → Music** permission on first launc
 
 | Document | Description |
 | --- | --- |
-| [Changelog](CHANGELOG.md) ([中文](CHANGELOG.zh-CN.md)) | Version history, new features, performance improvements, and bug fixes |
+| [Changelog](CHANGELOG.md) | Version history, new features, performance improvements, and bug fixes |
 | [AGENTS.md](AGENTS.md) | Developer entry point, directory structure, commands, and validation rules |
 | [Requirements](docs/requirements.md) | Goals, acceptance criteria, non-goals, and pending verification items |
 | [Subsystem Reference](docs/subsystems/README.md) | Architecture, data sources, runtime paths, and measured constraints |

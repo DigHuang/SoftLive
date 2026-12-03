@@ -38,6 +38,7 @@
 | 行为变了，在同一改动里更新对应子系统页面。 | 见 [子系统参考](subsystems/README.md) 的维护规则 |
 | 需求变了，更新 [requirements.md](requirements.md)。 | 直接在原文上改，状态写现在的；过时的需求直接删掉 |
 | 出了值得记住的错，写进 [LESSONS.md](../LESSONS.md)。 | 写成「规则 → 原因 → 证据」，并记录出现次数 |
+| 变更日志在发版时集中整理，日常 PR 不改 CHANGELOG。 | 遵循 [Keep a Changelog 2.0.0](https://keepachangelog.com/en/2.0.0/)，仅维护英文版 [CHANGELOG.md](../CHANGELOG.md)；平时保持 `## [Unreleased]` 为空，发版前基于上一版本 tag 到 `HEAD` 的 Conventional Commits 提交历史一次汇总面向用户的摘要，文末只维护版本对比链接，不维护逐条 PR 链接表 |
 
 ## 分支与交付
 
