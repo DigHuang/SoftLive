@@ -8,15 +8,34 @@ The format is based on [Keep a Changelog 2.0.0](https://keepachangelog.com/en/2.
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-03
+
 ### Added
 
-- **Lightweight Allowlist Disk Cleaner & App Uninstaller (`Cleaner` Subsystem)**: Added a standalone `Cleaner` subsystem (`CleanModels`, `CleanRuleEngine`, `AppUninstallEngine`, `DiskCleaner`) and a dual-mode `Cleaner` workspace (`CleanerPaneView`) in Control Center, and upgraded `ControlCenterWindow` to a larger, user-resizable window (`780 × 680 pt` default, `740 × 640 pt` minimum) with `⌘1–⌘4` section shortcuts:
+- **Lightweight Allowlist Disk Cleaner & App Uninstaller (`Cleaner` Subsystem)**: Added a standalone `Cleaner` subsystem (`CleanModels`, `CleanRuleEngine`, `AppUninstallEngine`, `DiskCleaner`) and a dual-mode `Cleaner` workspace (`CleanerPaneView`) in Control Center, and upgraded `ControlCenterWindow` to a larger, user-resizable window (`780 × 680 pt` default, `740 × 640 pt` minimum) with `⌘1–⌘5` section shortcuts: ([#21], [#24])
   - **Junk & Caches Mode**: Scans 4 allowlisted categories in parallel via POSIX `fts_open(FTS_PHYSICAL)` with hard-link inode deduplication (App Caches & Logs, Dev Tools & Packages, Stale Project Builds with monorepo-aware `.git` activity checks, and Orphaned App Leftovers & Installers) without requiring Full Disk Access or a privileged helper.
   - **App Uninstaller & Reset Mode**: Discovers installed applications in `/Applications` and `~/Applications` (and accepts `.app` bundles dropped from Finder), correlates 8 categories of associated `~/Library` files (`Application Support`, `Caches`, `Containers`, `Preferences`, `Saved State`, `HTTPStorages`, `Logs`, `Group Containers` & `LaunchAgents`), and supports both **Full Uninstall** and **Reset Data Only** (keeping the `.app` bundle while moving its data to the macOS Trash).
+- **Shot Screenshot Suite & Automatic Live Text (`Shot` Subsystem)**: Added an on-demand `ScreenCaptureKit` screenshot suite (`ShotCaptureEngine`, `ShotRenderer`, `ShotOCRService`, `ShotController`) with zero idle windows, streams, or timers and no extra menu bar icon: ([#24])
+  - **Unified Freeze-Frame Capture & Annotations**: Supports region drag and desktop-independent transparent rounded window cutouts, a pixel magnifier & color picker (`C` / `⇧C`), 10 drift-free vector & privacy annotations (with 3-tier mosaic/blur strength), 1:1 WYSIWYG Beautify backdrops (`Padding / Radius / Shadow`), desktop pinned shots, post-commit Studio re-edit, and a floating Quick Access stack with native drag-out.
+  - **Automatic `VisionKit` Live Text & Edit Menu**: Enables silent, zero-button interactive text selection (`zh-Hans`, `zh-Hant`, `en-US`) directly on capture selections, pinned windows, and Studio, paired with a standard localized `Edit` menu (`⌘Z / ⇧⌘Z / ⌘X / ⌘C / ⌘V / ⌘A`).
+  - **Global Shortcuts & Opt-In System Interception**: Uses MIT-licensed `KeyboardShortcuts` with 3 presets and custom shortcut recording (`⌘⇧1` Area/Window, `⌘⇧2` Screen Recording, `⌘⇧6` Repeat Last), an optional runtime `CGEventTap` interceptor for macOS `⌘⇧3/4/5` (default off, never mutating system plists), a right-click `Shot` submenu, and a dedicated `Shot` tab in Control Center.
+- **Native Screen Recording, MP4/GIF Export & Trim Studio**: Added on-demand `ScreenCaptureKit` + `AVAssetWriter` screen recording (`ShotRecordingEngine`, `ShotMediaExporter`, `ShotRecordingPrepOverlay`, `ShotRecordingHUD`, `ShotTrimWindow`) supporting area, window-tracking, full-screen, and repeat-last capture into hardware-accelerated H.264/HEVC MP4 (30/60 fps) with continuous Pause/Resume timeline mapping, optional system audio & on-demand microphone recording, capture-excluded recording HUD, optional click ripples, Accessibility-gated keystroke HUD, and zero-Finder-mutation desktop icon hiding; recordings flow into unified Quick Access cards (inline muted playback, drag-out, one-click MP4 ↔ GIF conversion) and a resizable filmstrip Trim Studio window (`760 × 540 pt` minimum) with native streaming `ImageIO` animated GIF export. ([#25])
+
+### Changed
+
+- **Frost Instrument Design Refresh & Unified Controls**: Unified surfaces, hairlines, and status tokens under `SoftLiveTheme` with native `NSColor.controlAccentColor` adoption across toggles, sidebar highlights, and telemetry; replaced misaligned SwiftUI popup menus with AppKit `NSMenu.popUp`-backed `FrostDropdown` menus (`6 pt` offset, right-edge aligned) and standardized Control Center buttons, text links, pickers (`138 pt` baseline), and concentric equal-width segmented controls onto shared `FrostControls` primitives (`.regular` 28 pt / `.compact` 26 pt). ([#23], [#27])
+- **Monitor, Cleaner & Control Center Refinements**: Redesigned `CleanerPaneView` with a compact two-tone storage strip and inline scope bar; streamlined `MonitorStatusBar` by removing directional arrows, replaced the `MonitorPopover` process-row trailing gutter with an in-place hover `Quit` / `Confirm` swap, and updated Control Center footer and About icons to use the full-color `BrandAssets.appIcon`. ([#23])
+- **Swift 6.2 Modernization & Packaging**: Enabled `ExistentialAny`, `NonisolatedNonsendingByDefault`, and `MemberImportVisibility` alongside `.defaultIsolation(MainActor.self)`, consolidated shared `Support` / `UI/Theme` / `Shot` primitives, migrated Foundation file URLs and `@concurrent` background tasks to Swift 6.2 idioms, and updated `Scripts/build-app.sh` to bundle SwiftPM resources and auto-select the local `"SoftLive Local Sign"` certificate when present so macOS TCC permissions survive rebuilds. ([#24], [#26])
 
 ### Removed
 
-- **Stage Mode Window (`UI/Stage`)**: Removed the standalone Stage Mode window, kinetic typography renderers (`Luminous` / `Ink Trace`), spark particles, vinyl interlude renderer, and associated preferences, menu entries, and Control Center controls. Extracted the shared album-artwork color palette cache into `ArtworkPalette` under `UI/Overlay/` for the desktop widget.
+- **Stage Mode Window (`UI/Stage`)**: Removed the standalone Stage Mode window, kinetic typography renderers (`Luminous` / `Ink Trace`), spark particles, vinyl interlude renderer, and associated preferences, menu entries, and Control Center controls. Extracted the shared album-artwork color palette cache into `ArtworkPalette` under `UI/Overlay/` for the desktop widget. ([#28])
+
+### Fixed
+
+- **Two-Stage TCC Disk Scanning & Cleaner Hardening**: Isolated TCC-protected `~/Documents/GitHub` and `~/Downloads` scans into independent second-stage tasks so macOS permission prompts never stall zero-permission cache categories, added localized `NSDocumentsFolderUsageDescription` / `NSDownloadsFolderUsageDescription` descriptions, hardened allowlist/symlink/TOCTOU safety checks, and fixed long `bundleID` truncation, root `"/"` exclusion matching, and in-flight `.app` drop cancellation. ([#22], [#26])
+- **Playback, Lyrics, Monitor & Overlay Audit Fixes**: Resolved NetEase `lastPlaying` / `online_play_cache` decoding and track-matching edge cases, in-flight artwork/lyrics upgrades on metadata updates, `FileWatcher` bounded backoff reopen after non-atomic delete/recreate, monitor Mach-port/sampler resource handling and protected process termination checks, overlay hit-testing/click-through persistence, and `KaraokeLayerView` text/animation edge cases. ([#22], [#26])
+- **Recording, Export & Swift 6.2 Isolation Fixes**: Guarded `AVAssetWriter` against ObjC exceptions on `.failed` status, switched GIF export to streaming O(1)-memory encoding inside `autoreleasepool`, marked `ShotMediaExporter` async methods `@concurrent`, temporarily hid `.screenSaver`-level prep overlays during TCC prompts/System Settings handoff, restored numeric-string coercion in `UserDefaults.decoded`, and decoupled key-focus from drag-movement in `FirstMouseHostingView`. ([#25], [#26])
 
 ## [0.0.2] - 2026-11-08
 
@@ -67,7 +86,8 @@ Initial release of SoftLive: real-time word-by-word synced lyrics for Apple Musi
 - **YRC Inter-Word Spaces & Cursor Alignment**: Merged standalone whitespace tokens into preceding words while keeping line text and word token UTF-16 lengths identical, fixing highlight drift on lines with leading spaces or English words. ([#8], [#9])
 - **System Sampler Edge Cases**: Added explicit 3-byte alignment padding to the 80-byte `AppleSMC` `SMCKeyData_t` struct, resolved `KERN_PROCARGS2` + working directory names to distinguish generic host processes (`node` / `next-server`), excluded `utun*` tunnel interfaces from physical network rates, and filtered fixed `tcal` calibration sensors. ([#5], [#7], [#8])
 
-[Unreleased]: https://github.com/DigHuang/SoftLive/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/DigHuang/SoftLive/compare/v0.0.3...HEAD
+[0.0.3]: https://github.com/DigHuang/SoftLive/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/DigHuang/SoftLive/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/DigHuang/SoftLive/releases/tag/v0.0.1
 [#1]: https://github.com/DigHuang/SoftLive/pull/1
@@ -84,3 +104,11 @@ Initial release of SoftLive: real-time word-by-word synced lyrics for Apple Musi
 [#17]: https://github.com/DigHuang/SoftLive/pull/17
 [#18]: https://github.com/DigHuang/SoftLive/pull/18
 [#19]: https://github.com/DigHuang/SoftLive/pull/19
+[#21]: https://github.com/DigHuang/SoftLive/pull/21
+[#22]: https://github.com/DigHuang/SoftLive/pull/22
+[#23]: https://github.com/DigHuang/SoftLive/pull/23
+[#24]: https://github.com/DigHuang/SoftLive/pull/24
+[#25]: https://github.com/DigHuang/SoftLive/pull/25
+[#26]: https://github.com/DigHuang/SoftLive/pull/26
+[#27]: https://github.com/DigHuang/SoftLive/pull/27
+[#28]: https://github.com/DigHuang/SoftLive/pull/28
