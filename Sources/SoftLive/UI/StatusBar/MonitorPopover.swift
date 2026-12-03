@@ -4,11 +4,11 @@ import SwiftUI
 // MARK: - Main Popover View (macOS 26+ Liquid Glass)
 
 struct MonitorPopoverView: View {
-    static let cardWidth: CGFloat = 336
-    static let innerPadding: CGFloat = 14
+    private static let cardWidth: CGFloat = 336
+    private static let innerPadding: CGFloat = 14
     /// Room around the card for the Liquid Glass rim and native shadow.
     static let margin: CGFloat = 14
-    static let maxCardHeight: CGFloat = 620
+    private static let maxCardHeight: CGFloat = 620
     static let panelSize = NSSize(
         width: cardWidth + 2 * margin,
         height: maxCardHeight + 2 * margin
@@ -163,40 +163,25 @@ struct MonitorPopoverView: View {
         let d = metrics.cpuDetails
         let accent = SoftLiveTheme.cpuColor(metrics.cpuUsage, threshold: cpuAlertThreshold)
         return VStack(alignment: .leading, spacing: 10) {
-            // Hero + 60s Sparkline
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(d.chipName.isEmpty ? "Apple Silicon" : d.chipName)
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            if !d.performanceCores.isEmpty {
-                                Text("\(d.performanceCores.count)P + \(d.efficiencyCores.count)E")
-                                    .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(SoftLiveTheme.insetWell, in: Capsule())
-                            }
-                        }
-                        HStack(spacing: 8) {
-                            Text(L10n.tr("用户 \(SystemMetrics.formatPercentage(d.userUsage))", "User \(SystemMetrics.formatPercentage(d.userUsage))"))
-                            Text(L10n.tr("系统 \(SystemMetrics.formatPercentage(d.systemUsage))", "Sys \(SystemMetrics.formatPercentage(d.systemUsage))"))
-                            Text(String(format: L10n.tr("负载 %.2f", "Load %.2f"), d.loadAverage1m))
-                        }
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(SystemMetrics.formatPercentage(metrics.cpuUsage))
-                        .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(accent)
+            metricHeroSection(
+                title: d.chipName.isEmpty ? "Apple Silicon" : d.chipName,
+                badge: d.performanceCores.isEmpty ? nil : (
+                    text: "\(d.performanceCores.count)P + \(d.efficiencyCores.count)E",
+                    foreground: .secondary,
+                    background: SoftLiveTheme.insetWell
+                ),
+                valueText: SystemMetrics.formatPercentage(metrics.cpuUsage),
+                accent: accent,
+                samples: metrics.cpuHistory,
+                minSpan: 0.15
+            ) {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("用户 \(SystemMetrics.formatPercentage(d.userUsage))", "User \(SystemMetrics.formatPercentage(d.userUsage))"))
+                    Text(L10n.tr("系统 \(SystemMetrics.formatPercentage(d.systemUsage))", "Sys \(SystemMetrics.formatPercentage(d.systemUsage))"))
+                    Text(String(format: L10n.tr("负载 %.2f", "Load %.2f"), d.loadAverage1m))
                 }
-
-                SparklineView(samples: metrics.cpuHistory, color: accent, minSpan: 0.15)
-                    .frame(height: 32)
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
             }
 
             sectionDivider
@@ -219,26 +204,25 @@ struct MonitorPopoverView: View {
                         coreVerticalBar(
                             label: "E\(idx + 1)",
                             fraction: usage,
-                            color: coreBarColor(usage, base: eColor)
+                            color: SoftLiveTheme.cpuColor(usage, threshold: cpuAlertThreshold, normal: eColor)
                         )
                     }
                     ForEach(Array(d.performanceCores.enumerated()), id: \.offset) { idx, usage in
                         coreVerticalBar(
                             label: "P\(idx + 1)",
                             fraction: usage,
-                            color: coreBarColor(usage, base: pColor)
+                            color: SoftLiveTheme.cpuColor(usage, threshold: cpuAlertThreshold, normal: pColor)
                         )
                     }
                     if !d.efficiencyCores.isEmpty || !d.performanceCores.isEmpty {
-                        Rectangle()
-                            .fill(SoftLiveTheme.hairline)
-                            .frame(width: 0.5, height: 38)
+                        SoftLiveTheme.hairlineDivider(.vertical)
+                            .frame(height: 38)
                             .padding(.horizontal, 2)
                     }
                     coreVerticalBar(
                         label: "GPU",
                         fraction: d.gpuUsage,
-                        color: coreBarColor(d.gpuUsage, base: gpuColor)
+                        color: SoftLiveTheme.cpuColor(d.gpuUsage, threshold: cpuAlertThreshold, normal: gpuColor)
                     )
                 }
                 .frame(height: 44)
@@ -253,12 +237,6 @@ struct MonitorPopoverView: View {
                 barColor: accent
             )
         }
-    }
-
-    private func coreBarColor(_ usage: Double, base: Color) -> Color {
-        if usage >= cpuAlertThreshold { return SoftLiveTheme.critical }
-        if usage >= max(0.55, cpuAlertThreshold - 0.15) { return SoftLiveTheme.warning }
-        return base
     }
 
     private func clusterLegend(color: Color, label: String, value: Double) -> some View {
@@ -317,38 +295,22 @@ struct MonitorPopoverView: View {
         let compColor = Color.primary.opacity(0.28)
 
         return VStack(alignment: .leading, spacing: 10) {
-            // Hero + Memory Pressure + 60s Sparkline
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(L10n.tr("物理内存", "Physical Memory"))
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.primary)
-                            Text(d.pressure.label)
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(accent.opacity(0.14), in: Capsule())
-                        }
-                        Text(L10n.tr(
-                            "已用 \(SystemMetrics.formatBytes(d.usedBytes)) / \(SystemMetrics.formatBytes(d.totalBytes)) · 可用 \(SystemMetrics.formatBytes(d.freeBytes))",
-                            "Used \(SystemMetrics.formatBytes(d.usedBytes)) / \(SystemMetrics.formatBytes(d.totalBytes)) · Free \(SystemMetrics.formatBytes(d.freeBytes))"
-                        ))
-                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    Spacer()
-                    Text(SystemMetrics.formatPercentage(metrics.memoryUsage))
-                        .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(accent)
-                }
-
-                SparklineView(samples: metrics.memoryHistory, color: accent, minSpan: 0.15)
-                    .frame(height: 32)
+            metricHeroSection(
+                title: L10n.tr("物理内存", "Physical Memory"),
+                badge: (text: d.pressure.label, foreground: accent, background: accent.opacity(0.14)),
+                valueText: SystemMetrics.formatPercentage(metrics.memoryUsage),
+                accent: accent,
+                samples: metrics.memoryHistory,
+                minSpan: 0.15
+            ) {
+                Text(L10n.tr(
+                    "已用 \(SystemMetrics.formatBytes(d.usedBytes)) / \(SystemMetrics.formatBytes(d.totalBytes)) · 可用 \(SystemMetrics.formatBytes(d.freeBytes))",
+                    "Used \(SystemMetrics.formatBytes(d.usedBytes)) / \(SystemMetrics.formatBytes(d.totalBytes)) · Free \(SystemMetrics.formatBytes(d.freeBytes))"
+                ))
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             }
 
             sectionDivider
@@ -425,41 +387,22 @@ struct MonitorPopoverView: View {
         let d = metrics.thermalDetails
         let accent = SoftLiveTheme.thermalColor(metrics.temperatureCelsius, alertThreshold: thermalAlertThreshold)
         return VStack(alignment: .leading, spacing: 10) {
-            // Hero + Thermal State + 60s Sparkline
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(L10n.tr("SoC 核心温度", "SoC Temp"))
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(thermalStateText(metrics.temperatureCelsius))
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(accent.opacity(0.14), in: Capsule())
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        Text(L10n.tr(
-                            "峰值 \(SystemMetrics.formatTemperatureDetail(d.maxDieCelsius)) · 最低 \(SystemMetrics.formatTemperatureDetail(d.minDieCelsius))",
-                            "Peak \(SystemMetrics.formatTemperatureDetail(d.maxDieCelsius)) · Min \(SystemMetrics.formatTemperatureDetail(d.minDieCelsius))"
-                        ))
-                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    Spacer()
-                    Text(SystemMetrics.formatTemperatureDetail(metrics.temperatureCelsius))
-                        .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(accent)
-                }
-
-                SparklineView(samples: metrics.thermalHistory, color: accent, minSpan: 0.10)
-                    .frame(height: 32)
+            metricHeroSection(
+                title: L10n.tr("SoC 核心温度", "SoC Temp"),
+                badge: (text: thermalStateText(metrics.temperatureCelsius), foreground: accent, background: accent.opacity(0.14)),
+                valueText: SystemMetrics.formatTemperatureDetail(metrics.temperatureCelsius),
+                accent: accent,
+                samples: metrics.thermalHistory,
+                minSpan: 0.10
+            ) {
+                Text(L10n.tr(
+                    "峰值 \(SystemMetrics.formatTemperatureDetail(d.maxDieCelsius)) · 最低 \(SystemMetrics.formatTemperatureDetail(d.minDieCelsius))",
+                    "Peak \(SystemMetrics.formatTemperatureDetail(d.maxDieCelsius)) · Min \(SystemMetrics.formatTemperatureDetail(d.minDieCelsius))"
+                ))
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             }
 
             sectionDivider
@@ -532,16 +475,14 @@ struct MonitorPopoverView: View {
                 .frame(width: 134, alignment: .leading)
                 .lineLimit(1)
 
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(SoftLiveTheme.hairline)
-                if progress > 0.005 {
-                    Capsule()
-                        .fill(color)
-                        .frame(width: max(3, barWidth * progress))
-                }
-            }
-            .frame(width: barWidth, height: 5.5)
+            CapsuleFillBar(
+                width: barWidth,
+                height: 5.5,
+                fraction: progress,
+                minFillWidth: 3,
+                threshold: 0.005,
+                color: color
+            )
 
             Text(SystemMetrics.formatTemperatureDetail(celsius))
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -714,10 +655,49 @@ struct MonitorPopoverView: View {
 
     // MARK: - Helpers
 
+    private func metricHeroSection<Subtitle: View>(
+        title: String,
+        badge: (text: String, foreground: Color, background: Color)?,
+        valueText: String,
+        accent: Color,
+        samples: [Double],
+        minSpan: Double,
+        @ViewBuilder subtitle: () -> Subtitle
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if let badge {
+                            Text(badge.text)
+                                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                                .foregroundStyle(badge.foreground)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(badge.background, in: Capsule())
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    subtitle()
+                }
+                Spacer()
+                Text(valueText)
+                    .font(.system(size: 24, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(accent)
+            }
+
+            SparklineView(samples: samples, color: accent, minSpan: minSpan)
+                .frame(height: 32)
+        }
+    }
+
     private var sectionDivider: some View {
-        Rectangle()
-            .fill(SoftLiveTheme.hairline)
-            .frame(height: 0.5)
+        SoftLiveTheme.hairlineDivider()
     }
 
     private func formatFan(_ details: ThermalDetails) -> String {
@@ -770,17 +750,14 @@ private struct ProcessRowView: View {
 
             Spacer(minLength: 4)
 
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(SoftLiveTheme.hairline)
-                let clamped = min(max(process.fraction, 0), 1)
-                if clamped > 0.001 {
-                    Capsule()
-                        .fill(barColor)
-                        .frame(width: max(2.5, 30 * clamped))
-                }
-            }
-            .frame(width: 30, height: 4)
+            CapsuleFillBar(
+                width: 30,
+                height: 4,
+                fraction: process.fraction,
+                minFillWidth: 2.5,
+                threshold: 0.001,
+                color: barColor
+            )
 
             // Flush-right 52 pt slot swaps value text for the quit/confirm pill in-place on hover.
             Group {
@@ -898,12 +875,14 @@ private struct SparklineView: View {
             let stepX = endX / CGFloat(max(capacity - 1, 1))
             var linePath = Path()
             var areaPath = Path()
+            var lastPoint: CGPoint?
 
             for (idx, raw) in padded.enumerated() {
                 let normalized = min(max((raw - low) / effectiveSpan, 0), 1)
                 let x = CGFloat(idx) * stepX
                 let y = (h - 3) - (h - 6) * CGFloat(normalized)
                 let pt = CGPoint(x: x, y: y)
+                lastPoint = pt
                 if idx == 0 {
                     linePath.move(to: pt)
                     areaPath.move(to: CGPoint(x: x, y: h))
@@ -930,13 +909,34 @@ private struct SparklineView: View {
                 style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
             )
 
-            if let last = padded.last {
-                let normalized = min(max((last - low) / effectiveSpan, 0), 1)
-                let lastY = (h - 3) - (h - 6) * CGFloat(normalized)
-                let dotRect = CGRect(x: endX - 2.5, y: lastY - 2.5, width: 5, height: 5)
+            if let lastPoint {
+                let dotRect = CGRect(x: lastPoint.x - 2.5, y: lastPoint.y - 2.5, width: 5, height: 5)
                 context.fill(Path(ellipseIn: dotRect), with: .color(color))
             }
         }
+    }
+}
+
+private struct CapsuleFillBar: View {
+    let width: CGFloat
+    let height: CGFloat
+    let fraction: Double
+    let minFillWidth: CGFloat
+    let threshold: Double
+    let color: Color
+
+    var body: some View {
+        let clamped = min(max(fraction, 0), 1)
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(SoftLiveTheme.hairline)
+            if clamped > threshold {
+                Capsule()
+                    .fill(color)
+                    .frame(width: max(minFillWidth, width * clamped))
+            }
+        }
+        .frame(width: width, height: height)
     }
 }
 

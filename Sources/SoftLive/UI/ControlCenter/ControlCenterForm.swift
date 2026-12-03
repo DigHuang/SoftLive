@@ -8,9 +8,7 @@ enum ControlCenterForm {
     static let groupSpacing: CGFloat = 18
 
     static var rowDivider: some View {
-        Rectangle()
-            .fill(SoftLiveTheme.hairline)
-            .frame(height: 0.5)
+        SoftLiveTheme.hairlineDivider()
             .padding(.leading, 16)
     }
 
@@ -44,6 +42,7 @@ enum ControlCenterForm {
 
     static func row<Control: View>(
         _ title: String,
+        height: CGFloat = 42,
         @ViewBuilder control: () -> Control
     ) -> some View {
         HStack(spacing: 12) {
@@ -55,7 +54,7 @@ enum ControlCenterForm {
             control()
         }
         .padding(.horizontal, 16)
-        .frame(height: 42)
+        .frame(height: height)
     }
 
     static func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -157,14 +156,7 @@ enum ControlCenterForm {
             VStack(alignment: .leading, spacing: 0) {
                 content()
             }
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(SoftLiveTheme.surface)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(SoftLiveTheme.hairline, lineWidth: 0.5)
-                    }
-            }
+            .frostSurfaceCard(cornerRadius: 12)
         }
     }
 }

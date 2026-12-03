@@ -49,18 +49,19 @@ final class LyricsInteraction {
     func attach(to panel: NSPanel) {
         self.panel = panel
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .leftMouseUp]) { [weak self] event in
-            guard let self, let panel = self.panel, panel.isVisible else { return }
-            let command = event.modifierFlags.contains(.command)
-            let buttonsPressed = event.type != .leftMouseUp && NSEvent.pressedMouseButtons != 0
-            Task { @MainActor [weak self] in self?.reevaluate(command: command, buttonsPressed: buttonsPressed) }
+            self?.handleMonitorEvent(event)
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .leftMouseUp]) { [weak self] event in
-            guard let self, let panel = self.panel, panel.isVisible else { return event }
-            let command = event.modifierFlags.contains(.command)
-            let buttonsPressed = event.type != .leftMouseUp && NSEvent.pressedMouseButtons != 0
-            MainActor.assumeIsolated { self.reevaluate(command: command, buttonsPressed: buttonsPressed) }
+            self?.handleMonitorEvent(event)
             return event
         }
+    }
+
+    private func handleMonitorEvent(_ event: NSEvent) {
+        guard let panel, panel.isVisible else { return }
+        let command = event.modifierFlags.contains(.command)
+        let buttonsPressed = event.type != .leftMouseUp && NSEvent.pressedMouseButtons != 0
+        reevaluate(command: command, buttonsPressed: buttonsPressed)
     }
 
     isolated deinit {
@@ -102,8 +103,8 @@ final class LyricsInteraction {
 }
 
 struct DesktopLyricsView: View {
-    static let cardWidth: CGFloat = 640
-    static let cardHeight: CGFloat = 122
+    private static let cardWidth: CGFloat = 640
+    private static let cardHeight: CGFloat = 122
     static let margin: CGFloat = 12
     static let panelSize = NSSize(width: cardWidth + 2 * margin, height: cardHeight + 2 * margin)
     private static let offsetStep: TimeInterval = 0.5

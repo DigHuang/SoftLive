@@ -279,12 +279,12 @@ struct KaraokeLayerViewTests {
                         state: centerState
                     )
                 )
-                centerHost.frame = NSRect(origin: .zero, size: ControlCenterWindow.windowSize)
+                centerHost.frame = NSRect(origin: .zero, size: ControlCenterWindow.defaultSize)
                 centerHost.layoutSubtreeIfNeeded()
-                #expect(centerHost.fittingSize == ControlCenterWindow.windowSize)
+                #expect(centerHost.fittingSize == ControlCenterWindow.defaultSize)
                 let centerRep = try #require(centerHost.bitmapImageRepForCachingDisplay(in: centerHost.bounds))
                 centerHost.cacheDisplay(in: centerHost.bounds, to: centerRep)
-                #expect(centerRep.pixelsWide >= Int(ControlCenterWindow.windowSize.width))
+                #expect(centerRep.pixelsWide >= Int(ControlCenterWindow.defaultSize.width))
 
                 let probeX = Int( CGFloat(centerRep.pixelsWide) * 0.55 )
                 let bgColor = try #require(centerRep.colorAt(x: probeX, y: 4))

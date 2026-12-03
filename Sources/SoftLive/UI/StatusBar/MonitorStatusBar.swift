@@ -69,18 +69,13 @@ private final class MonitorPopoverPanel: NSPanel {
         }
         contentView?.isHidden = false
         makeKeyAndOrderFront(nil)
-        button.highlight(true)
-        DispatchQueue.main.async { [weak self, weak button] in
-            if self?.isVisible == true {
-                button?.highlight(true)
-            }
-        }
+        scheduleButtonHighlight(true, immediate: true)
         installMonitors()
     }
 
     func dismiss(fromOutsideClick: Bool = false, now: ContinuousClock.Instant = .now) {
         removeMonitors()
-        clearButtonHighlight()
+        scheduleButtonHighlight(false, immediate: true)
         guard isVisible else { return }
         lastOutsideDismissTime = fromOutsideClick ? now : nil
         contentView?.isHidden = true
@@ -93,17 +88,19 @@ private final class MonitorPopoverPanel: NSPanel {
         self.lastOutsideDismissTime = nil
         let isRecent = now - lastOutsideDismissTime < Self.outsideDismissSuppressionWindow
         if isRecent {
-            clearButtonHighlight()
+            scheduleButtonHighlight(false, immediate: true)
         }
         return isRecent
     }
 
-    private func clearButtonHighlight() {
+    private func scheduleButtonHighlight(_ highlighted: Bool, immediate: Bool = false) {
         let button = statusBarButton
-        button?.highlight(false)
+        if immediate {
+            button?.highlight(highlighted)
+        }
         DispatchQueue.main.async { [weak self, weak button] in
-            if self?.isVisible != true {
-                button?.highlight(false)
+            if (self?.isVisible == true) == highlighted {
+                button?.highlight(highlighted)
             }
         }
     }
@@ -147,32 +144,28 @@ private final class MonitorPopoverPanel: NSPanel {
             matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .keyDown]
         ) { [weak self] event in
             guard let self else { return event }
-            if event.type == .leftMouseUp {
+            switch event.type {
+            case .leftMouseUp:
                 if self.isVisible {
-                    let btn = self.statusBarButton
-                    DispatchQueue.main.async { [weak self, weak btn] in
-                        if self?.isVisible == true {
-                            btn?.highlight(true)
-                        }
-                    }
+                    self.scheduleButtonHighlight(true)
                 }
                 return event
-            }
-            if event.type == .keyDown {
+            case .keyDown:
                 if event.keyCode == 53 {
                     self.dismiss()
                     return nil
                 }
                 return event
-            }
-            if self.isOpeningClickEvent(event) {
+            default:
+                if self.isOpeningClickEvent(event) {
+                    return event
+                }
+                if event.window === self, self.isPointInsideCard(event.locationInWindow) {
+                    return event
+                }
+                self.dismiss(fromOutsideClick: true)
                 return event
             }
-            if event.window === self, self.isPointInsideCard(event.locationInWindow) {
-                return event
-            }
-            self.dismiss(fromOutsideClick: true)
-            return event
         }
     }
 
@@ -226,27 +219,6 @@ final class MonitorStatusBar: NSObject {
         .paragraphStyle: rightParagraphStyle,
     ]
 
-    private static let frostAccent = SoftLiveTheme.accentNSColor
-    private static let frostWarning = adaptiveColor(
-        light: (0.70, 0.40, 0.02),
-        dark: (0.96, 0.72, 0.24)
-    )
-    private static let frostCritical = adaptiveColor(
-        light: (0.82, 0.19, 0.22),
-        dark: (0.97, 0.43, 0.44)
-    )
-
-    private static func adaptiveColor(
-        light: (CGFloat, CGFloat, CGFloat),
-        dark: (CGFloat, CGFloat, CGFloat)
-    ) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let rgb = isDark ? dark : light
-            return NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
-        }
-    }
-
     enum BarTone: Equatable {
         case monochrome
         case accent
@@ -286,13 +258,12 @@ final class MonitorStatusBar: NSObject {
             ramBarSteps = Self.barStep(for: metrics.memoryUsage)
             tmpBarSteps = Self.barStep(for: SystemMetrics.thermalProgress(metrics.temperatureCelsius))
 
-            if metrics.cpuUsage >= cpuThreshold {
-                cpuTone = .critical
-            } else if coloredBars {
-                cpuTone = metrics.cpuUsage >= max(0.55, cpuThreshold - 0.15) ? .warning : .accent
-            } else {
-                cpuTone = .monochrome
-            }
+            cpuTone = Self.barTone(
+                value: metrics.cpuUsage,
+                warningThreshold: max(0.55, cpuThreshold - 0.15),
+                criticalThreshold: cpuThreshold,
+                coloredBars: coloredBars
+            )
 
             switch metrics.memoryPressure {
             case .critical:
@@ -307,14 +278,23 @@ final class MonitorStatusBar: NSObject {
                 }
             }
 
-            let temp = metrics.temperatureCelsius ?? 0
-            if temp >= thermalThreshold {
-                tmpTone = .critical
-            } else if coloredBars {
-                tmpTone = temp >= max(55, thermalThreshold - 10) ? .warning : .accent
-            } else {
-                tmpTone = .monochrome
-            }
+            tmpTone = Self.barTone(
+                value: metrics.temperatureCelsius ?? 0,
+                warningThreshold: max(55, thermalThreshold - 10),
+                criticalThreshold: thermalThreshold,
+                coloredBars: coloredBars
+            )
+        }
+
+        private static func barTone(
+            value: Double,
+            warningThreshold: Double,
+            criticalThreshold: Double,
+            coloredBars: Bool
+        ) -> BarTone {
+            if value >= criticalThreshold { return .critical }
+            guard coloredBars else { return .monochrome }
+            return value >= warningThreshold ? .warning : .accent
         }
 
         private static func barStep(for fraction: Double) -> Int {
@@ -518,9 +498,9 @@ final class MonitorStatusBar: NSObject {
     private static func barColor(for tone: BarTone) -> NSColor {
         switch tone {
         case .monochrome: NSColor.labelColor.withAlphaComponent(0.88)
-        case .accent: frostAccent
-        case .warning: frostWarning
-        case .critical: frostCritical
+        case .accent: SoftLiveTheme.accentNSColor
+        case .warning: SoftLiveTheme.warningNSColor
+        case .critical: SoftLiveTheme.criticalNSColor
         }
     }
 

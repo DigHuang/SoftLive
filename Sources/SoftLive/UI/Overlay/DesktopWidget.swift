@@ -26,13 +26,13 @@ enum DesktopWidget {
 }
 
 struct DesktopWidgetView: View {
-    static let cardWidth: CGFloat = 368
-    static let expandedHeight: CGFloat = 154
-    static let compactHeight: CGFloat = 92
-    static let innerPadding: CGFloat = 16
+    private static let cardWidth: CGFloat = 368
+    private static let expandedHeight: CGFloat = 154
+    private static let compactHeight: CGFloat = 92
+    private static let innerPadding: CGFloat = 16
     /// Room around the card for the glass rim and shadow.
-    static let margin: CGFloat = 14
-    static let expandedPanelHeight = expandedHeight + 2 * margin
+    private static let margin: CGFloat = 14
+    private static let expandedPanelHeight = expandedHeight + 2 * margin
     static let compactPanelHeight = compactHeight + 2 * margin
     static let panelSize = NSSize(width: cardWidth + 2 * margin, height: expandedPanelHeight)
 
@@ -60,7 +60,6 @@ struct DesktopWidgetView: View {
                     selected: selected,
                     recent: recent,
                     artwork: activeImage,
-                    hasArtwork: hasArtwork,
                     accent: accent
                 )
                 .frame(height: isExpanded ? 56 : 60)
@@ -83,7 +82,7 @@ struct DesktopWidgetView: View {
             .frame(width: Self.cardWidth, height: isExpanded ? Self.expandedHeight : Self.compactHeight, alignment: .top)
             .clipped()
             .background {
-                cardSurface(palette: palette, hasArtwork: activeImage != nil)
+                cardSurface(palette: palette, hasArtwork: hasArtwork)
                     .contentShape(.rect(cornerRadius: 24))
                     .onTapGesture(count: 2) {
                         if playback != nil { model.nextTrack() }
@@ -143,12 +142,9 @@ struct DesktopWidgetView: View {
         selected: PlayerKind,
         recent: Track?,
         artwork: NSImage?,
-        hasArtwork: Bool,
         accent: Color
     ) -> some View {
-        let tintColor = hasArtwork ? accent : SoftLiveTheme.accent
-
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             Artwork(image: artwork)
                 .frame(width: 54, height: 54)
                 .clipShape(.rect(cornerRadius: 12))
@@ -185,7 +181,7 @@ struct DesktopWidgetView: View {
                     circleButton(
                         icon: model.isPlaying ? "pause.fill" : "play.fill",
                         isProminent: true,
-                        accentTint: tintColor,
+                        accentTint: accent,
                         opticalOffsetX: model.isPlaying ? 0 : 1,
                         help: model.isPlaying ? L10n.tr("暂停", "Pause") : L10n.tr("继续播放", "Play"),
                         action: model.togglePlayPause
@@ -204,7 +200,7 @@ struct DesktopWidgetView: View {
                         diameter: 32,
                         iconSize: 13,
                         isProminent: true,
-                        accentTint: tintColor,
+                        accentTint: accent,
                         opticalOffsetX: 1,
                         help: L10n.tr("启动 \(selected.displayName) 并播放", "Launch \(selected.displayName) and play")
                     ) {
@@ -324,13 +320,8 @@ struct DesktopWidgetView: View {
                     fontSize: 19,
                     weight: .bold
                 )
-                if let sub = model.subline, !sub.isEmpty {
-                    Text(sub)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            } else if let sub = model.subline, !sub.isEmpty {
+            }
+            if let sub = model.subline, !sub.isEmpty {
                 Text(sub)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)

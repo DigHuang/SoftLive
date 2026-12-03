@@ -15,7 +15,6 @@ final class StageWindow: NSPanel {
     private let onRequestClose: () -> Void
     private var observeTask: Task<Void, Never>?
     private var savedWindowedFrame: NSRect?
-    private(set) var isZoomedToScreen = false
 
     override var minSize: NSSize {
         get { Self.minWindowSize }
@@ -125,15 +124,13 @@ final class StageWindow: NSPanel {
 
     func toggleScreenZoom() {
         guard let screen = (self.screen ?? NSScreen.main)?.visibleFrame else { return }
-        if isZoomedToScreen, let restore = savedWindowedFrame {
-            isZoomedToScreen = false
+        if state.isZoomed, let restore = savedWindowedFrame {
             state.isZoomed = false
             let clamped = Self.clampedFrame(restore, minSize: Self.minWindowSize)
             setFrame(clamped, display: true, animate: true)
             setFrameAutosaveName(Self.frameAutosave)
         } else {
             savedWindowedFrame = frame
-            isZoomedToScreen = true
             state.isZoomed = true
             setFrameAutosaveName("")
             setFrame(screen, display: true, animate: true)
@@ -218,10 +215,7 @@ struct StageWindowView: View {
     }
 
     private var hasLyricLine: Bool {
-        if let line = model.currentLine, !line.text.isEmpty {
-            return true
-        }
-        return false
+        model.currentLine?.text.isEmpty == false
     }
 
     var body: some View {

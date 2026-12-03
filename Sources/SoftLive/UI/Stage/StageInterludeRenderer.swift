@@ -115,10 +115,13 @@ enum StageInterludeRenderer {
                 pts.append((dotEnd, 0.96))
                 if interlude.end > dotEnd { pts.append((interlude.end, 0.96)) }
 
-                let opAnim = CAKeyframeAnimation(keyPath: "opacity")
-                opAnim.keyTimes = pts.map { NSNumber(value: min(1, max(0, ($0.0 - nowTime) / remaining))) }
-                opAnim.values = pts.map { NSNumber(value: $0.1) }
-                opAnim.duration = remaining
+                let keyTimes = StageWordAnimation.normalizedKeyTimes(pts.map(\.0), from: nowTime, duration: remaining)
+                let opAnim = StageWordAnimation.keyframeAnimation(
+                    keyPath: "opacity",
+                    keyTimes: keyTimes,
+                    values: pts.map(\.1),
+                    duration: remaining
+                )
                 dotLayer.add(opAnim, forKey: StageWordAnimation.key)
             }
         }

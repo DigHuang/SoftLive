@@ -167,14 +167,7 @@ struct CleanerPaneView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(SoftLiveTheme.surface)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(SoftLiveTheme.hairline, lineWidth: 0.5)
-                    }
-            }
+            .frostSurfaceCard(cornerRadius: 12)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -259,14 +252,14 @@ struct CleanerPaneView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             volumeAndStaleHeader
-            horizontalHairline
+            SoftLiveTheme.hairlineDivider()
             scopeFilterStrip
-            horizontalHairline
+            SoftLiveTheme.hairlineDivider()
             junkToolbar(displayedCandidates: filtered)
-            horizontalHairline
+            SoftLiveTheme.hairlineDivider()
             junkListRegion(filtered: filtered, now: now)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            horizontalHairline
+            SoftLiveTheme.hairlineDivider()
             junkBottomActionBar
         }
     }
@@ -521,31 +514,24 @@ struct CleanerPaneView: View {
     @ViewBuilder
     private func junkListRegion(filtered: [CleanCandidate], now: Date) -> some View {
         if cleaner.isScanning && cleaner.candidates.isEmpty {
-            VStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.regular)
-                Text(L10n.tr("正在按白名单扫描…", "Scanning allowlisted caches & leftovers…"))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.primary)
-                Text(L10n.tr("自动跳过运行中应用与符号链接", "Skipping running applications and symbolic links"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            CleanerPlaceholderView(
+                kind: .spinner,
+                title: L10n.tr("正在按白名单扫描…", "Scanning allowlisted caches & leftovers…"),
+                subtitle: L10n.tr("自动跳过运行中应用与符号链接", "Skipping running applications and symbolic links"),
+                titleSize: 12.5,
+                titleWeight: .medium,
+                titleColor: .primary,
+                subtitleSize: 11,
+                spacing: 10
+            )
         } else if cleaner.lastScanDate == nil {
-            VStack(spacing: 10) {
-                Image(systemName: "internaldrive")
-                    .font(.system(size: 28, weight: .regular))
-                    .foregroundStyle(.secondary)
-                Text(L10n.tr("按需扫描，平时后台 0 开销", "On-Demand Scan · Zero Background Overhead"))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Text(L10n.tr("检查应用缓存、开发工具、构建产物与卸载残留", "Inspect rebuildable caches, dev tools, builds, and leftovers"))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-
+            CleanerPlaceholderView(
+                kind: .icon("internaldrive", size: 28),
+                title: L10n.tr("按需扫描，平时后台 0 开销", "On-Demand Scan · Zero Background Overhead"),
+                subtitle: L10n.tr("检查应用缓存、开发工具、构建产物与卸载残留", "Inspect rebuildable caches, dev tools, builds, and leftovers"),
+                spacing: 10,
+                subtitleHorizontalPadding: 32
+            ) {
                 Button {
                     cleaner.scan()
                 } label: {
@@ -561,47 +547,40 @@ struct CleanerPaneView: View {
                 .buttonStyle(.plain)
                 .padding(.top, 2)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if filtered.isEmpty {
             let hasNoFilter = cleaner.candidates.isEmpty && searchQuery.isEmpty && filterCategory == nil && tierFilter == .all
-            VStack(spacing: 8) {
-                Image(systemName: hasNoFilter ? "checkmark.circle" : "magnifyingglass")
-                    .font(.system(size: 28, weight: .regular))
-                    .foregroundStyle(.secondary)
-                Text(
-                    hasNoFilter
-                        ? L10n.tr("空间干净，暂无可清理项", "All Clear")
-                        : L10n.tr("未发现匹配项", "No Matching Items")
-                )
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-
-                Text(
-                    !searchQuery.isEmpty
-                        ? L10n.tr("未找到包含「\(searchQuery)」的扫描项", "No items matching \"\(searchQuery)\"")
-                        : (hasNoFilter
-                            ? L10n.tr("当前白名单路径下暂无符合条件的缓存或残留", "No cleanable caches or stale artifacts found")
-                            : L10n.tr("当前分类或筛选条件下没有可清理项", "No cleanable items match the current filter"))
-                )
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
+            let emptySubtitle = if !searchQuery.isEmpty {
+                L10n.tr("未找到包含「\(searchQuery)」的扫描项", "No items matching \"\(searchQuery)\"")
+            } else if hasNoFilter {
+                L10n.tr("当前白名单路径下暂无符合条件的缓存或残留", "No cleanable caches or stale artifacts found")
+            } else {
+                L10n.tr("当前分类或筛选条件下没有可清理项", "No cleanable items match the current filter")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            CleanerPlaceholderView(
+                kind: .icon(hasNoFilter ? "checkmark.circle" : "magnifyingglass", size: 28),
+                title: hasNoFilter
+                    ? L10n.tr("空间干净，暂无可清理项", "All Clear")
+                    : L10n.tr("未发现匹配项", "No Matching Items"),
+                subtitle: emptySubtitle,
+                spacing: 8,
+                subtitleHorizontalPadding: 32
+            )
         } else {
             let firstID = filtered.first?.id
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(filtered) { item in
                         if item.id != firstID {
-                            horizontalHairline
+                            SoftLiveTheme.hairlineDivider()
                         }
-                        CleanerCandidateRow(
-                            item: item,
+                        CleanerCheckableRow(
+                            style: .candidate,
+                            title: item.displayTitle,
+                            subtitle: item.subtitle,
+                            metadataText: candidateMetadataText(for: item, now: now),
+                            sizeBytes: item.sizeBytes,
+                            showCheckFirst: item.safetyTier == .checkFirst,
                             isSelected: cleaner.selectedIDs.contains(item.id),
-                            showCategory: filterCategory == nil,
-                            now: now,
                             isDark: isDark,
                             onToggle: {
                                 confirmingTrash = false
@@ -619,43 +598,40 @@ struct CleanerPaneView: View {
         }
     }
 
+    private func candidateMetadataText(for item: CleanCandidate, now: Date) -> String? {
+        let age = item.formattedAge(now: now)
+        guard filterCategory == nil else { return age }
+        if let age {
+            return "\(age) · \(item.category.shortTitle)"
+        }
+        return item.category.shortTitle
+    }
+
     private var junkBottomActionBar: some View {
         HStack(spacing: 10) {
             junkBottomStatusView
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                Button {
-                    guard !cleaner.isScanning && !cleaner.isCleaning else { return }
+                refreshActionButton(
+                    isWorking: cleaner.isScanning,
+                    isDisabled: cleaner.isScanning || cleaner.isCleaning,
+                    title: cleaner.isScanning
+                        ? L10n.tr("扫描中…", "Scanning…")
+                        : (cleaner.lastScanDate == nil ? L10n.tr("扫描", "Scan") : L10n.tr("重扫", "Rescan")),
+                    spacing: 5,
+                    fontSize: 11.5,
+                    iconSize: 10.5,
+                    spinnerSize: 12,
+                    spinnerScale: 0.75,
+                    horizontalPadding: 11,
+                    height: 26,
+                    cornerRadius: 6.5
+                ) {
                     confirmingTrash = false
                     cleaner.clearDropError()
                     cleaner.scan()
-                } label: {
-                    HStack(spacing: 5) {
-                        if cleaner.isScanning {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.75)
-                                .frame(width: 12, height: 12)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        Text(
-                            cleaner.isScanning
-                                ? L10n.tr("扫描中…", "Scanning…")
-                                : (cleaner.lastScanDate == nil ? L10n.tr("扫描", "Scan") : L10n.tr("重扫", "Rescan"))
-                        )
-                        .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 11)
-                    .frame(height: 26)
-                    .insetWellChrome(cornerRadius: 6.5)
                 }
-                .buttonStyle(.plain)
-                .disabled(cleaner.isScanning || cleaner.isCleaning)
-                .fixedSize(horizontal: true, vertical: false)
 
                 if cleaner.selectedCount > 0 {
                     twoStepCrimsonTrashControls(
@@ -740,7 +716,7 @@ struct CleanerPaneView: View {
                 .frame(width: 216)
                 .frame(maxHeight: .infinity)
 
-            verticalHairline
+            SoftLiveTheme.hairlineDivider(.vertical)
 
             appDetailInspector
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -781,34 +757,33 @@ struct CleanerPaneView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
 
-            horizontalHairline
+            SoftLiveTheme.hairlineDivider()
 
             Group {
                 if cleaner.isScanningApps && apps.isEmpty {
-                    VStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.regular)
-                        Text(L10n.tr("正在扫描应用程序…", "Scanning Applications…"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    CleanerPlaceholderView(
+                        kind: .spinner,
+                        title: L10n.tr("正在扫描应用程序…", "Scanning Applications…"),
+                        titleSize: 11.5,
+                        titleWeight: .medium,
+                        titleColor: .secondary,
+                        spacing: 8
+                    )
                 } else if apps.isEmpty {
-                    VStack(spacing: 6) {
-                        Image(systemName: "app.dashed")
-                            .font(.system(size: 24))
-                            .foregroundStyle(.secondary)
-                        Text(L10n.tr("未找到匹配应用", "No Apps Found"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    CleanerPlaceholderView(
+                        kind: .icon("app.dashed", size: 24),
+                        title: L10n.tr("未找到匹配应用", "No Apps Found"),
+                        titleSize: 11.5,
+                        titleWeight: .medium,
+                        titleColor: .secondary,
+                        spacing: 6
+                    )
                 } else {
                     ScrollView(.vertical, showsIndicators: true) {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(apps) { app in
                                 if app.id != firstAppID {
-                                    horizontalHairline
+                                    SoftLiveTheme.hairlineDivider()
                                 }
                                 CleanerInstalledAppRow(
                                     app: app,
@@ -828,7 +803,7 @@ struct CleanerPaneView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            horizontalHairline
+            SoftLiveTheme.hairlineDivider()
 
             HStack(spacing: 6) {
                 Text(
@@ -843,33 +818,23 @@ struct CleanerPaneView: View {
 
                 Spacer(minLength: 4)
 
-                Button {
-                    guard !cleaner.isScanningApps && !cleaner.isCleaning else { return }
+                refreshActionButton(
+                    isWorking: cleaner.isScanningApps,
+                    isDisabled: cleaner.isScanningApps || cleaner.isCleaning,
+                    title: L10n.tr("刷新", "Refresh"),
+                    spacing: 4,
+                    fontSize: 10.5,
+                    iconSize: 10,
+                    spinnerSize: 11,
+                    spinnerScale: 0.7,
+                    horizontalPadding: 8,
+                    height: 24,
+                    cornerRadius: 6
+                ) {
                     confirmingAppTrash = false
                     cleaner.clearDropError()
                     cleaner.scanApps()
-                } label: {
-                    HStack(spacing: 4) {
-                        if cleaner.isScanningApps {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.7)
-                                .frame(width: 11, height: 11)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 10, weight: .medium))
-                        }
-                        Text(L10n.tr("刷新", "Refresh"))
-                            .font(.system(size: 10.5, weight: .medium))
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .insetWellChrome(cornerRadius: 6)
                 }
-                .buttonStyle(.plain)
-                .disabled(cleaner.isScanningApps || cleaner.isCleaning)
-                .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, 10)
             .frame(height: 44)
@@ -881,35 +846,29 @@ struct CleanerPaneView: View {
         if let app = cleaner.selectedApp {
             VStack(alignment: .leading, spacing: 0) {
                 selectedAppHeader(app)
-                horizontalHairline
+                SoftLiveTheme.hairlineDivider()
                 groupedResidualsList(for: app)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                horizontalHairline
-                appBottomActionBar(for: app)
+                SoftLiveTheme.hairlineDivider()
+                appBottomActionBar
             }
+        } else if cleaner.isScanningApps {
+            CleanerPlaceholderView(
+                kind: .spinner,
+                title: L10n.tr("正在扫描应用程序…", "Scanning Applications…"),
+                titleSize: 12.5,
+                titleWeight: .medium,
+                titleColor: .primary,
+                spacing: 8
+            )
         } else {
-            VStack(spacing: 8) {
-                if cleaner.isScanningApps {
-                    ProgressView()
-                        .controlSize(.regular)
-                    Text(L10n.tr("正在扫描应用程序…", "Scanning Applications…"))
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.primary)
-                } else {
-                    Image(systemName: "app.dashed")
-                        .font(.system(size: 28, weight: .regular))
-                        .foregroundStyle(.secondary)
-                    Text(L10n.tr("选择应用或拖入 .app", "Select an App or Drop .app"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Text(L10n.tr("自动关联应用本体与 8 类残留数据", "Inspect app bundle and 8 categories of associated data"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            CleanerPlaceholderView(
+                kind: .icon("app.dashed", size: 28),
+                title: L10n.tr("选择应用或拖入 .app", "Select an App or Drop .app"),
+                subtitle: L10n.tr("自动关联应用本体与 8 类残留数据", "Inspect app bundle and 8 categories of associated data"),
+                spacing: 8,
+                subtitleHorizontalPadding: 24
+            )
         }
     }
 
@@ -939,16 +898,7 @@ struct CleanerPaneView: View {
                                 .fixedSize(horizontal: true, vertical: false)
 
                             if isRunning {
-                                Text(L10n.tr("运行中", "Running"))
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .foregroundStyle(SoftLiveTheme.warning)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(
-                                        SoftLiveTheme.warning.opacity(isDark ? 0.16 : 0.12),
-                                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    )
+                                CleanerWarningBadge(title: L10n.tr("运行中", "Running"), isDark: isDark)
                             }
                         }
 
@@ -1017,7 +967,7 @@ struct CleanerPaneView: View {
                 }
             }
             .padding(2)
-            .insetWellChrome(cornerRadius: 6.5)
+            .frostInsetChrome(cornerRadius: 6.5)
 
             Spacer(minLength: 4)
 
@@ -1072,11 +1022,16 @@ struct CleanerPaneView: View {
                     .frame(height: 24)
                     .background(SoftLiveTheme.insetWell)
 
-                    horizontalHairline
+                    SoftLiveTheme.hairlineDivider()
 
                     ForEach(section.items) { item in
-                        CleanerResidualRow(
-                            item: item,
+                        CleanerCheckableRow(
+                            style: .residual,
+                            title: item.title,
+                            subtitle: item.subtitle,
+                            metadataText: nil,
+                            sizeBytes: item.sizeBytes,
+                            showCheckFirst: item.safetyTier == .checkFirst,
                             isSelected: cleaner.selectedResidualIDs.contains(item.id),
                             isDark: isDark,
                             onToggle: {
@@ -1087,7 +1042,7 @@ struct CleanerPaneView: View {
                             onCopyPath: { cleaner.copyPath(item.url) },
                             onOpenTrash: { cleaner.openTrashInFinder() }
                         )
-                        horizontalHairline
+                        SoftLiveTheme.hairlineDivider()
                     }
                 }
             }
@@ -1096,11 +1051,11 @@ struct CleanerPaneView: View {
         .defaultScrollAnchor(.top)
     }
 
-    private func appBottomActionBar(for app: InstalledAppTarget) -> some View {
+    private var appBottomActionBar: some View {
         let isFullUninstall = cleaner.isSelectedAppBundleChecked
 
         return HStack(spacing: 8) {
-            appBottomStatusView(for: app)
+            appBottomStatusView
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if cleaner.selectedAppItemCount > 0 {
@@ -1124,7 +1079,7 @@ struct CleanerPaneView: View {
     }
 
     @ViewBuilder
-    private func appBottomStatusView(for app: InstalledAppTarget) -> some View {
+    private var appBottomStatusView: some View {
         if let dropError = cleaner.dropErrorMessage {
             dropErrorBanner(dropError)
         } else if cleaner.isInspectingDrop {
@@ -1189,7 +1144,48 @@ struct CleanerPaneView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 26)
-        .insetWellChrome(cornerRadius: 6.5)
+        .frostInsetChrome(cornerRadius: 6.5)
+    }
+
+    private func refreshActionButton(
+        isWorking: Bool,
+        isDisabled: Bool,
+        title: String,
+        spacing: CGFloat,
+        fontSize: CGFloat,
+        iconSize: CGFloat,
+        spinnerSize: CGFloat,
+        spinnerScale: CGFloat,
+        horizontalPadding: CGFloat,
+        height: CGFloat,
+        cornerRadius: CGFloat,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            guard !isDisabled else { return }
+            action()
+        } label: {
+            HStack(spacing: spacing) {
+                if isWorking {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(spinnerScale)
+                        .frame(width: spinnerSize, height: spinnerSize)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: iconSize, weight: .medium))
+                }
+                Text(title)
+                    .font(.system(size: fontSize, weight: .medium))
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, horizontalPadding)
+            .frame(height: height)
+            .frostInsetChrome(cornerRadius: cornerRadius)
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func solidButtonFill(_ token: Color, darkOpacity: Double, cornerRadius: CGFloat) -> some View {
@@ -1223,7 +1219,7 @@ struct CleanerPaneView: View {
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 10)
                         .frame(height: 26)
-                        .insetWellChrome(cornerRadius: 6.5)
+                        .frostInsetChrome(cornerRadius: 6.5)
                 }
                 .buttonStyle(.plain)
             }
@@ -1365,29 +1361,10 @@ struct CleanerPaneView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(
-                    SoftLiveTheme.surface,
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(SoftLiveTheme.hairline, lineWidth: 0.5)
-                }
+                .frostSurfaceCard(cornerRadius: 9)
             }
             .padding(.top, 22)
             .allowsHitTesting(false)
-    }
-
-    private var horizontalHairline: some View {
-        Rectangle()
-            .fill(SoftLiveTheme.hairline)
-            .frame(height: 0.5)
-    }
-
-    private var verticalHairline: some View {
-        Rectangle()
-            .fill(SoftLiveTheme.hairline)
-            .frame(width: 0.5)
     }
 
     // MARK: - Finder .app Drag & Drop Handler
@@ -1418,11 +1395,12 @@ struct CleanerPaneView: View {
 
 // MARK: - Isolated Row Subviews & Shared Row Chrome
 
-private struct CheckFirstTag: View {
+private struct CleanerWarningBadge: View {
+    let title: String
     let isDark: Bool
 
     var body: some View {
-        Text(L10n.tr("需核对", "Check First"))
+        Text(title)
             .font(.system(size: 9.5, weight: .semibold))
             .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(SoftLiveTheme.warning)
@@ -1432,6 +1410,105 @@ private struct CheckFirstTag: View {
                 SoftLiveTheme.warning.opacity(isDark ? 0.16 : 0.12),
                 in: RoundedRectangle(cornerRadius: 4, style: .continuous)
             )
+    }
+}
+
+private struct CleanerPlaceholderView<Action: View>: View {
+    enum HeaderKind {
+        case spinner
+        case icon(String, size: CGFloat)
+    }
+
+    let kind: HeaderKind
+    let title: String
+    var subtitle: String?
+    var titleSize: CGFloat
+    var titleWeight: Font.Weight
+    var titleColor: Color
+    var subtitleSize: CGFloat
+    var spacing: CGFloat
+    var subtitleHorizontalPadding: CGFloat
+    @ViewBuilder var action: () -> Action
+
+    init(
+        kind: HeaderKind,
+        title: String,
+        subtitle: String? = nil,
+        titleSize: CGFloat = 13,
+        titleWeight: Font.Weight = .semibold,
+        titleColor: Color = .primary,
+        subtitleSize: CGFloat = 11.5,
+        spacing: CGFloat = 8,
+        subtitleHorizontalPadding: CGFloat = 0,
+        @ViewBuilder action: @escaping () -> Action
+    ) {
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.titleSize = titleSize
+        self.titleWeight = titleWeight
+        self.titleColor = titleColor
+        self.subtitleSize = subtitleSize
+        self.spacing = spacing
+        self.subtitleHorizontalPadding = subtitleHorizontalPadding
+        self.action = action
+    }
+
+    var body: some View {
+        VStack(spacing: spacing) {
+            switch kind {
+            case .spinner:
+                ProgressView()
+                    .controlSize(.regular)
+            case let .icon(symbol, size):
+                Image(systemName: symbol)
+                    .font(.system(size: size, weight: .regular))
+                    .foregroundStyle(.secondary)
+            }
+
+            Text(title)
+                .font(.system(size: titleSize, weight: titleWeight))
+                .foregroundStyle(titleColor)
+
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: subtitleSize))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, subtitleHorizontalPadding)
+            }
+
+            action()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private extension CleanerPlaceholderView where Action == EmptyView {
+    init(
+        kind: HeaderKind,
+        title: String,
+        subtitle: String? = nil,
+        titleSize: CGFloat = 13,
+        titleWeight: Font.Weight = .semibold,
+        titleColor: Color = .primary,
+        subtitleSize: CGFloat = 11.5,
+        spacing: CGFloat = 8,
+        subtitleHorizontalPadding: CGFloat = 0
+    ) {
+        self.init(
+            kind: kind,
+            title: title,
+            subtitle: subtitle,
+            titleSize: titleSize,
+            titleWeight: titleWeight,
+            titleColor: titleColor,
+            subtitleSize: subtitleSize,
+            spacing: spacing,
+            subtitleHorizontalPadding: subtitleHorizontalPadding
+        ) {
+            EmptyView()
+        }
     }
 }
 
@@ -1453,11 +1530,28 @@ private struct RevealFinderButton: View {
     }
 }
 
-private struct CleanerCandidateRow: View {
-    let item: CleanCandidate
+private struct CleanerCheckableRow: View {
+    enum Style {
+        case candidate
+        case residual
+
+        var outerSpacing: CGFloat { self == .candidate ? 10 : 8 }
+        var titleRowSpacing: CGFloat { self == .candidate ? 6 : 5 }
+        var titleFontSize: CGFloat { self == .candidate ? 12 : 11.5 }
+        var subtitleFontSize: CGFloat { self == .candidate ? 10.5 : 10 }
+        var sizeFontSize: CGFloat { self == .candidate ? 11.5 : 11 }
+        var sizeMinWidth: CGFloat? { self == .candidate ? 56 : nil }
+        var horizontalPadding: CGFloat { self == .candidate ? 14 : 12 }
+        var height: CGFloat { self == .candidate ? 40 : 38 }
+    }
+
+    let style: Style
+    let title: String
+    let subtitle: String
+    let metadataText: String?
+    let sizeBytes: UInt64
+    let showCheckFirst: Bool
     let isSelected: Bool
-    let showCategory: Bool
-    let now: Date
     let isDark: Bool
     let onToggle: () -> Void
     let onReveal: () -> Void
@@ -1466,19 +1560,8 @@ private struct CleanerCandidateRow: View {
 
     @State private var isHovered = false
 
-    private var metadataText: String? {
-        let age = item.formattedAge(now: now)
-        if showCategory {
-            if let age {
-                return "\(age) · \(item.category.shortTitle)"
-            }
-            return item.category.shortTitle
-        }
-        return age
-    }
-
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: style.outerSpacing) {
             Toggle(
                 "",
                 isOn: Binding(
@@ -1489,22 +1572,22 @@ private struct CleanerCandidateRow: View {
             .labelsHidden()
             .toggleStyle(.checkbox)
 
-            HStack(spacing: 10) {
+            HStack(spacing: style.outerSpacing) {
                 VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 6) {
-                        Text(item.displayTitle)
-                            .font(.system(size: 12, weight: .medium))
+                    HStack(spacing: style.titleRowSpacing) {
+                        Text(title)
+                            .font(.system(size: style.titleFontSize, weight: .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
 
-                        if item.safetyTier == .checkFirst {
-                            CheckFirstTag(isDark: isDark)
+                        if showCheckFirst {
+                            CleanerWarningBadge(title: L10n.tr("需核对", "Check First"), isDark: isDark)
                         }
                     }
 
-                    Text(item.subtitle)
-                        .font(.system(size: 10.5, weight: .regular))
+                    Text(subtitle)
+                        .font(.system(size: style.subtitleFontSize, weight: .regular))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1519,34 +1602,32 @@ private struct CleanerCandidateRow: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
 
-                Text(CleanCandidate.formatBytes(item.sizeBytes))
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                Text(CleanCandidate.formatBytes(sizeBytes))
+                    .font(.system(size: style.sizeFontSize, weight: .medium).monospacedDigit())
                     .foregroundStyle(isSelected ? .primary : .secondary)
-                    .frame(minWidth: 56, alignment: .trailing)
+                    .frame(minWidth: style.sizeMinWidth, alignment: .trailing)
                     .fixedSize(horizontal: true, vertical: false)
             }
             .contentShape(Rectangle())
-            .onTapGesture {
-                onToggle()
-            }
+            .onTapGesture(perform: onToggle)
 
             RevealFinderButton(isVisible: isHovered, action: onReveal)
         }
-        .padding(.horizontal, 14)
-        .frame(height: 40)
+        .padding(.horizontal, style.horizontalPadding)
+        .frame(height: style.height)
         .background(isHovered ? SoftLiveTheme.insetWell : Color.clear)
         .onHover { hovering in
             if isHovered != hovering {
                 isHovered = hovering
             }
         }
-        .cleanerRowContextMenu(
-            isSelected: isSelected,
-            onToggle: onToggle,
-            onReveal: onReveal,
-            onCopyPath: onCopyPath,
-            onOpenTrash: onOpenTrash
-        )
+        .contextMenu {
+            Button(isSelected ? L10n.tr("取消勾选", "Deselect") : L10n.tr("勾选此项", "Select"), action: onToggle)
+            Button(L10n.tr("在访达中显示", "Reveal in Finder"), action: onReveal)
+            Button(L10n.tr("复制完整路径", "Copy Path"), action: onCopyPath)
+            Divider()
+            Button(L10n.tr("打开系统废纸篓", "Open Trash"), action: onOpenTrash)
+        }
     }
 }
 
@@ -1606,120 +1687,6 @@ private struct CleanerInstalledAppRow: View {
                 isHovered = hovering
             }
         }
-        .onTapGesture {
-            onSelect()
-        }
-    }
-}
-
-private struct CleanerResidualRow: View {
-    let item: AppResidualItem
-    let isSelected: Bool
-    let isDark: Bool
-    let onToggle: () -> Void
-    let onReveal: () -> Void
-    let onCopyPath: () -> Void
-    let onOpenTrash: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Toggle(
-                "",
-                isOn: Binding(
-                    get: { isSelected },
-                    set: { _ in onToggle() }
-                )
-            )
-            .labelsHidden()
-            .toggleStyle(.checkbox)
-
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 5) {
-                        Text(item.title)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-
-                        if item.safetyTier == .checkFirst {
-                            CheckFirstTag(isDark: isDark)
-                        }
-                    }
-
-                    Text(item.subtitle)
-                        .font(.system(size: 10, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(CleanCandidate.formatBytes(item.sizeBytes))
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                onToggle()
-            }
-
-            RevealFinderButton(isVisible: isHovered, action: onReveal)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 38)
-        .background(isHovered ? SoftLiveTheme.insetWell : Color.clear)
-        .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
-        }
-        .cleanerRowContextMenu(
-            isSelected: isSelected,
-            onToggle: onToggle,
-            onReveal: onReveal,
-            onCopyPath: onCopyPath,
-            onOpenTrash: onOpenTrash
-        )
-    }
-}
-
-private extension View {
-    func insetWellChrome(cornerRadius: CGFloat) -> some View {
-        background(
-            SoftLiveTheme.insetWell,
-            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(SoftLiveTheme.hairline, lineWidth: 0.5)
-        }
-    }
-
-    func cleanerRowContextMenu(
-        isSelected: Bool,
-        onToggle: @escaping () -> Void,
-        onReveal: @escaping () -> Void,
-        onCopyPath: @escaping () -> Void,
-        onOpenTrash: @escaping () -> Void
-    ) -> some View {
-        contextMenu {
-            Button(isSelected ? L10n.tr("取消勾选", "Deselect") : L10n.tr("勾选此项", "Select")) {
-                onToggle()
-            }
-            Button(L10n.tr("在访达中显示", "Reveal in Finder")) {
-                onReveal()
-            }
-            Button(L10n.tr("复制完整路径", "Copy Path")) {
-                onCopyPath()
-            }
-            Divider()
-            Button(L10n.tr("打开系统废纸篓", "Open Trash")) {
-                onOpenTrash()
-            }
-        }
+        .onTapGesture(perform: onSelect)
     }
 }

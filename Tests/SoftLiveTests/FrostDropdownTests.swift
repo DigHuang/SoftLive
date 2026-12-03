@@ -118,6 +118,29 @@ struct FrostDropdownTests {
         #expect(trigger.bounds.size.height == 28)
     }
 
+    @Test func disabledDropdownDisablesFirstMouseTrackingAndAccessibilityPress() throws {
+        let dropdown = FrostDropdown(
+            entries: [.item(title: "Frost", isSelected: true) {}],
+            chrome: .controlCenter,
+            accessibilityLabel: "Default Backdrop",
+            accessibilityValue: "Frost"
+        ) {
+            Text("Frost")
+        }
+        .disabled(true)
+
+        let host = NSHostingView(rootView: dropdown)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+
+        let trigger = try #require(findSubview(ofType: DropdownTriggerNSView.self, in: host))
+        #expect(!trigger.isEnabled)
+        #expect(!trigger.acceptsFirstMouse(for: nil))
+        #expect(!trigger.isAccessibilityEnabled())
+        #expect(!trigger.accessibilityPerformPress())
+        #expect(trigger.trackingAreas.isEmpty)
+    }
+
     private func findSubview<T: NSView>(ofType type: T.Type, in root: NSView) -> T? {
         if let match = root as? T {
             return match
