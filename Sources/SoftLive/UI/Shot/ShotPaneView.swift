@@ -8,7 +8,6 @@ struct ShotPaneView: View {
     let shot: ShotController
     let preferences: Preferences
 
-    @State private var hoveredQuickAction: String?
     @State private var activePreset: ShotShortcutPreset? = ShotShortcuts.currentPreset()
 
     var body: some View {
@@ -20,7 +19,6 @@ struct ShotPaneView: View {
 
                 HStack(spacing: 8) {
                     quickActionCard(
-                        id: "area",
                         symbol: "viewfinder",
                         title: L10n.tr("区域 / 窗口截图", "Area / Window"),
                         isEnabled: canStartScreenshot
@@ -29,7 +27,6 @@ struct ShotPaneView: View {
                     }
 
                     quickActionCard(
-                        id: "record",
                         symbol: recordAction.symbol,
                         title: recordAction.title,
                         isEnabled: recordAction.isEnabled,
@@ -37,7 +34,6 @@ struct ShotPaneView: View {
                     )
 
                     quickActionCard(
-                        id: "repeat",
                         symbol: "arrow.counterclockwise",
                         title: L10n.tr("复用上次选区", "Repeat Last"),
                         isEnabled: canStartScreenshot && shot.lastSelection != nil
@@ -51,22 +47,19 @@ struct ShotPaneView: View {
             ControlCenterForm.group(
                 title: L10n.tr("全局快捷键", "Global Shortcuts"),
                 trailing: {
-                    Button {
+                    Button(L10n.tr("恢复默认", "Reset Defaults")) {
                         ShotShortcuts.resetToDefaults()
                         activePreset = ShotShortcuts.currentPreset()
-                    } label: {
-                        Text(L10n.tr("恢复默认", "Reset Defaults"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(SoftLiveTheme.accent)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FrostTextButtonStyle(size: .regular))
                 }
             ) {
                 ControlCenterForm.menuPickerRow(
                     L10n.tr("快捷键方案", "Shortcut Preset"),
                     options: ShotShortcutPreset.allCases.map(Optional.some),
                     selection: presetBinding,
-                    label: Self.presetLabel
+                    label: Self.presetTriggerLabel,
+                    menuLabel: Self.presetMenuLabel
                 )
 
                 if activePreset == .replaceSystem && !shot.isInterceptingSystemShortcuts {
@@ -90,15 +83,12 @@ struct ShotPaneView: View {
 
                         Spacer(minLength: 8)
 
-                        Button(L10n.tr("系统设置…", "System Settings…")) {
+                        ControlCenterForm.actionButton(L10n.tr("系统设置…", "System Settings…")) {
                             ShotShortcuts.openSystemScreenshotShortcutsSettings()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .fixedSize()
                     }
                     .padding(.horizontal, 16)
-                    .frame(height: 38)
+                    .frame(height: 42)
                 }
 
                 ControlCenterForm.rowDivider
@@ -167,12 +157,9 @@ struct ShotPaneView: View {
                             .truncationMode(.middle)
                             .frame(maxWidth: 190, alignment: .trailing)
 
-                        Button(L10n.tr("选择…", "Choose…")) {
+                        ControlCenterForm.actionButton(L10n.tr("选择…", "Choose…")) {
                             chooseSaveFolder()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .fixedSize()
                     }
                 }
             }
@@ -190,11 +177,21 @@ struct ShotPaneView: View {
 
                 ControlCenterForm.rowDivider
 
-                segmentedRow(L10n.tr("GIF 帧率", "GIF Frame Rate"), keyPath: \.shotRecordGIFFPS, label: \.displayName)
+                ControlCenterForm.menuPickerRow(
+                    L10n.tr("GIF 帧率", "GIF Frame Rate"),
+                    options: ShotGIFFPS.allCases,
+                    selection: ControlCenterForm.binding(preferences, \.shotRecordGIFFPS),
+                    label: { $0.displayName }
+                )
 
                 ControlCenterForm.rowDivider
 
-                segmentedRow(L10n.tr("GIF 分辨率", "GIF Size"), keyPath: \.shotRecordGIFScale, label: \.displayName)
+                ControlCenterForm.menuPickerRow(
+                    L10n.tr("GIF 分辨率", "GIF Size"),
+                    options: ShotGIFScale.allCases,
+                    selection: ControlCenterForm.binding(preferences, \.shotRecordGIFScale),
+                    label: { $0.displayName }
+                )
 
                 ControlCenterForm.rowDivider
 
@@ -292,7 +289,11 @@ struct ShotPaneView: View {
         )
     }
 
-    private static func presetLabel(_ preset: ShotShortcutPreset?) -> String {
+    private static func presetTriggerLabel(_ preset: ShotShortcutPreset?) -> String {
+        preset?.displayName ?? L10n.tr("自定义", "Custom")
+    }
+
+    private static func presetMenuLabel(_ preset: ShotShortcutPreset?) -> String {
         guard let preset else {
             return L10n.tr("自定义", "Custom")
         }
@@ -400,39 +401,25 @@ struct ShotPaneView: View {
     }
 
     private func quickActionCard(
-        id: String,
         symbol: String,
         title: String,
         isEnabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        let isHovered = hoveredQuickAction == id && isEnabled
-        return HStack(spacing: 6) {
-            ShotSymbolIcon(symbol, baseSize: 13.5, weight: .semibold)
-                .foregroundStyle(isEnabled ? SoftLiveTheme.accent : Color.secondary.opacity(0.45))
-                .frame(width: 18, alignment: .center)
+        Button(action: action) {
+            HStack(spacing: 6) {
+                ShotSymbolIcon(symbol, baseSize: 13.5, weight: .semibold)
+                    .foregroundStyle(SoftLiveTheme.accent)
+                    .frame(width: 18, alignment: .center)
 
-            Text(title)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.55))
-                .lineLimit(1)
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 36)
-        .padding(.horizontal, 8)
-        .background {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isHovered ? SoftLiveTheme.selectionFill : SoftLiveTheme.insetWell)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(isHovered ? SoftLiveTheme.accent.opacity(0.45) : SoftLiveTheme.hairline, lineWidth: 0.5)
-                }
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .shotTrackHover(id, in: $hoveredQuickAction, isEnabled: isEnabled)
-        .onTapGesture {
-            if isEnabled { action() }
-        }
+        .buttonStyle(FrostQuickActionButtonStyle())
+        .disabled(!isEnabled)
     }
 
     private func segmentedRow<Option: CaseIterable & Hashable>(
@@ -454,7 +441,7 @@ struct ShotPaneView: View {
             KeyboardShortcuts.Recorder(for: name) { _ in
                 activePreset = ShotShortcuts.currentPreset()
             }
-            .frame(width: 138, height: 24, alignment: .trailing)
+            .frame(width: ControlCenterForm.controlMinWidth, alignment: .trailing)
         }
     }
 
@@ -483,32 +470,21 @@ struct ShotPaneView: View {
                 .fixedSize()
 
                 if showGrant {
-                    grantButton(prominent: isGrantProminent, action: onGrant)
+                    ControlCenterForm.actionButton(
+                        L10n.tr("前往授权", "Grant"),
+                        role: isGrantProminent ? .prominent : .secondary,
+                        action: onGrant
+                    )
                 }
 
                 if showRefresh {
-                    Button(L10n.tr("刷新", "Refresh"), action: onRefresh)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .fixedSize()
+                    ControlCenterForm.actionButton(
+                        L10n.tr("刷新", "Refresh"),
+                        role: .secondary,
+                        action: onRefresh
+                    )
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func grantButton(prominent: Bool, action: @escaping () -> Void) -> some View {
-        let label = L10n.tr("前往授权", "Grant")
-        if prominent {
-            Button(label, action: action)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .fixedSize()
-        } else {
-            Button(label, action: action)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
         }
     }
 }

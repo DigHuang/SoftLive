@@ -298,6 +298,7 @@ struct KaraokeLayerViewTests {
             }
             #expect(firstCardTopRows[.player] == firstCardTopRows[.monitor])
             #expect(firstCardTopRows[.player] == firstCardTopRows[.cleaner])
+            #expect(firstCardTopRows[.player] == firstCardTopRows[.shot])
             #expect(firstCardTopRows[.player] == firstCardTopRows[.about])
         }
     }

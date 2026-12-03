@@ -187,7 +187,9 @@ struct FrostPicker<Option: Hashable>: View {
     @Binding var selection: Option
     var alignment: FrostDropdownAlignment = .trailing
     var fontSize: CGFloat = 12.5
+    var minWidth: CGFloat? = nil
     let label: (Option) -> String
+    var menuLabel: ((Option) -> String)? = nil
     var icon: ((Option) -> NSImage?)? = nil
 
     var body: some View {
@@ -196,7 +198,7 @@ struct FrostPicker<Option: Hashable>: View {
         let currentIcon = icon?(current)
         let entries: [FrostMenuEntry] = options.map { option in
             .item(
-                title: label(option),
+                title: (menuLabel ?? label)(option),
                 image: icon?(option),
                 isSelected: option == current
             ) {
@@ -209,6 +211,7 @@ struct FrostPicker<Option: Hashable>: View {
             chrome: .controlCenter,
             alignment: alignment,
             indicator: .picker,
+            minWidth: minWidth,
             accessibilityLabel: title,
             accessibilityValue: currentLabel
         ) {
@@ -235,6 +238,7 @@ struct FrostDropdown<Label: View>: View {
     private let chrome: FrostDropdownChrome
     private let alignment: FrostDropdownAlignment
     private let indicator: FrostDropdownIndicator
+    private let minWidth: CGFloat?
     private let accessibilityLabelText: String?
     private let accessibilityValueText: String?
     private let toolTipText: String?
@@ -249,6 +253,7 @@ struct FrostDropdown<Label: View>: View {
         chrome: FrostDropdownChrome,
         alignment: FrostDropdownAlignment = .trailing,
         indicator: FrostDropdownIndicator = .picker,
+        minWidth: CGFloat? = nil,
         accessibilityLabel: String? = nil,
         accessibilityValue: String? = nil,
         toolTip: String? = nil,
@@ -258,6 +263,7 @@ struct FrostDropdown<Label: View>: View {
         self.chrome = chrome
         self.alignment = alignment
         self.indicator = indicator
+        self.minWidth = minWidth
         self.accessibilityLabelText = accessibilityLabel
         self.accessibilityValueText = accessibilityValue
         self.toolTipText = toolTip
@@ -266,14 +272,19 @@ struct FrostDropdown<Label: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: chrome.cornerRadius, style: .continuous)
+        let effectiveMinWidth = chrome.fixedWidth == nil ? minWidth : nil
 
         HStack(spacing: chrome.spacing) {
             label()
+            if effectiveMinWidth != nil {
+                Spacer(minLength: 0)
+            }
             indicatorView
         }
         .accessibilityHidden(true)
         .padding(.horizontal, chrome.horizontalPadding)
-        .frame(width: chrome.fixedWidth, height: chrome.height)
+        .frame(minWidth: effectiveMinWidth, minHeight: chrome.height, maxHeight: chrome.height)
+        .frame(width: chrome.fixedWidth)
         .fixedSize(horizontal: chrome.fixedWidth == nil, vertical: true)
         .background(backgroundFill, in: shape)
         .overlay {

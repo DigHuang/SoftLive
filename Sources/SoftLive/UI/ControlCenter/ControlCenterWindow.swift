@@ -473,13 +473,12 @@ struct ControlCenterView: View {
 
                 ControlCenterForm.rowDivider
 
-                ControlCenterForm.row(L10n.tr("状态栏样式", "Status Bar Style")) {
-                    ControlCenterForm.segmentedPicker(
-                        options: MonitorStatusBarStyle.allCases,
-                        selection: ControlCenterForm.binding(preferences, \.monitorStatusBarStyle),
-                        label: { $0.displayName }
-                    )
-                }
+                ControlCenterForm.menuPickerRow(
+                    L10n.tr("状态栏样式", "Status Bar Style"),
+                    options: MonitorStatusBarStyle.allCases,
+                    selection: ControlCenterForm.binding(preferences, \.monitorStatusBarStyle),
+                    label: { $0.displayName }
+                )
 
                 ControlCenterForm.rowDivider
 
@@ -571,11 +570,8 @@ struct ControlCenterView: View {
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 10, weight: .semibold))
                         }
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(SoftLiveTheme.accent)
                     }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .buttonStyle(FrostTextButtonStyle(size: .regular))
                 }
                 .padding(16)
             }

@@ -222,6 +222,131 @@ struct FrostDropdownTests {
         #expect(probe.lastUpHadCommand == false)
     }
 
+    @Test func frostDropdownRespectsMinWidthAndExpandsForLongLabels() throws {
+        let shortDropdown = FrostDropdown(
+            entries: [.item(title: "80%", isSelected: true) {}],
+            chrome: .controlCenter,
+            minWidth: ControlCenterForm.controlMinWidth,
+            accessibilityLabel: "CPU Alert Threshold",
+            accessibilityValue: "80%"
+        ) {
+            Text("80%")
+                .font(.system(size: 12.5))
+        }
+
+        let shortHost = NSHostingView(rootView: shortDropdown)
+        shortHost.frame = NSRect(origin: .zero, size: shortHost.fittingSize)
+        shortHost.layoutSubtreeIfNeeded()
+        #expect(shortHost.fittingSize.width == ControlCenterForm.controlMinWidth)
+        #expect(shortHost.fittingSize.height == FrostControlSize.regular.height)
+
+        let shortTrigger = try #require(findSubview(ofType: DropdownTriggerNSView.self, in: shortHost))
+        #expect(shortTrigger.bounds.size.width == ControlCenterForm.controlMinWidth)
+        #expect(shortTrigger.bounds.size.height == FrostControlSize.regular.height)
+
+        let longDropdown = FrostDropdown(
+            entries: [.item(title: "Very Long Localized Option Label", isSelected: true) {}],
+            chrome: .controlCenter,
+            minWidth: ControlCenterForm.controlMinWidth
+        ) {
+            Text("Very Long Localized Option Label")
+                .font(.system(size: 12.5))
+        }
+
+        let longHost = NSHostingView(rootView: longDropdown)
+        longHost.frame = NSRect(origin: .zero, size: longHost.fittingSize)
+        longHost.layoutSubtreeIfNeeded()
+        #expect(longHost.fittingSize.width > ControlCenterForm.controlMinWidth)
+        #expect(longHost.fittingSize.height == FrostControlSize.regular.height)
+    }
+
+    @Test func frostPickerSeparatesConciseTriggerLabelFromDetailedMenuLabel() throws {
+        let picker = FrostPicker(
+            title: "Shortcut Preset",
+            options: ShotShortcutPreset.allCases,
+            selection: .constant(.macOSCompatible),
+            minWidth: ControlCenterForm.controlMinWidth,
+            label: { $0.displayName },
+            menuLabel: { "\($0.displayName) (\($0.summary))" }
+        )
+
+        let host = NSHostingView(rootView: picker)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+
+        #expect(host.fittingSize.width == ControlCenterForm.controlMinWidth)
+        #expect(host.fittingSize.height == FrostControlSize.regular.height)
+
+        let trigger = try #require(findSubview(ofType: DropdownTriggerNSView.self, in: host))
+        #expect(trigger.accessibilityValue() as? String == ShotShortcutPreset.macOSCompatible.displayName)
+        let menu = FrostDropdownLayout.buildMenu(entries: trigger.entries)
+        #expect(menu.items.count == ShotShortcutPreset.allCases.count)
+        #expect(menu.items[0].title.contains(ShotShortcutPreset.macOSCompatible.summary))
+    }
+
+    @Test func frostButtonsAndSegmentedControlsEnforceTwoTierScaleAndConcentricRadii() {
+        #expect(FrostControlSize.regular.height == 28)
+        #expect(FrostControlSize.regular.cornerRadius == 7)
+        #expect(FrostControlSize.regular.innerCornerRadius == 5)
+        #expect(FrostControlSize.compact.height == 26)
+        #expect(FrostControlSize.compact.cornerRadius == 6.5)
+        #expect(FrostControlSize.compact.innerCornerRadius == 4.5)
+
+        let regularButtonHost = NSHostingView(
+            rootView: Button("Choose…") {}
+                .buttonStyle(FrostButtonStyle(role: .secondary, size: .regular))
+        )
+        #expect(regularButtonHost.fittingSize.height == 28)
+        #expect(regularButtonHost.fittingSize.width >= 68)
+
+        let compactButtonHost = NSHostingView(
+            rootView: Button("Rescan") {}
+                .buttonStyle(FrostButtonStyle(role: .destructive, size: .compact))
+        )
+        #expect(compactButtonHost.fittingSize.height == 26)
+
+        let quickActionHost = NSHostingView(
+            rootView: Button("Record Screen") {}
+                .buttonStyle(FrostQuickActionButtonStyle())
+        )
+        #expect(quickActionHost.fittingSize.height == FrostQuickActionButtonStyle.height)
+
+        let twoSegmentHost = NSHostingView(
+            rootView: FrostSegmentedControl(
+                options: ShotRecordingFormat.allCases,
+                selection: .constant(.mp4),
+                size: .regular,
+                minWidth: ControlCenterForm.controlMinWidth,
+                label: { $0.displayName }
+            )
+        )
+        #expect(twoSegmentHost.fittingSize.width == ControlCenterForm.controlMinWidth)
+        #expect(twoSegmentHost.fittingSize.height == 28)
+
+        let wideSegmentHost = NSHostingView(
+            rootView: FrostSegmentedControl(
+                options: AppLanguage.allCases,
+                selection: .constant(.system),
+                size: .regular,
+                minWidth: ControlCenterForm.controlMinWidth,
+                label: { $0.displayName }
+            )
+        )
+        #expect(wideSegmentHost.fittingSize.width >= ControlCenterForm.controlMinWidth)
+        #expect(wideSegmentHost.fittingSize.height == 28)
+
+        let compactOptionalHost = NSHostingView(
+            rootView: FrostSegmentedControl(
+                options: ["Full Uninstall", "Reset Data"],
+                selected: nil,
+                size: .compact,
+                label: { $0 },
+                onSelect: { _ in }
+            )
+        )
+        #expect(compactOptionalHost.fittingSize.height == 26)
+    }
+
     private func findSubview<T: NSView>(ofType type: T.Type, in root: NSView) -> T? {
         if let match = root as? T {
             return match

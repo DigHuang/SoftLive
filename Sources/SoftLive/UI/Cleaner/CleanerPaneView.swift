@@ -42,6 +42,18 @@ private enum AppListSortOrder: String, CaseIterable, Identifiable {
     }
 }
 
+private enum AppUninstallPreset: CaseIterable, Hashable {
+    case fullUninstall
+    case resetData
+
+    var title: String {
+        switch self {
+        case .fullUninstall: L10n.tr("完整卸载", "Full Uninstall")
+        case .resetData: L10n.tr("仅清数据", "Reset Data")
+        }
+    }
+}
+
 /// Right-pane workspace for the `Cleaner` section inside `ControlCenterWindow`.
 /// Supports two integrated modes inside a single elevated Frost Instrument surface:
 /// 1. `缓存与残留 (Junk & Caches)` — volume summary, text scope tabs, filterable lazy list, and pinned action bar;
@@ -231,15 +243,13 @@ struct CleanerPaneView: View {
 
             Spacer(minLength: 4)
 
-            Picker("", selection: modeBinding) {
-                ForEach(CleanerMode.allCases) { item in
-                    Text(item.title).tag(item)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
+            FrostSegmentedControl(
+                options: CleanerMode.allCases,
+                selection: modeBinding,
+                size: .compact,
+                label: { $0.title }
+            )
+            .offset(y: -2.5)
         }
         .frame(height: 15)
     }
@@ -351,7 +361,7 @@ struct CleanerPaneView: View {
 
         return FrostDropdown(
             entries: entries,
-            chrome: .toolbar(height: 24),
+            chrome: .toolbar(height: 26),
             alignment: .trailing,
             indicator: .picker,
             accessibilityLabel: L10n.tr("闲置时间阈值", "Stale Threshold"),
@@ -363,7 +373,7 @@ struct CleanerPaneView: View {
                     "Stale > \(preferences.cleanStaleThreshold.displayName)"
                 )
             )
-            .font(.system(size: 11, weight: .medium).monospacedDigit())
+            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
             .foregroundStyle(.primary)
             .lineLimit(1)
         }
@@ -443,7 +453,7 @@ struct CleanerPaneView: View {
                 accessibilityValue: tierFilter.buttonTitle
             ) {
                 Text(tierFilter.buttonTitle)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
@@ -464,7 +474,7 @@ struct CleanerPaneView: View {
                 accessibilityValue: sortOrder.displayName
             ) {
                 Text(sortOrder.displayName)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
@@ -502,7 +512,7 @@ struct CleanerPaneView: View {
                 accessibilityLabel: L10n.tr("批量选择", "Selection Actions")
             ) {
                 Text(L10n.tr("选择", "Select"))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
@@ -532,19 +542,10 @@ struct CleanerPaneView: View {
                 spacing: 10,
                 subtitleHorizontalPadding: 32
             ) {
-                Button {
+                Button(L10n.tr("立即扫描", "Scan Now")) {
                     cleaner.scan()
-                } label: {
-                    Text(L10n.tr("立即扫描", "Scan Now"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .frame(height: 28)
-                        .background {
-                            solidButtonFill(SoftLiveTheme.accent, darkOpacity: 0.88, cornerRadius: 7)
-                        }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FrostButtonStyle(role: .prominent, size: .regular, minWidth: 108))
                 .padding(.top, 2)
             }
         } else if filtered.isEmpty {
@@ -618,15 +619,7 @@ struct CleanerPaneView: View {
                     isDisabled: cleaner.isScanning || cleaner.isCleaning,
                     title: cleaner.isScanning
                         ? L10n.tr("扫描中…", "Scanning…")
-                        : (cleaner.lastScanDate == nil ? L10n.tr("扫描", "Scan") : L10n.tr("重扫", "Rescan")),
-                    spacing: 5,
-                    fontSize: 11.5,
-                    iconSize: 10.5,
-                    spinnerSize: 12,
-                    spinnerScale: 0.75,
-                    horizontalPadding: 11,
-                    height: 26,
-                    cornerRadius: 6.5
+                        : (cleaner.lastScanDate == nil ? L10n.tr("扫描", "Scan") : L10n.tr("重扫", "Rescan"))
                 ) {
                     confirmingTrash = false
                     cleaner.clearDropError()
@@ -821,15 +814,7 @@ struct CleanerPaneView: View {
                 refreshActionButton(
                     isWorking: cleaner.isScanningApps,
                     isDisabled: cleaner.isScanningApps || cleaner.isCleaning,
-                    title: L10n.tr("刷新", "Refresh"),
-                    spacing: 4,
-                    fontSize: 10.5,
-                    iconSize: 10,
-                    spinnerSize: 11,
-                    spinnerScale: 0.7,
-                    horizontalPadding: 8,
-                    height: 24,
-                    cornerRadius: 6
+                    title: L10n.tr("刷新", "Refresh")
                 ) {
                     confirmingAppTrash = false
                     cleaner.clearDropError()
@@ -925,15 +910,10 @@ struct CleanerPaneView: View {
 
                     Spacer(minLength: 4)
 
-                    Button {
+                    Button(L10n.tr("在访达中显示", "Reveal in Finder")) {
                         Self.revealInFinder(app.bundleURL)
-                    } label: {
-                        Text(L10n.tr("在访达中显示", "Reveal in Finder"))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(SoftLiveTheme.accent)
                     }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .buttonStyle(FrostTextButtonStyle(size: .compact))
                 }
             }
 
@@ -946,60 +926,40 @@ struct CleanerPaneView: View {
     private var appPresetStrip: some View {
         let isFull = cleaner.isSelectedAppBundleChecked
         let hasAny = cleaner.selectedAppItemCount > 0
-        let isResetActive = !isFull && hasAny
+        let activePreset: AppUninstallPreset? = if isFull {
+            .fullUninstall
+        } else if hasAny {
+            .resetData
+        } else {
+            nil
+        }
 
         return HStack(spacing: 8) {
-            HStack(spacing: 2) {
-                presetOptionButton(
-                    title: L10n.tr("完整卸载", "Full Uninstall"),
-                    isActive: isFull
-                ) {
-                    confirmingAppTrash = false
+            FrostSegmentedControl(
+                options: AppUninstallPreset.allCases,
+                selected: activePreset,
+                size: .compact,
+                label: { $0.title }
+            ) { preset in
+                confirmingAppTrash = false
+                switch preset {
+                case .fullUninstall:
                     cleaner.selectAllSafeAppResiduals()
-                }
-
-                presetOptionButton(
-                    title: L10n.tr("仅清数据", "Reset Data"),
-                    isActive: isResetActive
-                ) {
-                    confirmingAppTrash = false
+                case .resetData:
                     cleaner.selectAppResidualsOnly()
                 }
             }
-            .padding(2)
-            .frostInsetChrome(cornerRadius: 6.5)
 
             Spacer(minLength: 4)
 
             if hasAny {
-                Button {
+                Button(L10n.tr("清空", "Clear")) {
                     confirmingAppTrash = false
                     cleaner.deselectAllAppResiduals()
-                } label: {
-                    Text(L10n.tr("清空", "Clear"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .fixedSize(horizontal: true, vertical: false)
+                .buttonStyle(FrostTextButtonStyle(size: .compact, foreground: .secondary))
             }
         }
-    }
-
-    private func presetOptionButton(title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? SoftLiveTheme.accent : .secondary)
-                .padding(.horizontal, 9)
-                .frame(height: 20)
-                .background(
-                    isActive ? SoftLiveTheme.selectionFill : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                )
-        }
-        .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func groupedResidualsList(for app: InstalledAppTarget) -> some View {
@@ -1151,50 +1111,27 @@ struct CleanerPaneView: View {
         isWorking: Bool,
         isDisabled: Bool,
         title: String,
-        spacing: CGFloat,
-        fontSize: CGFloat,
-        iconSize: CGFloat,
-        spinnerSize: CGFloat,
-        spinnerScale: CGFloat,
-        horizontalPadding: CGFloat,
-        height: CGFloat,
-        cornerRadius: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
         Button {
             guard !isDisabled else { return }
             action()
         } label: {
-            HStack(spacing: spacing) {
+            HStack(spacing: 5) {
                 if isWorking {
                     ProgressView()
                         .controlSize(.small)
-                        .scaleEffect(spinnerScale)
-                        .frame(width: spinnerSize, height: spinnerSize)
+                        .scaleEffect(0.75)
+                        .frame(width: 12, height: 12)
                 } else {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: iconSize, weight: .medium))
+                        .font(.system(size: FrostControlSize.compact.iconSize, weight: .medium))
                 }
                 Text(title)
-                    .font(.system(size: fontSize, weight: .medium))
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, horizontalPadding)
-            .frame(height: height)
-            .frostInsetChrome(cornerRadius: cornerRadius)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FrostButtonStyle(role: .secondary, size: .compact))
         .disabled(isDisabled)
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func solidButtonFill(_ token: Color, darkOpacity: Double, cornerRadius: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return shape
-            .fill(Color.black)
-            .overlay {
-                shape.fill(token.opacity(isDark ? darkOpacity : 1.0))
-            }
     }
 
     @ViewBuilder
@@ -1209,19 +1146,12 @@ struct CleanerPaneView: View {
     ) -> some View {
         HStack(spacing: 6) {
             if isConfirming.wrappedValue && !isWorking {
-                Button {
+                Button(L10n.tr("取消", "Cancel")) {
                     withAnimation(.snappy(duration: 0.14)) {
                         isConfirming.wrappedValue = false
                     }
-                } label: {
-                    Text(L10n.tr("取消", "Cancel"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .frostInsetChrome(cornerRadius: 6.5)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FrostButtonStyle(role: .secondary, size: .compact))
             }
 
             Button {
@@ -1243,23 +1173,16 @@ struct CleanerPaneView: View {
                             .frame(width: 12, height: 12)
                     } else if isConfirming.wrappedValue {
                         Image(systemName: "trash.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: FrostControlSize.compact.iconSize, weight: .semibold))
                     }
                     Text(
                         isWorking
                             ? workingTitle
                             : (isConfirming.wrappedValue ? confirmTitle : idleTitle)
                     )
-                    .font(.system(size: 11.5, weight: .semibold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .frame(height: 26)
-                .background {
-                    solidButtonFill(SoftLiveTheme.critical, darkOpacity: 0.68, cornerRadius: 6.5)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FrostButtonStyle(role: .destructive, size: .compact))
             .disabled(isDisabled)
         }
     }
@@ -1311,15 +1234,10 @@ struct CleanerPaneView: View {
     }
 
     private var openTrashLink: some View {
-        Button {
+        Button(L10n.tr("打开废纸篓", "Open Trash")) {
             Self.openTrashInFinder()
-        } label: {
-            Text(L10n.tr("打开废纸篓", "Open Trash"))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(SoftLiveTheme.accent)
         }
-        .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
+        .buttonStyle(FrostTextButtonStyle(size: .compact))
     }
 
     private func dropErrorBanner(_ message: String) -> some View {
