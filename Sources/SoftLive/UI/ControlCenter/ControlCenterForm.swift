@@ -6,6 +6,8 @@ import SwiftUI
 /// so switching between Control Center tabs never shifts vertical alignment.
 enum ControlCenterForm {
     static let groupSpacing: CGFloat = 18
+    /// Baseline trailing control width aligned with `KeyboardShortcuts.Recorder`, `FrostPicker`, and 2-segment `FrostSegmentedControl`.
+    static let controlMinWidth: CGFloat = 138
 
     static var rowDivider: some View {
         SoftLiveTheme.hairlineDivider()
@@ -71,6 +73,7 @@ enum ControlCenterForm {
         options: [Option],
         selection: Binding<Option>,
         label: @escaping (Option) -> String,
+        menuLabel: ((Option) -> String)? = nil,
         icon: ((Option) -> NSImage?)? = nil
     ) -> some View {
         row(title) {
@@ -78,7 +81,9 @@ enum ControlCenterForm {
                 title: title,
                 options: options,
                 selection: selection,
+                minWidth: controlMinWidth,
                 label: label,
+                menuLabel: menuLabel,
                 icon: icon
             )
         }
@@ -87,17 +92,27 @@ enum ControlCenterForm {
     static func segmentedPicker<Option: Hashable>(
         options: [Option],
         selection: Binding<Option>,
+        size: FrostControlSize = .regular,
+        minWidth: CGFloat? = controlMinWidth,
         label: @escaping (Option) -> String
     ) -> some View {
-        Picker("", selection: selection) {
-            ForEach(options, id: \.self) { option in
-                Text(label(option))
-                    .tag(option)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
+        FrostSegmentedControl(
+            options: options,
+            selection: selection,
+            size: size,
+            minWidth: minWidth,
+            label: label
+        )
+    }
+
+    static func actionButton(
+        _ title: String,
+        role: FrostButtonRole = .secondary,
+        size: FrostControlSize = .regular,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(title, action: action)
+            .buttonStyle(FrostButtonStyle(role: role, size: size))
     }
 
     static func binding<Value>(

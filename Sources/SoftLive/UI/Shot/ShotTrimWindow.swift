@@ -453,6 +453,7 @@ private struct ShotTrimView: View {
             ControlCenterForm.segmentedPicker(
                 options: ShotRecordingFormat.allCases,
                 selection: $state.format,
+                minWidth: nil,
                 label: { $0.displayName }
             )
             .disabled(isExporting)
