@@ -36,7 +36,7 @@ nonisolated enum ShotFileStorage {
         prefix: String,
         fileExtension: String,
         in directory: URL,
-        date: Date = Date()
+        date: Date = .now
     ) -> URL {
         let baseName = filenameStem(prefix: prefix, date: date)
         var candidate = directory.appending(path: "\(baseName).\(fileExtension)")
@@ -59,7 +59,7 @@ nonisolated enum ShotFileStorage {
         keeping protectedURLs: Set<URL> = [],
         maxFiles: Int = defaultMaxStagingFiles,
         maxAge: TimeInterval = defaultMaxStagingAge,
-        now: Date = Date()
+        now: Date = .now
     ) {
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(
@@ -122,7 +122,7 @@ nonisolated enum ShotMediaExporter {
     /// Prunes stale temporary recording files while retaining active URLs.
     static func pruneTempDirectory(
         keeping activeURLs: Set<URL> = [],
-        now: Date = Date(),
+        now: Date = .now,
         directory: URL = recordingsTempDirectory
     ) {
         ShotFileStorage.pruneDirectory(directory, keeping: activeURLs, now: now)
@@ -416,7 +416,7 @@ nonisolated enum ShotMediaExporter {
         from sourceURL: URL,
         format: ShotRecordingFormat,
         to directory: URL,
-        date: Date = Date()
+        date: Date = .now
     ) throws -> URL {
         try ShotFileStorage.ensureDirectory(directory)
         let destination = ShotFileStorage.uniqueSaveURL(

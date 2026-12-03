@@ -80,7 +80,7 @@ nonisolated enum AppUninstallEngine {
         guard cancelToken?.isCancelled != true else { return [] }
         let stdHome = homeDirectory.standardizedFileURL
         let appDirs = applicationDirectories ?? [
-            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            URL(filePath: "/Applications", directoryHint: .isDirectory),
             stdHome.appending(path: "Applications", directoryHint: .isDirectory)
         ]
 

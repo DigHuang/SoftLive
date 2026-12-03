@@ -3,7 +3,7 @@ import CoreGraphics
 
 /// Manages full-screen frozen capture overlay windows across all connected displays.
 final class ShotSelectionOverlaySession {
-    private weak var controller: ShotController?
+    private weak let controller: ShotController?
     private var windows: [ShotFrozenDisplayPanel<ShotSelectionCanvasView>] = []
     private var isActive = true
 
@@ -54,9 +54,9 @@ final class ShotSelectionOverlaySession {
                 self?.controller?.rememberBeautifyStyle(config)
             }
             window.canvasView.onSelectionStarted = { [weak self, weak window] in
-                guard let self, let activeWindow = window else { return }
-                for other in self.windows where other !== activeWindow {
-                    other.canvasView.clearSelectionFromOtherDisplay()
+                guard let self else { return }
+                ShotFrozenDisplayPanel.forEachOther(in: self.windows, except: window) {
+                    $0.clearSelectionFromOtherDisplay()
                 }
             }
             windows.append(window)
@@ -190,11 +190,9 @@ private final class ShotSelectionCanvasView: NSView {
             self?.shouldPassThroughLiveText(at: point) == true
         }
 
-        let mouse = NSEvent.mouseLocation
-        if snapshot.frame.contains(mouse) {
-            let local = CGPoint(x: mouse.x - snapshot.frame.minX, y: mouse.y - snapshot.frame.minY)
-            cursorLocalPoint = local
-            hoveredWindow = ShotCoordinateMath.hitTestWindow(at: mouse, windows: snapshot.windows)
+        if let initialHover = snapshot.initialCursorHoverState() {
+            cursorLocalPoint = initialHover.localPoint
+            hoveredWindow = initialHover.hoveredWindow
         }
     }
 
@@ -301,12 +299,7 @@ private final class ShotSelectionCanvasView: NSView {
         cursorLocalPoint = local
         switch phase {
         case .hovering:
-            let global = snapshot.localToScreen(local)
-            hoveredWindow = ShotCoordinateMath.hitTestWindow(at: global, windows: snapshot.windows)
-            if window?.isKeyWindow == false {
-                window?.makeKey()
-                window?.makeFirstResponder(self)
-            }
+            hoveredWindow = updateShotHoverWindow(at: local, in: snapshot)
             updateCursorForCurrentState()
             needsDisplay = true
         case .adjusting:
@@ -616,18 +609,11 @@ private final class ShotSelectionCanvasView: NSView {
         }
 
         // Arrow keys: 1 pt nudge (`⇧+Arrow` 10 pt nudge; `⌥+Arrow` resize).
-        if case .adjusting = phase, let oldSel = selectionLocalRect, !textSession.isActive {
-            let delta: CGFloat = mods.contains(.shift) ? 10 : 1
-            guard let (dx, dy) = ShotSelectionHandle.arrowDelta(for: event.keyCode, step: delta) else { return }
-            let sel = ShotSelectionHandle.nudgedRect(
-                oldSel,
-                deltaX: dx,
-                deltaY: dy,
-                resize: mods.contains(.option),
-                minSize: 8,
-                in: bounds
-            )
-            guard sel != oldSel else { return }
+        if case .adjusting = phase,
+           let oldSel = selectionLocalRect,
+           !textSession.isActive,
+           let sel = ShotSelectionHandle.nudgedRect(oldSel, for: event, minSize: 8, in: bounds)
+        {
             downgradeWindowToRegionIfNeeded()
             selectionLocalRect = sel
             invalidateSelectionSlices()
@@ -1124,40 +1110,29 @@ private final class ShotSelectionCanvasView: NSView {
 
         // 1. Determine cutout rect (active expanded Beautify canvas / selection or hovered window).
         // The static frozen display snapshot lives in `ShotBackdropView` below us, avoiding 120 Hz CPU blits.
-        let activeCutout: CGRect?
-        let isWindowHighlight: Bool
-        let isWindowLockedSelection: Bool
-        if let sel = selectionLocalRect, sel.width >= 2, sel.height >= 2 {
-            activeCutout = beautifyPreviewLayout(for: sel).canvasRect
-            isWindowHighlight = false
-            isWindowLockedSelection = lockedWindow != nil
-        } else if case .hovering = phase, let hovered = hoveredWindow {
-            activeCutout = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(hovered.frame), within: bounds)
-            isWindowHighlight = true
-            isWindowLockedSelection = false
+        let selectionLayout = selectionLocalRect.flatMap {
+            $0.width >= 2 && $0.height >= 2 ? beautifyPreviewLayout(for: $0) : nil
+        }
+        let activeHoveredWindow: ShotWindowCandidate? = if selectionLayout == nil, case .hovering = phase {
+            hoveredWindow
         } else {
-            activeCutout = nil
-            isWindowHighlight = false
-            isWindowLockedSelection = false
+            nil
         }
 
-        // 2. Dimmed scrim outside the cutout.
-        ShotOverlayDrawing.drawDimmedScrim(
+        // 2. Dimmed scrim outside the cutout + hover highlight when hovering a window.
+        ShotOverlayDrawing.drawOverlayBackdrop(
             in: bounds,
-            cutout: activeCutout,
-            cornerRadius: (isWindowHighlight || (isWindowLockedSelection && !toolbarState.beautify.isEnabled))
-                ? ShotOverlayDrawing.windowCornerRadius
-                : 0,
-            alpha: isWindowHighlight ? 0.24 : 0.36,
+            snapshot: snapshot,
+            selectionCutout: selectionLayout?.canvasRect,
+            isSelectionRoundedWindow: lockedWindow != nil && !toolbarState.beautify.isEnabled,
+            hoveredWindow: activeHoveredWindow,
             context: ctx
         )
 
         // 3. Annotated + live WYSIWYG beautify preview inside selection.
-        if let sel = selectionLocalRect, sel.width >= 2, sel.height >= 2 {
+        if let sel = selectionLocalRect, let layout = selectionLayout {
             drawSelectionPreview(in: sel, ctx: ctx)
-            drawSelectionChrome(sel, in: ctx)
-        } else if isWindowHighlight, let cutout = activeCutout, let hovered = hoveredWindow {
-            ShotOverlayDrawing.drawWindowHighlight(cutout, label: hovered.displayLabel, in: bounds, context: ctx)
+            drawSelectionChrome(sel, layout: layout, in: ctx)
         }
 
         // 4. Pixel magnifier + live color picker during hover, region drag, or resize.
@@ -1302,42 +1277,24 @@ private final class ShotSelectionCanvasView: NSView {
         ctx.restoreGState()
     }
 
-    private func drawSelectionChrome(_ rect: CGRect, in ctx: CGContext) {
-        let layout = beautifyPreviewLayout(for: rect)
+    private func drawSelectionChrome(_ rect: CGRect, layout: ShotBeautifyPreviewLayout, in ctx: CGContext) {
         let frameRect = layout.canvasRect
         let handleRect = layout.cardRect
 
-        if toolbarState.beautify.isEnabled {
-            ctx.saveGState()
-            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.78))
-            ctx.setLineWidth(1.0)
-            ctx.stroke(frameRect.insetBy(dx: 0.5, dy: 0.5))
-            ctx.restoreGState()
+        let border: ShotOverlayDrawing.SelectionChromeBorder = if toolbarState.beautify.isEnabled {
+            .solid(color: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.78), lineWidth: 1.0, inset: 0.5)
         } else if lockedWindow != nil {
-            ShotOverlayDrawing.drawRoundedStroke(
-                in: frameRect,
-                inset: 0.75,
-                cornerRadius: ShotOverlayDrawing.windowCornerRadius,
-                color: SoftLiveTheme.accentNSColor.cgColor,
-                lineWidth: 2.0,
-                in: ctx
-            )
+            .roundedWindow(color: SoftLiveTheme.accentNSColor.cgColor, lineWidth: 2.0, inset: 0.75)
         } else {
-            ShotOverlayDrawing.drawDashedRectBorder(
-                in: frameRect,
-                inset: 0.5,
+            .dashed(
                 baseColor: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.95),
                 baseWidth: 1.5,
                 dashColor: SoftLiveTheme.accentNSColor.withAlphaComponent(0.9).cgColor,
                 dashWidth: 1.0,
-                dashPattern: [4, 4],
-                in: ctx
+                dashPattern: [4, 4]
             )
         }
-
-        if case .adjusting = phase, toolbarState.activeTool == nil {
-            ShotSelectionHandle.drawHandles(around: handleRect, in: ctx, strokeColor: SoftLiveTheme.accentNSColor.cgColor)
-        }
+        let showHandles: Bool = if case .adjusting = phase, toolbarState.activeTool == nil { true } else { false }
 
         let outputSize: CGSize
         if toolbarState.beautify.isEnabled {
@@ -1361,7 +1318,16 @@ private final class ShotSelectionCanvasView: NSView {
             pillText = sizePart
         }
 
-        ShotOverlayDrawing.drawSelectionInfoPill(pillText, around: frameRect, in: bounds, context: ctx)
+        ShotOverlayDrawing.drawSelectionChrome(
+            frameRect: frameRect,
+            handleRect: handleRect,
+            border: border,
+            showHandles: showHandles,
+            handleStrokeColor: SoftLiveTheme.accentNSColor.cgColor,
+            pillText: pillText,
+            in: bounds,
+            context: ctx
+        )
     }
 
     private func drawMagnifier(near cursor: CGPoint, in ctx: CGContext) {

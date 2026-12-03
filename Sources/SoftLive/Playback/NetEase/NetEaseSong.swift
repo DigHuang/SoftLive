@@ -6,7 +6,7 @@ struct NetEaseSong: Decodable {
     struct ID: Decodable {
         let value: Int
 
-        init(from decoder: Decoder) throws {
+        init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
             if let number = try? container.decode(Int.self) {
                 value = number

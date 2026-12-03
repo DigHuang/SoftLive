@@ -564,11 +564,11 @@ struct NetEaseLastPlayingTests {
         try handle.seekToEnd()
         try handle.write(contentsOf: tailInfo)
         try handle.close()
-        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-1)], ofItemAtPath: oldLog.path)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-1)], ofItemAtPath: oldLog.path(percentEncoded: false))
 
         let rotatedChunk = logEntry(#"{"current":25,"resourceId":"1853884220"}"#)
         try rotatedChunk.write(to: newLog)
-        try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: newLog.path)
+        try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: newLog.path(percentEncoded: false))
 
         tracker.followNewestLog()
         #expect(tracker.latestTrack?.title == "旧文件末尾曲目")
@@ -619,8 +619,8 @@ struct NetEasePlayCacheTests {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let first = tempDir.appending(path: "1001-_-128-_-a.info")
         try Data().write(to: first)
-        try FileManager.default.setAttributes([.creationDate: t0], ofItemAtPath: first.path)
-        try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: tempDir.path)
+        try FileManager.default.setAttributes([.creationDate: t0], ofItemAtPath: first.path(percentEncoded: false))
+        try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: tempDir.path(percentEncoded: false))
 
         let firstStarts = cache.starts()
         #expect(firstStarts.keys.sorted() == [1001])
@@ -629,8 +629,8 @@ struct NetEasePlayCacheTests {
         let t1 = t0.addingTimeInterval(5)
         let second = tempDir.appending(path: "2002-_-128-_-b.info")
         try Data().write(to: second)
-        try FileManager.default.setAttributes([.creationDate: t1], ofItemAtPath: second.path)
-        try FileManager.default.setAttributes([.modificationDate: t1], ofItemAtPath: tempDir.path)
+        try FileManager.default.setAttributes([.creationDate: t1], ofItemAtPath: second.path(percentEncoded: false))
+        try FileManager.default.setAttributes([.modificationDate: t1], ofItemAtPath: tempDir.path(percentEncoded: false))
 
         let updatedStarts = cache.starts()
         #expect(updatedStarts.keys.sorted() == [1001, 2002])

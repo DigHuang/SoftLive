@@ -4,7 +4,7 @@ import SwiftUI
 /// Floating always-on-top pinned screenshot window with scroll-to-zoom, Option+scroll opacity, and context menu.
 final class ShotPinnedWindow: NSPanel {
     private let document: ShotDocument
-    private weak var controller: ShotController?
+    private weak let controller: ShotController?
     private var zoomScale: CGFloat = 1.0
     private var pinnedOpacity: CGFloat = 1.0
     private var baseLogicalSize: NSSize

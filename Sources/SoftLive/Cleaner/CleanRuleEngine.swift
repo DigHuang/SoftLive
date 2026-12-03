@@ -127,15 +127,15 @@ nonisolated struct CleanEnvironment: Sendable {
         let lexicalExcluded: Set<String>
         if let excludedPaths {
             lexicalExcluded = Set(
-                excludedPaths.map { PathUtilities.canonicalPath(URL(fileURLWithPath: $0)) }
+                excludedPaths.map { PathUtilities.canonicalPath(URL(filePath: $0, directoryHint: .inferFromPath)) }
             )
         } else {
-            let cwd = PathUtilities.canonicalPath(URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+            let cwd = PathUtilities.canonicalPath(URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory))
             lexicalExcluded = [cwd]
         }
         self.excludedPaths = lexicalExcluded
         self.resolvedExcludedPaths = Set(
-            lexicalExcluded.map { PathUtilities.canonicalResolvedPath(URL(fileURLWithPath: $0)) }
+            lexicalExcluded.map { PathUtilities.canonicalResolvedPath(URL(filePath: $0, directoryHint: .inferFromPath)) }
         )
 
         self.staleDays = max(staleDays, 1)
@@ -174,9 +174,9 @@ nonisolated struct CleanEnvironment: Sendable {
         var bundleIDs = Set<String>()
         var appNames = Set<String>()
         let appDirs: [URL] = [
-            URL(fileURLWithPath: "/Applications", isDirectory: true),
-            URL(fileURLWithPath: "/System/Applications", isDirectory: true),
-            URL(fileURLWithPath: "/System/Applications/Utilities", isDirectory: true),
+            URL(filePath: "/Applications", directoryHint: .isDirectory),
+            URL(filePath: "/System/Applications", directoryHint: .isDirectory),
+            URL(filePath: "/System/Applications/Utilities", directoryHint: .isDirectory),
             homeDirectory.appending(path: "Applications", directoryHint: .isDirectory)
         ]
 
@@ -1108,7 +1108,7 @@ nonisolated enum CleanRuleEngine {
                 let rawPath = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !rawPath.isEmpty {
                     if rawPath.hasPrefix("/") {
-                        return URL(fileURLWithPath: rawPath, isDirectory: true)
+                        return URL(filePath: rawPath, directoryHint: .isDirectory)
                     }
                     return repoRoot.appending(path: rawPath, directoryHint: .isDirectory).standardizedFileURL
                 }

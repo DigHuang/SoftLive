@@ -261,7 +261,7 @@ struct DiskSpaceSummary: Equatable, Sendable {
         return min(max(Double(usedBytes) / Double(totalBytes), 0), 1)
     }
 
-    nonisolated static func current(for url: URL = URL(fileURLWithPath: "/")) -> DiskSpaceSummary {
+    nonisolated static func current(for url: URL = URL(filePath: "/", directoryHint: .isDirectory)) -> DiskSpaceSummary {
         let keys: Set<URLResourceKey> = [
             .volumeTotalCapacityKey,
             .volumeAvailableCapacityForImportantUsageKey,

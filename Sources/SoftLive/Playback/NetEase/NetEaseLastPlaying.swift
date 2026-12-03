@@ -184,7 +184,7 @@ final class NetEaseLastPlaying {
 
     private static func modified(_ url: URL) -> Date {
         // Fresh value every time: URL resource values are cached per URL instance.
-        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date) ?? .distantPast
+        ((try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)))?[.modificationDate] as? Date) ?? .distantPast
     }
 
     // MARK: Decoding

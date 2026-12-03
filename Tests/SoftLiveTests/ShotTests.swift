@@ -7,6 +7,7 @@ import Foundation
 import ImageIO
 import KeyboardShortcuts
 import Testing
+import VisionKit
 @testable import SoftLive
 
 @Suite(.serialized)
@@ -378,8 +379,8 @@ struct ShotTests {
 
         #expect(first.lastPathComponent != second.lastPathComponent)
         #expect(second.lastPathComponent.contains("(2).png"))
-        #expect(FileManager.default.fileExists(atPath: first.path))
-        #expect(FileManager.default.fileExists(atPath: second.path))
+        #expect(FileManager.default.fileExists(atPath: first.path(percentEncoded: false)))
+        #expect(FileManager.default.fileExists(atPath: second.path(percentEncoded: false)))
     }
 
     // MARK: - Document Undo/Redo & Revision Tracking
@@ -1074,7 +1075,7 @@ struct ShotTests {
                 let cases: [(ShotRecordingState, String, String, NSControl.StateValue, Bool, Bool)] = [
                     (.idle, "屏幕录制", "Screen Recording", .off, true, true),
                     (.preparing, "取消录屏准备", "Cancel Recording Prep", .on, true, true),
-                    (.recording(startedAt: Date(), elapsedBeforePause: 1.5), "停止录制", "Stop Recording", .on, true, false),
+                    (.recording(startedAt: .now, elapsedBeforePause: 1.5), "停止录制", "Stop Recording", .on, true, false),
                     (.paused(elapsed: 4.2), "停止录制", "Stop Recording", .on, true, false),
                     (.finalizing, "正在处理录屏…", "Finalizing Recording…", .off, false, false),
                 ]
@@ -1675,7 +1676,7 @@ struct ShotTests {
 
         // During active recording/paused/finalizing, `startCapture()` and `repeatLastCapture()` are blocked without emitting toast.
         for activeState: ShotRecordingState in [
-            .recording(startedAt: Date(), elapsedBeforePause: 0),
+            .recording(startedAt: .now, elapsedBeforePause: 0),
             .paused(elapsed: 2.0),
             .finalizing,
         ] {
@@ -1694,7 +1695,7 @@ struct ShotTests {
         #expect(freshController.activeToast != nil)
 
         // Pause/resume state transitions & cleanup.
-        freshController.setRecordingStateForTesting(.recording(startedAt: Date().addingTimeInterval(-1.0), elapsedBeforePause: 2.0))
+        freshController.setRecordingStateForTesting(.recording(startedAt: Date.now.addingTimeInterval(-1.0), elapsedBeforePause: 2.0))
         freshController.pauseRecording()
         #expect(freshController.recordingState.isPaused)
         #expect(freshController.recordingElapsed >= 2.9)

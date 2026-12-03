@@ -23,7 +23,7 @@ enum PlayerKind: String, CaseIterable, Sendable {
     var icon: NSImage? {
         if let cached = Self.iconCache[self] { return cached }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-        let image = NSWorkspace.shared.icon(forFile: url.path)
+        let image = NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
         Self.iconCache[self] = image
         return image
     }

@@ -7,16 +7,16 @@ import Testing
         #expect(PathUtilities.canonicalPath("/") == "/")
         #expect(PathUtilities.canonicalPath("/Users/alice/") == "/Users/alice")
         #expect(PathUtilities.canonicalPath("/Users/alice///") == "/Users/alice")
-        #expect(PathUtilities.canonicalPath(URL(fileURLWithPath: "/Users/alice/Desktop/")) == "/Users/alice/Desktop")
-        #expect(PathUtilities.canonicalPath(URL(fileURLWithPath: "/")) == "/")
+        #expect(PathUtilities.canonicalPath(URL(filePath: "/Users/alice/Desktop/", directoryHint: .isDirectory)) == "/Users/alice/Desktop")
+        #expect(PathUtilities.canonicalPath(URL(filePath: "/", directoryHint: .isDirectory)) == "/")
 
         #expect(PathUtilities.abbreviatedPath("/Users/alice/", homePath: "/Users/alice/") == "~")
         #expect(PathUtilities.abbreviatedPath("/Users/alice/Desktop/", homePath: "/Users/alice/") == "~/Desktop")
         #expect(PathUtilities.abbreviatedPath("/Users/alice2/Desktop/", homePath: "/Users/alice/") == "/Users/alice2/Desktop")
         #expect(PathUtilities.abbreviatedPath("/tmp/shots/", homePath: "/Users/alice/") == "/tmp/shots")
 
-        let homeURL = URL(fileURLWithPath: "/Users/alice/", isDirectory: true)
-        let desktopURL = URL(fileURLWithPath: "/Users/alice/Desktop/", isDirectory: true)
+        let homeURL = URL(filePath: "/Users/alice/", directoryHint: .isDirectory)
+        let desktopURL = URL(filePath: "/Users/alice/Desktop/", directoryHint: .isDirectory)
         #expect(PathUtilities.abbreviatedPath(homeURL, homeDirectory: homeURL) == "~")
         #expect(PathUtilities.abbreviatedPath(desktopURL, homeDirectory: homeURL) == "~/Desktop")
 

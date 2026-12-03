@@ -182,11 +182,7 @@ struct CleanerPaneView: View {
         .onAppear {
             cleaner.refreshDiskSpace()
             cleaner.refreshRunningApps()
-            if cleaner.mode == .junkClean && cleaner.lastScanDate == nil && !cleaner.isScanning {
-                cleaner.scan()
-            } else if cleaner.mode == .appUninstall && cleaner.lastAppScanDate == nil && !cleaner.isScanningApps {
-                cleaner.scanApps()
-            }
+            scanActiveModeIfNeeded(for: cleaner.mode)
         }
         .task {
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didLaunchApplicationNotification) {
@@ -201,11 +197,7 @@ struct CleanerPaneView: View {
         .onChange(of: cleaner.mode) { _, newMode in
             confirmingTrash = false
             confirmingAppTrash = false
-            if newMode == .junkClean && cleaner.lastScanDate == nil && !cleaner.isScanning {
-                cleaner.scan()
-            } else if newMode == .appUninstall && cleaner.lastAppScanDate == nil && !cleaner.isScanningApps {
-                cleaner.scanApps()
-            }
+            scanActiveModeIfNeeded(for: newMode)
         }
         .onChange(of: cleaner.selectedCount) { _, newCount in
             if newCount == 0 {
@@ -216,6 +208,14 @@ struct CleanerPaneView: View {
             if newCount == 0 {
                 confirmingAppTrash = false
             }
+        }
+    }
+
+    private func scanActiveModeIfNeeded(for mode: CleanerMode) {
+        if mode == .junkClean && cleaner.lastScanDate == nil && !cleaner.isScanning {
+            cleaner.scan()
+        } else if mode == .appUninstall && cleaner.lastAppScanDate == nil && !cleaner.isScanningApps {
+            cleaner.scanApps()
         }
     }
 

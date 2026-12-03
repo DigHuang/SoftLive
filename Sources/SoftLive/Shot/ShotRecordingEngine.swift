@@ -112,7 +112,7 @@ final class ShotRecordingEngine {
     fileprivate nonisolated static let systemAudioSampleRate = 48_000
     fileprivate nonisolated static let systemAudioChannelCount = 2
 
-    var onUnexpectedStop: ((Error) -> Void)?
+    var onUnexpectedStop: ((any Error) -> Void)?
 
     private var stream: SCStream?
     private var session: RecordingSession?
@@ -366,7 +366,7 @@ final class ShotRecordingEngine {
 
     // MARK: - Helpers
 
-    private static func stopAndDetach(stream: SCStream, output: SCStreamOutput?) async {
+    private static func stopAndDetach(stream: SCStream, output: (any SCStreamOutput)?) async {
         try? await stream.stopCapture()
         guard let output else { return }
         for type: SCStreamOutputType in [.screen, .audio, .microphone] {
@@ -406,7 +406,7 @@ final class ShotRecordingEngine {
 private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let writerQueue = DispatchQueue(label: "dev.softlive.shot.recording.writer", qos: .userInitiated)
 
-    private let onStreamError: @Sendable (Error) -> Void
+    private let onStreamError: @Sendable (any Error) -> Void
     private let outputURL: URL
     private let pixelSize: CGSize
     private let scaleFactor: CGFloat
@@ -421,7 +421,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
     private var sessionStarted = false
     private var isStopped = false
     private var reportedStreamError = false
-    private var terminalError: Error?
+    private var terminalError: (any Error)?
     private var frameCount = 0
     private var lastPixelBuffer: CVPixelBuffer?
     private var lastVideoHostTime: CMTime?
@@ -435,7 +435,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
         scaleFactor: CGFloat,
         captureSystemAudio: Bool,
         microphoneChannelCount: Int?,
-        onStreamError: @escaping @Sendable (Error) -> Void
+        onStreamError: @escaping @Sendable (any Error) -> Void
     ) throws {
         self.outputURL = outputURL
         self.pixelSize = CGSize(width: width, height: height)
@@ -653,7 +653,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
 
     // MARK: - SCStreamDelegate
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
         writerQueue.async {
             guard !self.isStopped, !self.reportedStreamError else { return }
             self.reportedStreamError = true

@@ -900,18 +900,15 @@ private final class ShotDesktopIconsVeilWindow: NSWindow {
         if let wallpaperURL {
             let scale = max(screen.backingScaleFactor, 1)
             let maxPixel = max(256, Int((max(screen.frame.width, screen.frame.height) * scale).rounded()))
-            loadTask = Task.detached(priority: .userInitiated) { [weak self] in
+            loadTask = Task(priority: .userInitiated) { [weak self] in
                 guard !Task.isCancelled else { return }
-                let image = Self.decodeWallpaperImage(at: wallpaperURL, maxPixel: maxPixel)
-                guard !Task.isCancelled else { return }
-                await MainActor.run { [weak self] in
-                    guard let self, !self.isTornDown, !Task.isCancelled else { return }
-                    if let image, let layer = self.contentView?.layer {
-                        layer.contentsScale = scale
-                        layer.contents = image
-                    }
-                    self.loadTask = nil
+                let image = await Self.decodeWallpaperImage(at: wallpaperURL, maxPixel: maxPixel)
+                guard let self, !self.isTornDown, !Task.isCancelled else { return }
+                if let image, let layer = self.contentView?.layer {
+                    layer.contentsScale = scale
+                    layer.contents = image
                 }
+                self.loadTask = nil
             }
         }
     }
@@ -951,7 +948,8 @@ private final class ShotDesktopIconsVeilWindow: NSWindow {
         }
     }
 
-    private nonisolated static func decodeWallpaperImage(at url: URL, maxPixel: Int) -> CGImage? {
+    @concurrent
+    private static func decodeWallpaperImage(at url: URL, maxPixel: Int) async -> CGImage? {
         guard isLikelyWallpaperImageURL(url),
               let source = CGImageSourceCreateWithURL(
                   url as CFURL,

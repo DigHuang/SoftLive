@@ -106,12 +106,12 @@ final class AppMenu: NSObject, NSMenuDelegate {
         let editRootItem = NSMenuItem()
         mainMenu.addItem(editRootItem)
         let editSubmenu = localizedSubmenu { L10n.tr("编辑", "Edit") }
-        addLocalizedItem(to: editSubmenu, action: #selector(EditMenuActions.undo(_:)), keyEquivalent: "z") {
+        addLocalizedItem(to: editSubmenu, action: #selector((any EditMenuActions).undo(_:)), keyEquivalent: "z") {
             L10n.tr("撤销", "Undo")
         }
         addLocalizedItem(
             to: editSubmenu,
-            action: #selector(EditMenuActions.redo(_:)),
+            action: #selector((any EditMenuActions).redo(_:)),
             keyEquivalent: "z",
             modifiers: [.command, .shift]
         ) { L10n.tr("重做", "Redo") }

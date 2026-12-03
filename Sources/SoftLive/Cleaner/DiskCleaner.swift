@@ -236,29 +236,30 @@ final class DiskCleaner {
 
         let staleDays = preferences.cleanStaleThreshold.rawValue
         let runningSnapshot = RunningAppsSnapshot.current()
-        scanTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let space = DiskSpaceSummary.current()
-            guard !cancelToken.isCancelled else { return }
-            let environment = CleanEnvironment(
-                staleDays: staleDays,
-                runningSnapshot: runningSnapshot
-            )
-            let nonProtected = CleanRuleEngine.scanNonProtected(
-                environment: environment,
-                cancelToken: cancelToken
-            )
-            guard !cancelToken.isCancelled else { return }
-            await MainActor.run {
-                guard let self, self.scanGeneration == currentGen, !cancelToken.isCancelled else { return }
-                self.scanTask = nil
-                self.diskSpace = space
-                self.applyScanResults(nonProtected)
-                self.startProtectedFolderScans(
+        scanTask = Task(priority: .userInitiated) { [weak self] in
+            let result = await Self.runConcurrent { () -> (space: DiskSpaceSummary, environment: CleanEnvironment, items: [CleanCandidate])? in
+                let space = DiskSpaceSummary.current()
+                guard !cancelToken.isCancelled else { return nil }
+                let environment = CleanEnvironment(
+                    staleDays: staleDays,
+                    runningSnapshot: runningSnapshot
+                )
+                let nonProtected = CleanRuleEngine.scanNonProtected(
                     environment: environment,
-                    generation: currentGen,
                     cancelToken: cancelToken
                 )
+                guard !cancelToken.isCancelled else { return nil }
+                return (space, environment, nonProtected)
             }
+            guard let self, let result, self.scanGeneration == currentGen, !cancelToken.isCancelled else { return }
+            self.scanTask = nil
+            self.diskSpace = result.space
+            self.applyScanResults(result.items)
+            self.startProtectedFolderScans(
+                environment: result.environment,
+                generation: currentGen,
+                cancelToken: cancelToken
+            )
         }
     }
 
@@ -281,34 +282,42 @@ final class DiskCleaner {
         cancelToken: CleanCancellationToken
     ) {
         isScanningProtectedFolders = true
-
-        documentsScanTask = Task.detached(priority: .utility) { [weak self] in
-            let docsItems = CleanRuleEngine.scanDocumentsGitHub(
-                environment: environment,
-                cancelToken: cancelToken
-            )
-            guard !cancelToken.isCancelled else { return }
-            await MainActor.run {
-                guard let self, self.scanGeneration == generation, !cancelToken.isCancelled else { return }
-                self.documentsScanTask = nil
-                self.mergeProtectedScanResults(docsItems)
-                self.finishProtectedFolderScanIfIdle()
-            }
+        documentsScanTask = makeProtectedFolderScanTask(
+            generation: generation,
+            cancelToken: cancelToken,
+            clearTask: { $0.documentsScanTask = nil }
+        ) {
+            CleanRuleEngine.scanDocumentsGitHub(environment: environment, cancelToken: cancelToken)
         }
-
-        downloadsScanTask = Task.detached(priority: .utility) { [weak self] in
-            let downloadsItems = CleanRuleEngine.scanDownloadsInstallers(
-                environment: environment,
-                cancelToken: cancelToken
-            )
-            guard !cancelToken.isCancelled else { return }
-            await MainActor.run {
-                guard let self, self.scanGeneration == generation, !cancelToken.isCancelled else { return }
-                self.downloadsScanTask = nil
-                self.mergeProtectedScanResults(downloadsItems)
-                self.finishProtectedFolderScanIfIdle()
-            }
+        downloadsScanTask = makeProtectedFolderScanTask(
+            generation: generation,
+            cancelToken: cancelToken,
+            clearTask: { $0.downloadsScanTask = nil }
+        ) {
+            CleanRuleEngine.scanDownloadsInstallers(environment: environment, cancelToken: cancelToken)
         }
+    }
+
+    private func makeProtectedFolderScanTask(
+        generation: UInt64,
+        cancelToken: CleanCancellationToken,
+        clearTask: @escaping (DiskCleaner) -> Void,
+        scanner: @escaping @Sendable () -> [CleanCandidate]
+    ) -> Task<Void, Never> {
+        Task(priority: .utility) { [weak self] in
+            let items = await Self.runConcurrent(scanner)
+            guard let self, self.scanGeneration == generation, !cancelToken.isCancelled else { return }
+            clearTask(self)
+            self.mergeProtectedScanResults(items)
+            self.finishProtectedFolderScanIfIdle()
+        }
+    }
+
+    @concurrent
+    private static func runConcurrent<Result: Sendable>(
+        _ work: @Sendable () -> Result
+    ) async -> Result {
+        work()
     }
 
     private func finishProtectedFolderScanIfIdle() {
@@ -375,19 +384,20 @@ final class DiskCleaner {
         let runningSnapshot = RunningAppsSnapshot.current()
 
         trashTask?.cancel()
-        trashTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let env = CleanEnvironment(
-                staleDays: staleDays,
-                runningSnapshot: runningSnapshot
-            )
-            let outcome = Self.performTrashCandidates(chosen, environment: env, trashHandler: nil)
-            let space = DiskSpaceSummary.current()
-            await MainActor.run {
-                guard let self else { return }
-                self.trashTask = nil
-                self.applyTrashCandidatesOutcome(outcome, diskSpace: space)
-                self.isCleaning = false
+        trashTask = Task(priority: .userInitiated) { [weak self] in
+            let result = await Self.runConcurrent {
+                let env = CleanEnvironment(
+                    staleDays: staleDays,
+                    runningSnapshot: runningSnapshot
+                )
+                let outcome = Self.performTrashCandidates(chosen, environment: env, trashHandler: nil)
+                let space = DiskSpaceSummary.current()
+                return (outcome: outcome, space: space)
             }
+            guard let self else { return }
+            self.trashTask = nil
+            self.applyTrashCandidatesOutcome(result.outcome, diskSpace: result.space)
+            self.isCleaning = false
         }
     }
 
@@ -493,19 +503,20 @@ final class DiskCleaner {
         isScanningApps = true
         lastUninstallReport = nil
 
-        appScanTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let space = DiskSpaceSummary.current()
-            guard !cancelToken.isCancelled else { return }
-            let apps = AppUninstallEngine.scanInstalledApps(cancelToken: cancelToken)
-            guard !cancelToken.isCancelled else { return }
-            await MainActor.run {
-                guard let self, self.appScanGeneration == currentGen, !cancelToken.isCancelled else { return }
-                self.appScanTask = nil
-                self.appScanCancelToken = nil
-                self.diskSpace = space
-                self.refreshRunningApps()
-                self.applyAppScanResults(apps)
+        appScanTask = Task(priority: .userInitiated) { [weak self] in
+            let result = await Self.runConcurrent { () -> (space: DiskSpaceSummary, apps: [InstalledAppTarget])? in
+                let space = DiskSpaceSummary.current()
+                guard !cancelToken.isCancelled else { return nil }
+                let apps = AppUninstallEngine.scanInstalledApps(cancelToken: cancelToken)
+                guard !cancelToken.isCancelled else { return nil }
+                return (space, apps)
             }
+            guard let self, let result, self.appScanGeneration == currentGen, !cancelToken.isCancelled else { return }
+            self.appScanTask = nil
+            self.appScanCancelToken = nil
+            self.diskSpace = result.space
+            self.refreshRunningApps()
+            self.applyAppScanResults(result.apps)
         }
     }
 
@@ -578,21 +589,21 @@ final class DiskCleaner {
         }
 
         isInspectingDrop = true
-        dropInspectTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let target = AppUninstallEngine.inspectApp(at: stdURL, homeDirectory: homeDirectory)
-            await MainActor.run {
-                guard let self, !Task.isCancelled else { return }
-                self.dropInspectTask = nil
-                self.isInspectingDrop = false
-                guard let target else {
-                    self.dropErrorMessage = L10n.tr(
-                        "无法移除系统应用、SoftLive 本身或无效安装包",
-                        "System apps, SoftLive itself, and invalid bundles are protected"
-                    )
-                    return
-                }
-                self.applyDroppedTarget(target)
+        dropInspectTask = Task(priority: .userInitiated) { [weak self] in
+            let target = await Self.runConcurrent {
+                AppUninstallEngine.inspectApp(at: stdURL, homeDirectory: homeDirectory)
             }
+            guard let self, !Task.isCancelled else { return }
+            self.dropInspectTask = nil
+            self.isInspectingDrop = false
+            guard let target else {
+                self.dropErrorMessage = L10n.tr(
+                    "无法移除系统应用、SoftLive 本身或无效安装包",
+                    "System apps, SoftLive itself, and invalid bundles are protected"
+                )
+                return
+            }
+            self.applyDroppedTarget(target)
         }
     }
 
@@ -642,25 +653,26 @@ final class DiskCleaner {
         }
 
         trashTask?.cancel()
-        trashTask = Task.detached(priority: .userInitiated) { [weak self] in
+        trashTask = Task(priority: .userInitiated) { [weak self] in
             if shouldTerminate {
                 await Self.waitForAppTermination(bundleID: app.bundleID)
             }
-            let outcome = Self.performTrashAppItems(
-                chosen,
-                app: app,
-                homeDirectory: homeDirectory,
-                allowedApplicationDirectories: allowedApplicationDirectories,
-                trashHandler: nil
-            )
-            let space = DiskSpaceSummary.current()
-            await MainActor.run {
-                guard let self else { return }
-                self.trashTask = nil
-                self.refreshRunningApps()
-                self.applyTrashAppItemsOutcome(outcome, app: app, diskSpace: space)
-                self.isCleaning = false
+            let result = await Self.runConcurrent {
+                let outcome = Self.performTrashAppItems(
+                    chosen,
+                    app: app,
+                    homeDirectory: homeDirectory,
+                    allowedApplicationDirectories: allowedApplicationDirectories,
+                    trashHandler: nil
+                )
+                let space = DiskSpaceSummary.current()
+                return (outcome: outcome, space: space)
             }
+            guard let self else { return }
+            self.trashTask = nil
+            self.refreshRunningApps()
+            self.applyTrashAppItemsOutcome(result.outcome, app: app, diskSpace: result.space)
+            self.isCleaning = false
         }
     }
 
@@ -720,10 +732,7 @@ final class DiskCleaner {
 
     private static func waitForAppTermination(bundleID: String) async {
         for _ in 0..<20 {
-            let stillRunning = await MainActor.run {
-                !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
-            }
-            if !stillRunning {
+            if NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty {
                 return
             }
             try? await Task.sleep(for: .milliseconds(100))

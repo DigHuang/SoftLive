@@ -518,7 +518,7 @@ final class ShotDocument: Identifiable {
 
     init(
         id: UUID = UUID(),
-        createdAt: Date = Date(),
+        createdAt: Date = .now,
         baseImage: CGImage,
         scaleFactor: CGFloat,
         cropRect: CGRect? = nil,

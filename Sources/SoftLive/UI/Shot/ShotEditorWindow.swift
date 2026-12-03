@@ -15,7 +15,7 @@ final class ShotEditorWindow: ShotStudioWindow {
     override class var minimumWindowSize: NSSize { NSSize(width: 820, height: 580) }
 
     let document: ShotDocument
-    private weak var controller: ShotController?
+    private weak let controller: ShotController?
     private let windowState = ShotEditorWindowState()
 
     init(document: ShotDocument, controller: ShotController) {

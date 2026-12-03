@@ -39,6 +39,19 @@ extension NSPanel {
 }
 
 extension NSView {
+    /// Updates hovered window under `localPoint`, focuses key window when inactive, and returns the hit window.
+    func updateShotHoverWindow(
+        at localPoint: CGPoint,
+        in snapshot: ShotDisplaySnapshot
+    ) -> ShotWindowCandidate? {
+        let global = snapshot.localToScreen(localPoint)
+        if window?.isKeyWindow == false {
+            window?.makeKey()
+            window?.makeFirstResponder(self)
+        }
+        return ShotCoordinateMath.hitTestWindow(at: global, windows: snapshot.windows)
+    }
+
     /// Replaces any prior tracking area with a full-bounds active mouse/cursor tracking region.
     func installShotOverlayTrackingArea(_ trackingArea: inout NSTrackingArea?) {
         if let trackingArea {
@@ -51,6 +64,16 @@ extension NSView {
         )
         addTrackingArea(area)
         trackingArea = area
+    }
+}
+
+extension ShotDisplaySnapshot {
+    /// Computes the initial display-local pointer position and hovered window when the overlay opens.
+    func initialCursorHoverState() -> (localPoint: CGPoint, hoveredWindow: ShotWindowCandidate?)? {
+        let mouse = NSEvent.mouseLocation
+        guard frame.contains(mouse) else { return nil }
+        let local = CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY)
+        return (local, ShotCoordinateMath.hitTestWindow(at: mouse, windows: windows))
     }
 }
 
@@ -211,6 +234,22 @@ enum ShotSelectionHandle: CaseIterable, Equatable, Sendable {
         return result
     }
 
+    /// Returns an updated selection rect when `event` is an arrow key (`⇧` 10 pt, `⌥` resize) and changes `rect`.
+    static func nudgedRect(_ rect: CGRect, for event: NSEvent, minSize: CGFloat, in bounds: CGRect) -> CGRect? {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let delta: CGFloat = mods.contains(.shift) ? 10 : 1
+        guard let (dx, dy) = arrowDelta(for: event.keyCode, step: delta) else { return nil }
+        let next = nudgedRect(
+            rect,
+            deltaX: dx,
+            deltaY: dy,
+            resize: mods.contains(.option),
+            minSize: minSize,
+            in: bounds
+        )
+        return next == rect ? nil : next
+    }
+
     static func drawHandles(
         around rect: CGRect,
         handles: [ShotSelectionHandle] = allCases,
@@ -316,6 +355,17 @@ final class ShotFrozenDisplayPanel<Canvas: NSView>: NSPanel {
         panels.removeAll()
         NSCursor.arrow.set()
     }
+
+    /// Runs `action` on every display panel's canvas view except `excludedPanel`.
+    static func forEachOther(
+        in panels: [ShotFrozenDisplayPanel<Canvas>],
+        except excludedPanel: ShotFrozenDisplayPanel<Canvas>?,
+        perform action: (Canvas) -> Void
+    ) {
+        for panel in panels where panel !== excludedPanel {
+            action(panel.canvasView)
+        }
+    }
 }
 
 // MARK: - Shared Overlay CoreGraphics Drawing
@@ -411,8 +461,108 @@ enum ShotOverlayDrawing {
         ctx.restoreGState()
     }
 
+    /// Border stroke variants for active selection/recording chrome.
+    enum SelectionChromeBorder {
+        case solid(color: CGColor, lineWidth: CGFloat, inset: CGFloat)
+        case roundedWindow(color: CGColor, lineWidth: CGFloat, inset: CGFloat)
+        case dashed(
+            baseColor: CGColor,
+            baseWidth: CGFloat,
+            dashColor: CGColor,
+            dashWidth: CGFloat,
+            dashPattern: [CGFloat]
+        )
+    }
+
+    /// Draws the dimmed full-screen backdrop scrim and, when hovering a window with no active selection,
+    /// renders its rounded macOS hover highlight border and dimension pill.
+    static func drawOverlayBackdrop(
+        in bounds: CGRect,
+        snapshot: ShotDisplaySnapshot,
+        selectionCutout: CGRect?,
+        isSelectionRoundedWindow: Bool,
+        hoveredWindow: ShotWindowCandidate?,
+        context ctx: CGContext
+    ) {
+        let activeCutout: CGRect?
+        let cornerRadius: CGFloat
+        let isHoverHighlight: Bool
+
+        if let selectionCutout, selectionCutout.width >= 2, selectionCutout.height >= 2 {
+            activeCutout = selectionCutout
+            cornerRadius = isSelectionRoundedWindow ? windowCornerRadius : 0
+            isHoverHighlight = false
+        } else if let hoveredWindow {
+            activeCutout = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(hoveredWindow.frame), within: bounds)
+            cornerRadius = windowCornerRadius
+            isHoverHighlight = true
+        } else {
+            activeCutout = nil
+            cornerRadius = 0
+            isHoverHighlight = false
+        }
+
+        drawDimmedScrim(
+            in: bounds,
+            cutout: activeCutout,
+            cornerRadius: cornerRadius,
+            alpha: isHoverHighlight ? 0.24 : 0.36,
+            context: ctx
+        )
+
+        if isHoverHighlight, let activeCutout, let hoveredWindow {
+            drawWindowHighlight(activeCutout, label: hoveredWindow.displayLabel, in: bounds, context: ctx)
+        }
+    }
+
+    /// Draws the selection/recording border, optional 8 resize handles, and top/inside dimension info pill.
+    static func drawSelectionChrome(
+        frameRect: CGRect,
+        handleRect: CGRect,
+        border: SelectionChromeBorder,
+        showHandles: Bool,
+        handleStrokeColor: CGColor,
+        pillText: String,
+        in bounds: CGRect,
+        context ctx: CGContext
+    ) {
+        switch border {
+        case .solid(let color, let lineWidth, let inset):
+            ctx.saveGState()
+            ctx.setStrokeColor(color)
+            ctx.setLineWidth(lineWidth)
+            ctx.stroke(frameRect.insetBy(dx: inset, dy: inset))
+            ctx.restoreGState()
+        case .roundedWindow(let color, let lineWidth, let inset):
+            drawRoundedStroke(
+                in: frameRect,
+                inset: inset,
+                cornerRadius: windowCornerRadius,
+                color: color,
+                lineWidth: lineWidth,
+                in: ctx
+            )
+        case .dashed(let baseColor, let baseWidth, let dashColor, let dashWidth, let dashPattern):
+            drawDashedRectBorder(
+                in: frameRect,
+                inset: 0.5,
+                baseColor: baseColor,
+                baseWidth: baseWidth,
+                dashColor: dashColor,
+                dashWidth: dashWidth,
+                dashPattern: dashPattern,
+                in: ctx
+            )
+        }
+
+        if showHandles {
+            ShotSelectionHandle.drawHandles(around: handleRect, in: ctx, strokeColor: handleStrokeColor)
+        }
+        drawSelectionInfoPill(pillText, around: frameRect, in: bounds, context: ctx)
+    }
+
     /// Draws a rounded accent hover border around a window candidate and draws its dimension badge pill.
-    static func drawWindowHighlight(
+    private static func drawWindowHighlight(
         _ rect: CGRect,
         label: String,
         in bounds: CGRect,
@@ -437,7 +587,7 @@ enum ShotOverlayDrawing {
     }
 
     /// Draws an info pill anchored just above `rect`, falling back inside the top edge when near the screen top.
-    static func drawSelectionInfoPill(
+    private static func drawSelectionInfoPill(
         _ text: String,
         around rect: CGRect,
         in bounds: CGRect,
@@ -536,7 +686,7 @@ final class ShotTrimLoopPlayer {
     private var intervalSeconds: TimeInterval = 1.0 / 30.0
     private var onTimeUpdate: ((TimeInterval) -> Void)?
     private var timeObserver: Any?
-    private var endObserver: NSObjectProtocol?
+    private var endObserver: (any NSObjectProtocol)?
     private var isLoopSeeking = false
     private var seekGeneration: UInt64 = 0
     private var logicalTime: TimeInterval = 0

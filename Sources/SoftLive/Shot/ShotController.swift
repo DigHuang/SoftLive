@@ -425,7 +425,7 @@ final class ShotController {
                 )
                 try Task.checkCancellation()
                 started = true
-                self.recordingState = .recording(startedAt: Date(), elapsedBeforePause: 0)
+                self.recordingState = .recording(startedAt: .now, elapsedBeforePause: 0)
                 self.recordingElapsed = 0
                 self.startRecordingElapsedTimer()
             } catch is CancellationError {
@@ -457,7 +457,7 @@ final class ShotController {
         guard case .paused(let elapsed) = recordingState else { return }
         recordingEngine?.resume()
         recordingElapsed = elapsed
-        recordingState = .recording(startedAt: Date(), elapsedBeforePause: elapsed)
+        recordingState = .recording(startedAt: .now, elapsedBeforePause: elapsed)
         startRecordingElapsedTimer()
     }
 
@@ -507,10 +507,8 @@ final class ShotController {
                             to: gifURL
                         )
                         try Task.checkCancellation()
-                    } catch is CancellationError {
-                        throw CancellationError()
                     } catch {
-                        if Task.isCancelled { throw CancellationError() }
+                        if error is CancellationError || Task.isCancelled { throw CancellationError() }
                         ShotMediaExporter.removeFileIfTemporary(gifURL)
                         tempURLs.removeAll { $0 == gifURL }
                         finalFormat = .mp4
@@ -618,24 +616,16 @@ final class ShotController {
 
     @discardableResult
     func saveDocument(_ document: ShotDocument) -> URL? {
-        do {
+        performSave(successTitle: L10n.tr("已保存截图", "Screenshot Saved")) { directory in
             let url = try ShotRenderer.writeImage(
                 document.renderedCGImage(),
                 format: preferences.shotImageFormat,
                 scaleFactor: document.scaleFactor,
-                to: defaultSaveDirectory(),
+                to: directory,
                 date: document.createdAt
             )
             document.savedURL = url
-            showToast(
-                symbol: "checkmark.circle",
-                title: L10n.tr("已保存截图", "Screenshot Saved"),
-                subtitle: url.lastPathComponent
-            )
             return url
-        } catch {
-            showErrorToast(L10n.tr("保存失败", "Save Failed"), subtitle: error.localizedDescription)
-            return nil
         }
     }
 
@@ -692,24 +682,16 @@ final class ShotController {
 
     @discardableResult
     func saveRecording(_ document: ShotRecordingDocument) -> URL? {
-        do {
+        performSave(successTitle: L10n.tr("已保存录屏", "Recording Saved")) { directory in
             let url = try ShotMediaExporter.saveMedia(
                 from: document.exportedURL,
                 format: document.format,
-                to: defaultSaveDirectory(),
+                to: directory,
                 date: document.createdAt
             )
             document.savedURL = url
             document.markUpdated()
-            showToast(
-                symbol: "checkmark.circle",
-                title: L10n.tr("已保存录屏", "Recording Saved"),
-                subtitle: url.lastPathComponent
-            )
             return url
-        } catch {
-            showErrorToast(L10n.tr("保存失败", "Save Failed"), subtitle: error.localizedDescription)
-            return nil
         }
     }
 
@@ -886,6 +868,21 @@ final class ShotController {
         )
     }
 
+    private func performSave(successTitle: String, write: (URL) throws -> URL) -> URL? {
+        do {
+            let url = try write(defaultSaveDirectory())
+            showToast(
+                symbol: "checkmark.circle",
+                title: successTitle,
+                subtitle: url.lastPathComponent
+            )
+            return url
+        } catch {
+            showErrorToast(L10n.tr("保存失败", "Save Failed"), subtitle: error.localizedDescription)
+            return nil
+        }
+    }
+
     private func setPref<T: Equatable>(_ keyPath: ReferenceWritableKeyPath<Preferences, T>, _ value: T) {
         if preferences[keyPath: keyPath] != value {
             preferences[keyPath: keyPath] = value
@@ -976,7 +973,7 @@ final class ShotController {
         recordingElapsedTimer = nil
     }
 
-    private func handleUnexpectedStreamStop(_ error: Error) {
+    private func handleUnexpectedStreamStop(_ error: any Error) {
         if recordingState.isRecording || recordingState.isPaused {
             finishActiveRecording(unexpectedStop: true)
             return
@@ -1092,7 +1089,7 @@ final class ShotController {
         showToast(symbol: "exclamationmark.triangle", title: title, subtitle: subtitle)
     }
 
-    private func showErrorToast(for error: Error, fallback: String) {
+    private func showErrorToast(for error: any Error, fallback: String) {
         let message = (error as? any ShotLocalizedError)?.localizedMessage ?? fallback
         showErrorToast(message)
     }

@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImageIO
 import VisionKit
 
 /// Offline text recognition backed by macOS VisionKit Live Text (`ImageAnalyzer`).

@@ -137,7 +137,7 @@ nonisolated enum ShotRecordingState: Equatable, Sendable {
         return false
     }
 
-    func elapsed(at now: Date = Date()) -> TimeInterval {
+    func elapsed(at now: Date = .now) -> TimeInterval {
         switch self {
         case .idle, .preparing, .finalizing:
             return 0
@@ -211,7 +211,7 @@ final class ShotRecordingDocument: Identifiable {
 
     init(
         id: UUID = UUID(),
-        createdAt: Date = Date(),
+        createdAt: Date = .now,
         sourceVideoURL: URL,
         exportedURL: URL? = nil,
         format: ShotRecordingFormat,

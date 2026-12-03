@@ -341,7 +341,7 @@ enum NetEaseClient {
         return [
             library.appending(path: "Application Support/com.netease.163music"),
             library.appending(path: "Containers/com.netease.163music/Data"),
-        ].first { FileManager.default.fileExists(atPath: $0.appending(path: "Documents/storage").path) }
+        ].first { FileManager.default.fileExists(atPath: $0.appending(path: "Documents/storage").path(percentEncoded: false)) }
     }()
 }
 

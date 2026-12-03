@@ -80,7 +80,7 @@ nonisolated enum ShotRenderer {
         format: ShotImageFormat,
         scaleFactor: CGFloat,
         to directory: URL,
-        date: Date = Date()
+        date: Date = .now
     ) throws -> URL {
         guard let encoded = encode(image, format: format, scaleFactor: scaleFactor) else {
             throw ShotCaptureError.captureFailed
@@ -103,7 +103,7 @@ nonisolated enum ShotRenderer {
         format: ShotImageFormat,
         scaleFactor: CGFloat,
         id: UUID,
-        date: Date = Date()
+        date: Date = .now
     ) -> URL? {
         guard let encoded = encode(image, format: format, scaleFactor: scaleFactor) else {
             return nil

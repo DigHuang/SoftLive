@@ -6,7 +6,7 @@ final class FileWatcher {
     private let url: URL
     private let debounce: TimeInterval
     private let onChange: () -> Void
-    private var source: DispatchSourceFileSystemObject?
+    private var source: (any DispatchSourceFileSystemObject)?
     private var pendingNotify: Task<Void, Never>?
 
     init(url: URL, debounce: TimeInterval = 0.15, onChange: @escaping () -> Void) {
@@ -17,7 +17,7 @@ final class FileWatcher {
 
     func start() {
         guard source == nil else { return }
-        let descriptor = open(url.path, O_EVTONLY)
+        let descriptor = open(url.path(percentEncoded: false), O_EVTONLY)
         guard descriptor >= 0 else { return }
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: descriptor, eventMask: [.write, .delete, .rename], queue: .main

@@ -211,7 +211,7 @@ final class ShotTrimWindow: ShotStudioWindow {
     override class var minimumWindowSize: NSSize { NSSize(width: 760, height: 540) }
 
     let document: ShotRecordingDocument
-    private weak var controller: ShotController?
+    private weak let controller: ShotController?
     private let windowState: ShotTrimWindowState
 
     init(document: ShotRecordingDocument, controller: ShotController) {

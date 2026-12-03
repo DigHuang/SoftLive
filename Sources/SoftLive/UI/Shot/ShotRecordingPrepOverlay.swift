@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Manages full-screen frozen recording preparation windows across all connected displays.
 final class ShotRecordingPrepSession {
-    private weak var controller: ShotController?
+    private weak let controller: ShotController?
     private var windows: [ShotFrozenDisplayPanel<ShotRecordingPrepCanvasView>] = []
     private var isActive = true
     private var isSuspendedForPermissionPrompt = false
@@ -39,8 +39,8 @@ final class ShotRecordingPrepSession {
             window.canvasView.onOptionsChanged = { [weak self, weak window] options in
                 guard let self else { return }
                 self.controller?.rememberRecordingOptions(options)
-                for other in self.windows where other !== window {
-                    other.canvasView.syncOptions(options)
+                ShotFrozenDisplayPanel.forEachOther(in: self.windows, except: window) {
+                    $0.syncOptions(options)
                 }
             }
             window.canvasView.onRequestMicrophonePermission = { [weak self, weak window] in
@@ -62,9 +62,9 @@ final class ShotRecordingPrepSession {
                 self?.applyLastRecordingTarget()
             }
             window.canvasView.onSelectionStarted = { [weak self, weak window] in
-                guard let self, let activeWindow = window else { return }
-                for other in self.windows where other !== activeWindow {
-                    other.canvasView.clearSelectionFromOtherDisplay()
+                guard let self else { return }
+                ShotFrozenDisplayPanel.forEachOther(in: self.windows, except: window) {
+                    $0.clearSelectionFromOtherDisplay()
                 }
             }
             windows.append(window)
@@ -158,8 +158,8 @@ final class ShotRecordingPrepSession {
             ?? windows.first
         else { return }
 
-        for other in windows where other !== destination {
-            other.canvasView.clearSelectionFromOtherDisplay()
+        ShotFrozenDisplayPanel.forEachOther(in: windows, except: destination) {
+            $0.clearSelectionFromOtherDisplay()
         }
         destination.makeKeyAndOrderFront(nil)
         destination.makeFirstResponder(destination.canvasView)
@@ -363,29 +363,19 @@ private struct ShotRecordingPrepDockView: View {
         isActive: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        let hovered = hoveredID == id
-        return HStack(spacing: 5) {
-            ShotSymbolIcon(symbol, baseSize: 11.5)
-                .frame(width: 14, height: 14, alignment: .center)
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .lineLimit(1)
-        }
-        .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.86))
-        .padding(.horizontal, 9)
-        .frame(height: 26)
-        .background {
-            if isActive {
-                Capsule().fill(SoftLiveTheme.accent)
-            } else if hovered {
-                Capsule().fill(Color.white.opacity(0.14))
-            } else {
-                Capsule().fill(Color.white.opacity(0.08))
-            }
-        }
-        .contentShape(Capsule())
-        .shotTrackHover(id, in: $hoveredID)
-        .onTapGesture(perform: action)
+        ShotRecordingPrepPillButton(
+            id: id,
+            hoveredID: $hoveredID,
+            symbol: symbol,
+            title: title,
+            fontSize: 11,
+            height: 26,
+            isActive: isActive,
+            idleTextOpacity: 0.86,
+            idleFillOpacity: 0.08,
+            hoverAccentFill: false,
+            action: action
+        )
     }
 
     private func iconToggle(
@@ -538,21 +528,56 @@ private struct ShotRecordingPrepTopBarView: View {
     }
 
     private func topPill(id: String, symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        ShotRecordingPrepPillButton(
+            id: id,
+            hoveredID: $hoveredID,
+            symbol: symbol,
+            title: title,
+            fontSize: 11.5,
+            height: 24,
+            isActive: false,
+            idleTextOpacity: 0.94,
+            idleFillOpacity: 0.12,
+            hoverAccentFill: true,
+            action: action
+        )
+    }
+}
+
+private struct ShotRecordingPrepPillButton: View {
+    let id: String
+    @Binding var hoveredID: String?
+    let symbol: String
+    let title: String
+    let fontSize: CGFloat
+    let height: CGFloat
+    let isActive: Bool
+    let idleTextOpacity: Double
+    let idleFillOpacity: Double
+    let hoverAccentFill: Bool
+    let action: () -> Void
+
+    var body: some View {
         let hovered = hoveredID == id
-        return HStack(spacing: 5) {
+        HStack(spacing: 5) {
             ShotSymbolIcon(symbol, baseSize: 11.5)
                 .frame(width: 14, height: 14, alignment: .center)
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: fontSize, weight: .medium))
                 .lineLimit(1)
         }
-        .foregroundStyle(Color.white.opacity(0.94))
+        .foregroundStyle(isActive ? Color.white : Color.white.opacity(idleTextOpacity))
         .padding(.horizontal, 9)
-        .frame(height: 24)
-        .background(
-            hovered ? SoftLiveTheme.accent : Color.white.opacity(0.12),
-            in: Capsule()
-        )
+        .frame(height: height)
+        .background {
+            if isActive {
+                Capsule().fill(SoftLiveTheme.accent)
+            } else if hovered {
+                Capsule().fill(hoverAccentFill ? SoftLiveTheme.accent : Color.white.opacity(0.14))
+            } else {
+                Capsule().fill(Color.white.opacity(idleFillOpacity))
+            }
+        }
         .contentShape(Capsule())
         .shotTrackHover(id, in: $hoveredID)
         .onTapGesture(perform: action)
@@ -616,10 +641,9 @@ private final class ShotRecordingPrepCanvasView: NSView {
         super.init(frame: NSRect(origin: .zero, size: snapshot.frame.size))
         wantsLayer = true
 
-        let mouse = NSEvent.mouseLocation
-        if snapshot.frame.contains(mouse) {
-            cursorLocalPoint = CGPoint(x: mouse.x - snapshot.frame.minX, y: mouse.y - snapshot.frame.minY)
-            hoveredWindow = ShotCoordinateMath.hitTestWindow(at: mouse, windows: snapshot.windows)
+        if let initialHover = snapshot.initialCursorHoverState() {
+            cursorLocalPoint = initialHover.localPoint
+            hoveredWindow = initialHover.hoveredWindow
         }
 
         mountTopBar()
@@ -712,12 +736,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
         cursorLocalPoint = local
         switch phase {
         case .hovering:
-            let global = snapshot.localToScreen(local)
-            hoveredWindow = ShotCoordinateMath.hitTestWindow(at: global, windows: snapshot.windows)
-            if window?.isKeyWindow == false {
-                window?.makeKey()
-                window?.makeFirstResponder(self)
-            }
+            hoveredWindow = updateShotHoverWindow(at: local, in: snapshot)
             updateCursorForCurrentState()
             needsDisplay = true
         case .ready:
@@ -919,19 +938,10 @@ private final class ShotRecordingPrepCanvasView: NSView {
             }
         }
 
-        if case .ready = phase, let oldSel = selectionLocalRect {
-            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-            let delta: CGFloat = mods.contains(.shift) ? 10 : 1
-            guard let (dx, dy) = ShotSelectionHandle.arrowDelta(for: event.keyCode, step: delta) else { return }
-            let sel = ShotSelectionHandle.nudgedRect(
-                oldSel,
-                deltaX: dx,
-                deltaY: dy,
-                resize: mods.contains(.option),
-                minSize: 16,
-                in: bounds
-            )
-            guard sel != oldSel else { return }
+        if case .ready = phase,
+           let oldSel = selectionLocalRect,
+           let sel = ShotSelectionHandle.nudgedRect(oldSel, for: event, minSize: 16, in: bounds)
+        {
             selectionKind = .region
             dockState.isFullScreenSelected = false
             selectionLocalRect = sel
@@ -1142,75 +1152,55 @@ private final class ShotRecordingPrepCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        let activeCutout: CGRect?
-        let isRoundedWindow: Bool
-        let isHoverHighlight: Bool
-        if let sel = selectionLocalRect, sel.width >= 2, sel.height >= 2 {
-            activeCutout = sel
-            isRoundedWindow = if case .window = selectionKind { true } else { false }
-            isHoverHighlight = false
-        } else if case .hovering = phase, let hovered = hoveredWindow {
-            activeCutout = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(hovered.frame), within: bounds)
-            isRoundedWindow = true
-            isHoverHighlight = true
+        let activeSelection = selectionLocalRect.flatMap { $0.width >= 2 && $0.height >= 2 ? $0 : nil }
+        let isRoundedWindow: Bool = if case .window = selectionKind { true } else { false }
+        let activeHoveredWindow: ShotWindowCandidate? = if activeSelection == nil, case .hovering = phase {
+            hoveredWindow
         } else {
-            activeCutout = nil
-            isRoundedWindow = false
-            isHoverHighlight = false
+            nil
         }
 
-        // Dimmed scrim outside the selected target.
-        ShotOverlayDrawing.drawDimmedScrim(
+        // Dimmed scrim outside the selected target + hover highlight when hovering a window.
+        ShotOverlayDrawing.drawOverlayBackdrop(
             in: bounds,
-            cutout: activeCutout,
-            cornerRadius: isRoundedWindow ? ShotOverlayDrawing.windowCornerRadius : 0,
-            alpha: isHoverHighlight ? 0.24 : 0.36,
+            snapshot: snapshot,
+            selectionCutout: activeSelection,
+            isSelectionRoundedWindow: isRoundedWindow,
+            hoveredWindow: activeHoveredWindow,
             context: ctx
         )
 
-        if let sel = selectionLocalRect, sel.width >= 2, sel.height >= 2 {
+        if let sel = activeSelection {
             drawSelectionChrome(sel, in: ctx)
-        } else if isHoverHighlight, let cutout = activeCutout, let hovered = hoveredWindow {
-            ShotOverlayDrawing.drawWindowHighlight(cutout, label: hovered.displayLabel, in: bounds, context: ctx)
         }
     }
 
     private func drawSelectionChrome(_ rect: CGRect, in ctx: CGContext) {
-        switch selectionKind {
+        let border: ShotOverlayDrawing.SelectionChromeBorder = switch selectionKind {
         case .window:
-            ShotOverlayDrawing.drawRoundedStroke(
-                in: rect,
-                inset: 1,
-                cornerRadius: ShotOverlayDrawing.windowCornerRadius,
+            .roundedWindow(
                 color: ShotSharedPalette.recordCrimsonNSColor.cgColor,
                 lineWidth: 2.0,
-                in: ctx
+                inset: 1
             )
         case .fullDisplay:
-            ctx.saveGState()
-            ctx.setStrokeColor(ShotSharedPalette.recordCrimsonNSColor.withAlphaComponent(0.92).cgColor)
-            ctx.setLineWidth(3.0)
-            ctx.stroke(rect.insetBy(dx: 1.5, dy: 1.5))
-            ctx.restoreGState()
+            .solid(
+                color: ShotSharedPalette.recordCrimsonNSColor.withAlphaComponent(0.92).cgColor,
+                lineWidth: 3.0,
+                inset: 1.5
+            )
         case .region:
-            ShotOverlayDrawing.drawDashedRectBorder(
-                in: rect,
-                inset: 0.5,
+            .dashed(
                 baseColor: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.94),
                 baseWidth: 1.5,
                 dashColor: ShotSharedPalette.recordCrimsonNSColor.withAlphaComponent(0.95).cgColor,
                 dashWidth: 1.25,
-                dashPattern: [5, 4],
-                in: ctx
+                dashPattern: [5, 4]
             )
         }
 
-        if case .ready = phase {
-            let showHandles = if case .fullDisplay = selectionKind { false } else { true }
-            if showHandles {
-                ShotSelectionHandle.drawHandles(around: rect, in: ctx, strokeColor: ShotSharedPalette.recordCrimsonNSColor.cgColor)
-            }
-        }
+        let isReady: Bool = if case .ready = phase { true } else { false }
+        let isFullDisplay: Bool = if case .fullDisplay = selectionKind { true } else { false }
 
         let sizePart = "\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))"
         let pillText: String = switch selectionKind {
@@ -1221,7 +1211,17 @@ private final class ShotRecordingPrepCanvasView: NSView {
         case .region:
             sizePart
         }
-        ShotOverlayDrawing.drawSelectionInfoPill(pillText, around: rect, in: bounds, context: ctx)
+
+        ShotOverlayDrawing.drawSelectionChrome(
+            frameRect: rect,
+            handleRect: rect,
+            border: border,
+            showHandles: isReady && !isFullDisplay,
+            handleStrokeColor: ShotSharedPalette.recordCrimsonNSColor.cgColor,
+            pillText: pillText,
+            in: bounds,
+            context: ctx
+        )
     }
 
     private func hitTestHandle(at point: CGPoint, in rect: CGRect) -> ShotSelectionHandle? {
