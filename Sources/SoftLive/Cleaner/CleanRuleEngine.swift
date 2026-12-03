@@ -20,8 +20,8 @@ nonisolated final class CleanCancellationToken: Sendable {
 
 /// Snapshot of running process bundle identifiers and names captured on `MainActor` before background scanning.
 struct RunningAppsSnapshot: Sendable {
-    let bundleIDs: Set<String>
-    let processNames: Set<String>
+    fileprivate let bundleIDs: Set<String>
+    fileprivate let processNames: Set<String>
 
     static func current() -> RunningAppsSnapshot {
         var ids = Set(
@@ -47,20 +47,21 @@ struct RunningAppsSnapshot: Sendable {
 }
 
 /// Immutable snapshot of the local environment used by `CleanRuleEngine` during a scan or pre-trash check.
-struct CleanEnvironment: Sendable {
-    let homeDirectory: URL
-    let runningBundleIDs: Set<String>
-    let runningProcessNames: Set<String>
-    let runningProductTokens: Set<String>
-    let installedBundleIDs: Set<String>
-    let installedProductTokens: Set<String>
-    let excludedPaths: Set<String>
-    let staleDays: Int
-    let minimumCacheEntryBytes: UInt64
-    let minimumInstallerBytes: UInt64
-    let now: Date
+nonisolated struct CleanEnvironment: Sendable {
+    fileprivate let homeDirectory: URL
+    fileprivate let runningBundleIDs: Set<String>
+    fileprivate let runningProcessNames: Set<String>
+    fileprivate let runningProductTokens: Set<String>
+    fileprivate let installedBundleIDs: Set<String>
+    fileprivate let installedProductTokens: Set<String>
+    fileprivate let excludedPaths: Set<String>
+    fileprivate let resolvedExcludedPaths: Set<String>
+    fileprivate let staleDays: Int
+    fileprivate let minimumCacheEntryBytes: UInt64
+    fileprivate let minimumInstallerBytes: UInt64
+    fileprivate let now: Date
 
-    nonisolated private static let genericBundleSegments: Set<String> = [
+    private static let genericBundleSegments: Set<String> = [
         "com", "org", "net", "io", "dev", "me", "co", "app", "apps",
         "mac", "macos", "osx", "darwin", "desktop", "client", "helper",
         "agent", "service", "daemon", "renderer", "notifier", "xpc",
@@ -68,7 +69,7 @@ struct CleanEnvironment: Sendable {
         "tencent", "netease", "anthropic", "jetbrains", "adobe"
     ]
 
-    nonisolated init(
+    init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         runningBundleIDs: Set<String>? = nil,
         runningProcessNames: Set<String>? = nil,
@@ -123,14 +124,19 @@ struct CleanEnvironment: Sendable {
             )
         }
 
+        let lexicalExcluded: Set<String>
         if let excludedPaths {
-            self.excludedPaths = Set(
+            lexicalExcluded = Set(
                 excludedPaths.map { CleanRuleEngine.canonicalPath(URL(fileURLWithPath: $0)) }
             )
         } else {
             let cwd = CleanRuleEngine.canonicalPath(URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
-            self.excludedPaths = [cwd]
+            lexicalExcluded = [cwd]
         }
+        self.excludedPaths = lexicalExcluded
+        self.resolvedExcludedPaths = Set(
+            lexicalExcluded.map { CleanRuleEngine.canonicalResolvedPath(URL(fileURLWithPath: $0)) }
+        )
 
         self.staleDays = max(staleDays, 1)
         self.minimumCacheEntryBytes = minimumCacheEntryBytes
@@ -138,7 +144,7 @@ struct CleanEnvironment: Sendable {
         self.now = now
     }
 
-    nonisolated private static func extractProductTokens(bundleIDs: Set<String>, names: Set<String>) -> Set<String> {
+    private static func extractProductTokens(bundleIDs: Set<String>, names: Set<String>) -> Set<String> {
         var tokens = Set<String>()
         for bid in bundleIDs where !bid.hasPrefix("com.apple.") {
             for part in bid.split(separator: ".").map(String.init) {
@@ -164,7 +170,7 @@ struct CleanEnvironment: Sendable {
         return tokens
     }
 
-    nonisolated private static func discoverInstalledApps(homeDirectory: URL) -> (bundleIDs: Set<String>, appNames: Set<String>) {
+    private static func discoverInstalledApps(homeDirectory: URL) -> (bundleIDs: Set<String>, appNames: Set<String>) {
         var bundleIDs = Set<String>()
         var appNames = Set<String>()
         let appDirs: [URL] = [
@@ -174,33 +180,13 @@ struct CleanEnvironment: Sendable {
             homeDirectory.appending(path: "Applications", directoryHint: .isDirectory)
         ]
 
-        let fm = FileManager.default
-        for root in appDirs {
-            guard !CleanRuleEngine.isSymbolicLink(root),
-                  let items = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
-            ) else { continue }
-
-            for item in items where !CleanRuleEngine.isSymbolicLink(item) {
-                if item.pathExtension.lowercased() == "app" {
-                    recordAppBundle(at: item, bundleIDs: &bundleIDs, appNames: &appNames)
-                } else if let subItems = try? fm.contentsOfDirectory(
-                    at: item,
-                    includingPropertiesForKeys: [.isSymbolicLinkKey],
-                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
-                ) {
-                    for sub in subItems where sub.pathExtension.lowercased() == "app" && !CleanRuleEngine.isSymbolicLink(sub) {
-                        recordAppBundle(at: sub, bundleIDs: &bundleIDs, appNames: &appNames)
-                    }
-                }
-            }
+        for appURL in CleanRuleEngine.discoverAppBundles(in: appDirs) {
+            recordAppBundle(at: appURL, bundleIDs: &bundleIDs, appNames: &appNames)
         }
         return (bundleIDs, appNames)
     }
 
-    nonisolated private static func recordAppBundle(at appURL: URL, bundleIDs: inout Set<String>, appNames: inout Set<String>) {
+    private static func recordAppBundle(at appURL: URL, bundleIDs: inout Set<String>, appNames: inout Set<String>) {
         let name = appURL.deletingPathExtension().lastPathComponent.lowercased()
         if !name.isEmpty {
             appNames.insert(name)
@@ -213,39 +199,19 @@ struct CleanEnvironment: Sendable {
         }
     }
 
-    nonisolated var isXcodeRunning: Bool {
+    fileprivate var isXcodeRunning: Bool {
         runningBundleIDs.contains("com.apple.dt.xcode")
             || runningProcessNames.contains("xcode")
     }
 
-    nonisolated var isSimulatorRunning: Bool {
+    fileprivate var isSimulatorRunning: Bool {
         runningBundleIDs.contains("com.apple.iphonesimulator")
             || runningProcessNames.contains("simulator")
     }
-}
 
-nonisolated final class LockedCollector<Element: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [Element] = []
-
-    init() {}
-
-    func append(_ element: Element) {
-        lock.lock()
-        storage.append(element)
-        lock.unlock()
-    }
-
-    func append(contentsOf elements: [Element]) {
-        lock.lock()
-        storage.append(contentsOf: elements)
-        lock.unlock()
-    }
-
-    var elements: [Element] {
-        lock.lock()
-        defer { lock.unlock() }
-        return storage
+    fileprivate func isPathExcluded(lexical: String, resolved: String) -> Bool {
+        excludedPaths.contains { lexical == $0 || lexical.hasPrefix($0 + "/") }
+            || resolvedExcludedPaths.contains { resolved == $0 || resolved.hasPrefix($0 + "/") }
     }
 }
 
@@ -307,7 +273,7 @@ nonisolated enum CleanRuleEngine {
         ".build", "node_modules", "target", "dist", ".next", ".turbo"
     ]
 
-    nonisolated static func canonicalPath(_ url: URL) -> String {
+    static func canonicalPath(_ url: URL) -> String {
         let raw = url.standardizedFileURL.path(percentEncoded: false)
         if raw.count > 1 && raw.hasSuffix("/") {
             return String(raw.dropLast())
@@ -315,12 +281,12 @@ nonisolated enum CleanRuleEngine {
         return raw
     }
 
-    nonisolated static func canonicalResolvedPath(_ url: URL) -> String {
+    static func canonicalResolvedPath(_ url: URL) -> String {
         canonicalPath(url.resolvingSymlinksInPath())
     }
 
     /// Returns `true` only when `url` is not a symlink and both its lexical and symlink-resolved paths sit strictly inside one of `roots`.
-    nonisolated static func isStrictDescendant(_ url: URL, ofAnyRoot roots: [URL]) -> Bool {
+    static func isStrictDescendant(_ url: URL, ofAnyRoot roots: [URL]) -> Bool {
         guard !isSymbolicLink(url) else { return false }
         let lexicalTarget = canonicalPath(url)
         let resolvedTarget = canonicalResolvedPath(url)
@@ -334,6 +300,55 @@ nonisolated enum CleanRuleEngine {
         }
     }
 
+    /// Discovers non-symlink `.app` bundles directly inside `roots` or one subdirectory level deeper.
+    static func discoverAppBundles(
+        in roots: [URL],
+        cancelToken: CleanCancellationToken? = nil
+    ) -> [URL] {
+        var urls: [URL] = []
+        var seen = Set<String>()
+        let fm = FileManager.default
+        let options: FileManager.DirectoryEnumerationOptions = [
+            .skipsHiddenFiles,
+            .skipsPackageDescendants,
+            .skipsSubdirectoryDescendants
+        ]
+
+        func appendIfNewApp(_ candidate: URL) {
+            let path = canonicalPath(candidate)
+            if seen.insert(path).inserted {
+                urls.append(candidate.standardizedFileURL)
+            }
+        }
+
+        for root in roots {
+            guard cancelToken?.isCancelled != true else { return [] }
+            guard !isSymbolicLink(root),
+                  let items = try? fm.contentsOfDirectory(
+                      at: root,
+                      includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                      options: options
+                  )
+            else { continue }
+
+            for item in items where !isSymbolicLink(item) {
+                guard cancelToken?.isCancelled != true else { return [] }
+                if item.pathExtension.lowercased() == "app" {
+                    appendIfNewApp(item)
+                } else if let subItems = try? fm.contentsOfDirectory(
+                    at: item,
+                    includingPropertiesForKeys: [.isSymbolicLinkKey],
+                    options: options
+                ) {
+                    for sub in subItems where sub.pathExtension.lowercased() == "app" && !isSymbolicLink(sub) {
+                        appendIfNewApp(sub)
+                    }
+                }
+            }
+        }
+        return urls
+    }
+
     private static let nonProtectedWorkspaceRelPaths = [
         "Developer",
         "Projects",
@@ -344,73 +359,61 @@ nonisolated enum CleanRuleEngine {
     private static let allWorkspaceRelPaths = ["Documents/GitHub"] + nonProtectedWorkspaceRelPaths
 
     /// Performs a full allowlist scan across all 4 categories in parallel across CPU cores.
-    nonisolated static func scan(
+    static func scan(
         environment: CleanEnvironment,
         cancelToken: CleanCancellationToken? = nil
     ) -> [CleanCandidate] {
-        let collector = LockedCollector<CleanCandidate>()
-
-        DispatchQueue.concurrentPerform(iterations: 4) { index in
-            guard cancelToken?.isCancelled != true else { return }
-            let partial: [CleanCandidate]
-            switch index {
-            case 0:
-                partial = scanAppCachesAndLogs(environment: environment, cancelToken: cancelToken)
-            case 1:
-                partial = scanDevAndPackageCaches(environment: environment, cancelToken: cancelToken)
-            case 2:
-                partial = scanStaleProjectArtifacts(
-                    workspaceRelPaths: allWorkspaceRelPaths,
-                    environment: environment,
-                    cancelToken: cancelToken
-                )
-            default:
-                partial = scanLibraryLeftovers(environment: environment, cancelToken: cancelToken)
-                    + scanDownloadsInstallersRaw(environment: environment, cancelToken: cancelToken)
-            }
-            guard cancelToken?.isCancelled != true else { return }
-            collector.append(contentsOf: partial)
-        }
-
-        guard cancelToken?.isCancelled != true else { return [] }
-        return sortCandidates(collector.elements)
+        scan(environment: environment, includeProtected: true, cancelToken: cancelToken)
     }
 
     /// Scans all zero-TCC allowlist locations (`~/Library/*`, Dev caches, and non-TCC project roots)
     /// without touching TCC-gated `~/Documents` or `~/Downloads`.
-    nonisolated static func scanNonProtected(
+    static func scanNonProtected(
         environment: CleanEnvironment,
         cancelToken: CleanCancellationToken? = nil
     ) -> [CleanCandidate] {
-        let collector = LockedCollector<CleanCandidate>()
+        scan(environment: environment, includeProtected: false, cancelToken: cancelToken)
+    }
+
+    private static func scan(
+        environment: CleanEnvironment,
+        includeProtected: Bool,
+        cancelToken: CleanCancellationToken?
+    ) -> [CleanCandidate] {
+        let collected = Mutex<[CleanCandidate]>([])
+        let workspaceRelPaths = includeProtected ? allWorkspaceRelPaths : nonProtectedWorkspaceRelPaths
 
         DispatchQueue.concurrentPerform(iterations: 4) { index in
             guard cancelToken?.isCancelled != true else { return }
-            let partial: [CleanCandidate]
-            switch index {
+            let partial: [CleanCandidate] = switch index {
             case 0:
-                partial = scanAppCachesAndLogs(environment: environment, cancelToken: cancelToken)
+                scanAppCachesAndLogs(environment: environment, cancelToken: cancelToken)
             case 1:
-                partial = scanDevAndPackageCaches(environment: environment, cancelToken: cancelToken)
+                scanDevAndPackageCaches(environment: environment, cancelToken: cancelToken)
             case 2:
-                partial = scanStaleProjectArtifacts(
-                    workspaceRelPaths: nonProtectedWorkspaceRelPaths,
+                scanStaleProjectArtifacts(
+                    workspaceRelPaths: workspaceRelPaths,
                     environment: environment,
                     cancelToken: cancelToken
                 )
             default:
-                partial = scanLibraryLeftovers(environment: environment, cancelToken: cancelToken)
+                if includeProtected {
+                    scanLibraryLeftovers(environment: environment, cancelToken: cancelToken)
+                        + scanDownloadsInstallersRaw(environment: environment, cancelToken: cancelToken)
+                } else {
+                    scanLibraryLeftovers(environment: environment, cancelToken: cancelToken)
+                }
             }
             guard cancelToken?.isCancelled != true else { return }
-            collector.append(contentsOf: partial)
+            collected.withLock { $0.append(contentsOf: partial) }
         }
 
         guard cancelToken?.isCancelled != true else { return [] }
-        return sortCandidates(collector.elements)
+        return sortCandidates(collected.withLock { $0 })
     }
 
     /// Scans TCC-gated `~/Documents/GitHub` independently so a pending folder prompt never stalls Stage 1.
-    nonisolated static func scanDocumentsGitHub(
+    static func scanDocumentsGitHub(
         environment: CleanEnvironment,
         cancelToken: CleanCancellationToken? = nil
     ) -> [CleanCandidate] {
@@ -425,7 +428,7 @@ nonisolated enum CleanRuleEngine {
     }
 
     /// Scans TCC-gated `~/Downloads` installers independently so a pending folder prompt never stalls Stage 1.
-    nonisolated static func scanDownloadsInstallers(
+    static func scanDownloadsInstallers(
         environment: CleanEnvironment,
         cancelToken: CleanCancellationToken? = nil
     ) -> [CleanCandidate] {
@@ -435,7 +438,7 @@ nonisolated enum CleanRuleEngine {
         return sortCandidates(items)
     }
 
-    nonisolated static func sortCandidates(_ candidates: [CleanCandidate]) -> [CleanCandidate] {
+    static func sortCandidates(_ candidates: [CleanCandidate]) -> [CleanCandidate] {
         candidates.sorted { lhs, rhs in
             if lhs.sizeBytes != rhs.sizeBytes {
                 return lhs.sizeBytes > rhs.sizeBytes
@@ -446,7 +449,7 @@ nonisolated enum CleanRuleEngine {
 
     /// Re-verifies right before trashing that the candidate still exists, is not a symlink or inside a symlinked ancestor
     /// escaping allowlisted roots, is not inside an excluded path, and does not belong to a running application.
-    nonisolated static func canSafelyTrash(_ candidate: CleanCandidate, environment: CleanEnvironment) -> Bool {
+    static func canSafelyTrash(_ candidate: CleanCandidate, environment: CleanEnvironment) -> Bool {
         let fm = FileManager.default
         let targetURL = candidate.url.standardizedFileURL
         let targetPath = canonicalPath(targetURL)
@@ -454,13 +457,8 @@ nonisolated enum CleanRuleEngine {
 
         guard fm.fileExists(atPath: targetPath) else { return false }
         guard !isSymbolicLink(targetURL) else { return false }
-
-        for excluded in environment.excludedPaths {
-            let resolvedExcluded = canonicalResolvedPath(URL(fileURLWithPath: excluded))
-            if targetPath == excluded || targetPath.hasPrefix(excluded + "/")
-                || resolvedTargetPath == resolvedExcluded || resolvedTargetPath.hasPrefix(resolvedExcluded + "/") {
-                return false
-            }
+        guard !environment.isPathExcluded(lexical: targetPath, resolved: resolvedTargetPath) else {
+            return false
         }
 
         let allowedRoots = allowlistedRootURLs(for: candidate.category, home: environment.homeDirectory)
@@ -511,7 +509,7 @@ nonisolated enum CleanRuleEngine {
 
     // MARK: - Category 1: App Caches & Logs
 
-    nonisolated private static func scanAppCachesAndLogs(
+    private static func scanAppCachesAndLogs(
         environment: CleanEnvironment,
         cancelToken: CleanCancellationToken? = nil
     ) -> [CleanCandidate] {
@@ -527,8 +525,7 @@ nonisolated enum CleanRuleEngine {
         for root in scanRoots {
             guard cancelToken?.isCancelled != true else { return [] }
             guard isDirectory(root.url) else { continue }
-            for child in immediateChildren(of: root.url) {
-                guard !isSymbolicLink(child) else { continue }
+            for child in immediateChildren(of: root.url) where !isSymbolicLink(child) {
                 let rawName = child.lastPathComponent
                 let normalized = rawName.lowercased()
 
@@ -545,7 +542,7 @@ nonisolated enum CleanRuleEngine {
         }
 
         let items = workItems
-        let collector = LockedCollector<CleanCandidate>()
+        let collected = Mutex<[CleanCandidate]>([])
         DispatchQueue.concurrentPerform(iterations: items.count) { idx in
             guard cancelToken?.isCancelled != true else { return }
             let item = items[idx]
@@ -562,15 +559,50 @@ nonisolated enum CleanRuleEngine {
                 safetyTier: .safe,
                 lastModified: metrics.lastModified
             )
-            collector.append(candidate)
+            collected.withLock { $0.append(candidate) }
         }
 
-        return collector.elements
+        return collected.withLock { $0 }
     }
 
     // MARK: - Category 2: Dev Tools, Xcode & Package Caches
 
-    nonisolated private static func scanDevAndPackageCaches(
+    private static func scanImmediateDevEntries(
+        relPath: String,
+        safetyTier: CleanSafetyTier,
+        environment: CleanEnvironment,
+        cancelToken: CleanCancellationToken?,
+        makeTitles: (_ childName: String) -> (title: String, localizedTitle: BilingualTitle?)
+    ) -> [CleanCandidate]? {
+        guard cancelToken?.isCancelled != true else { return nil }
+        let rootURL = environment.homeDirectory.appending(path: relPath, directoryHint: .isDirectory)
+        guard isDirectory(rootURL) else { return [] }
+
+        var found: [CleanCandidate] = []
+        for child in immediateChildren(of: rootURL) where !isSymbolicLink(child) {
+            guard cancelToken?.isCancelled != true else { return nil }
+            let metrics = directoryMetrics(at: child, cancelToken: cancelToken)
+            guard cancelToken?.isCancelled != true else { return nil }
+            guard metrics.bytes >= environment.minimumCacheEntryBytes else { continue }
+            let name = child.lastPathComponent
+            let titles = makeTitles(name)
+            found.append(
+                CleanCandidate(
+                    url: child,
+                    category: .devCaches,
+                    title: titles.title,
+                    localizedTitle: titles.localizedTitle,
+                    subtitle: "~/\(relPath)/\(name)",
+                    sizeBytes: metrics.bytes,
+                    safetyTier: safetyTier,
+                    lastModified: metrics.lastModified
+                )
+            )
+        }
+        return found
+    }
+
+    private static func scanDevAndPackageCaches(
         environment: CleanEnvironment,
         cancelToken: CleanCancellationToken? = nil
     ) -> [CleanCandidate] {
@@ -579,56 +611,31 @@ nonisolated enum CleanRuleEngine {
 
         // 2A. Xcode & Simulator
         if !environment.isXcodeRunning {
-            let derivedData = home.appending(path: "Library/Developer/Xcode/DerivedData", directoryHint: .isDirectory)
-            if isDirectory(derivedData) {
-                for child in immediateChildren(of: derivedData) where !isSymbolicLink(child) {
-                    guard cancelToken?.isCancelled != true else { return [] }
-                    let metrics = directoryMetrics(at: child, cancelToken: cancelToken)
-                    guard cancelToken?.isCancelled != true else { return [] }
-                    guard metrics.bytes >= environment.minimumCacheEntryBytes else { continue }
-                    let name = child.lastPathComponent
+            guard let derived = scanImmediateDevEntries(
+                relPath: "Library/Developer/Xcode/DerivedData",
+                safetyTier: .safe,
+                environment: environment,
+                cancelToken: cancelToken,
+                makeTitles: { name in
                     let projectTitle = name.split(separator: "-", maxSplits: 1).first.map(String.init) ?? name
-                    candidates.append(
-                        CleanCandidate(
-                            url: child,
-                            category: .devCaches,
-                            title: "DerivedData · \(projectTitle)",
-                            subtitle: "~/Library/Developer/Xcode/DerivedData/\(name)",
-                            sizeBytes: metrics.bytes,
-                            safetyTier: .safe,
-                            lastModified: metrics.lastModified
-                        )
-                    )
+                    return ("DerivedData · \(projectTitle)", nil)
                 }
-            }
+            ) else { return [] }
+            candidates.append(contentsOf: derived)
         }
 
         if !environment.isXcodeRunning && !environment.isSimulatorRunning {
-            let simCaches = home.appending(path: "Library/Developer/CoreSimulator/Caches", directoryHint: .isDirectory)
-            if isDirectory(simCaches) {
-                for child in immediateChildren(of: simCaches) where !isSymbolicLink(child) {
-                    guard cancelToken?.isCancelled != true else { return [] }
-                    let metrics = directoryMetrics(at: child, cancelToken: cancelToken)
-                    guard cancelToken?.isCancelled != true else { return [] }
-                    guard metrics.bytes >= environment.minimumCacheEntryBytes else { continue }
-                    let name = child.lastPathComponent
-                    candidates.append(
-                        CleanCandidate(
-                            url: child,
-                            category: .devCaches,
-                            title: "Simulator Cache · \(name)",
-                            localizedTitle: BilingualTitle(
-                                zh: "模拟器缓存 · \(name)",
-                                en: "Simulator Cache · \(name)"
-                            ),
-                            subtitle: "~/Library/Developer/CoreSimulator/Caches/\(name)",
-                            sizeBytes: metrics.bytes,
-                            safetyTier: .safe,
-                            lastModified: metrics.lastModified
-                        )
-                    )
+            guard let sim = scanImmediateDevEntries(
+                relPath: "Library/Developer/CoreSimulator/Caches",
+                safetyTier: .safe,
+                environment: environment,
+                cancelToken: cancelToken,
+                makeTitles: { name in
+                    let en = "Simulator Cache · \(name)"
+                    return (en, BilingualTitle(zh: "模拟器缓存 · \(name)", en: en))
                 }
-            }
+            ) else { return [] }
+            candidates.append(contentsOf: sim)
         }
 
         let xcodeCheckFirstRoots: [(relPath: String, zhLabel: String, enLabel: String)] = [
@@ -639,31 +646,17 @@ nonisolated enum CleanRuleEngine {
         ]
 
         for spec in xcodeCheckFirstRoots {
-            guard cancelToken?.isCancelled != true else { return [] }
-            let rootURL = home.appending(path: spec.relPath, directoryHint: .isDirectory)
-            guard isDirectory(rootURL) else { continue }
-            for child in immediateChildren(of: rootURL) where !isSymbolicLink(child) {
-                guard cancelToken?.isCancelled != true else { return [] }
-                let metrics = directoryMetrics(at: child, cancelToken: cancelToken)
-                guard cancelToken?.isCancelled != true else { return [] }
-                guard metrics.bytes >= environment.minimumCacheEntryBytes else { continue }
-                let name = child.lastPathComponent
-                candidates.append(
-                    CleanCandidate(
-                        url: child,
-                        category: .devCaches,
-                        title: "\(spec.enLabel) · \(name)",
-                        localizedTitle: BilingualTitle(
-                            zh: "\(spec.zhLabel) · \(name)",
-                            en: "\(spec.enLabel) · \(name)"
-                        ),
-                        subtitle: "~/\(spec.relPath)/\(name)",
-                        sizeBytes: metrics.bytes,
-                        safetyTier: .checkFirst,
-                        lastModified: metrics.lastModified
-                    )
-                )
-            }
+            guard let items = scanImmediateDevEntries(
+                relPath: spec.relPath,
+                safetyTier: .checkFirst,
+                environment: environment,
+                cancelToken: cancelToken,
+                makeTitles: { name in
+                    let en = "\(spec.enLabel) · \(name)"
+                    return (en, BilingualTitle(zh: "\(spec.zhLabel) · \(name)", en: en))
+                }
+            ) else { return [] }
+            candidates.append(contentsOf: items)
         }
 
         // 2B. Package Managers, Build Toolchains & Local AI Caches
@@ -723,7 +716,7 @@ nonisolated enum CleanRuleEngine {
 
     // MARK: - Category 3: Stale Project Build Artifacts
 
-    nonisolated private static func scanStaleProjectArtifacts(
+    private static func scanStaleProjectArtifacts(
         workspaceRelPaths: [String],
         environment: CleanEnvironment,
         cancelToken: CleanCancellationToken? = nil
@@ -752,7 +745,7 @@ nonisolated enum CleanRuleEngine {
         return candidates
     }
 
-    nonisolated private static func scanProjectWorkspace(
+    private static func scanProjectWorkspace(
         at workspaceRoot: URL,
         displayPrefix: String,
         staleCutoff: Date,
@@ -770,12 +763,8 @@ nonisolated enum CleanRuleEngine {
             guard depth <= 3, cancelToken?.isCancelled != true else { return }
             let stdPath = canonicalPath(dir)
             let resolvedPath = canonicalResolvedPath(dir)
-            for excluded in environment.excludedPaths {
-                let resolvedExcluded = canonicalResolvedPath(URL(fileURLWithPath: excluded))
-                if stdPath == excluded || stdPath.hasPrefix(excluded + "/")
-                    || resolvedPath == resolvedExcluded || resolvedPath.hasPrefix(resolvedExcluded + "/") {
-                    return
-                }
+            guard !environment.isPathExcluded(lexical: stdPath, resolved: resolvedPath) else {
+                return
             }
 
             let children = immediateChildren(of: dir, includeHidden: true)
@@ -817,13 +806,12 @@ nonisolated enum CleanRuleEngine {
                     }
                     guard metrics.bytes >= environment.minimumCacheEntryBytes else { continue }
                     let fullRelPath = relativeComponents.isEmpty ? dir.lastPathComponent : relativeComponents.joined(separator: "/")
-                    let compactLabel: String
-                    if relativeComponents.count >= 3,
+                    let compactLabel = if relativeComponents.count >= 3,
                        let first = relativeComponents.first,
                        let last = relativeComponents.last {
-                        compactLabel = "\(first)/\(last)"
+                        "\(first)/\(last)"
                     } else {
-                        compactLabel = fullRelPath
+                        fullRelPath
                     }
                     found.append(
                         CleanCandidate(
@@ -853,7 +841,7 @@ nonisolated enum CleanRuleEngine {
 
     // MARK: - Category 4: Orphaned App Leftovers & Leftover Installers
 
-    nonisolated private static func scanLibraryLeftovers(
+    private static func scanLibraryLeftovers(
         environment: CleanEnvironment,
         cancelToken: CleanCancellationToken? = nil
     ) -> [CleanCandidate] {
@@ -938,7 +926,7 @@ nonisolated enum CleanRuleEngine {
         return candidates
     }
 
-    nonisolated private static func scanDownloadsInstallersRaw(
+    private static func scanDownloadsInstallersRaw(
         environment: CleanEnvironment,
         cancelToken: CleanCancellationToken? = nil
     ) -> [CleanCandidate] {
@@ -981,18 +969,17 @@ nonisolated enum CleanRuleEngine {
 
     // MARK: - Helpers
 
-    nonisolated private static func allowlistedRootURLs(for category: CleanCategory, home: URL) -> [URL] {
-        let rels: [String]
-        switch category {
+    private static func allowlistedRootURLs(for category: CleanCategory, home: URL) -> [URL] {
+        let rels: [String] = switch category {
         case .appCaches:
-            rels = [
+            [
                 "Library/Caches",
                 "Library/Logs",
                 "Library/DiagnosticReports",
                 "Library/Application Support/CrashReporter"
             ]
         case .devCaches:
-            rels = [
+            [
                 "Library/Developer/Xcode/DerivedData",
                 "Library/Developer/CoreSimulator/Caches",
                 "Library/Developer/Xcode/iOS DeviceSupport",
@@ -1010,7 +997,7 @@ nonisolated enum CleanRuleEngine {
                 ".cache/huggingface"
             ]
         case .staleArtifacts:
-            rels = [
+            [
                 "Documents/GitHub",
                 "Developer",
                 "Projects",
@@ -1018,7 +1005,7 @@ nonisolated enum CleanRuleEngine {
                 "Work"
             ]
         case .leftoversAndInstallers:
-            rels = [
+            [
                 "Library/Saved Application State",
                 "Library/HTTPStorages",
                 "Library/Application Support",
@@ -1030,14 +1017,14 @@ nonisolated enum CleanRuleEngine {
         }
     }
 
-    nonisolated private static func looksLikeReverseDNSBundleID(_ lower: String) -> Bool {
+    private static func looksLikeReverseDNSBundleID(_ lower: String) -> Bool {
         let parts = lower.split(separator: ".")
         guard parts.count >= 3, let first = parts.first else { return false }
         let validTLDs: Set<Substring> = ["com", "org", "net", "io", "dev", "me", "app", "co", "ai", "cc"]
         return validTLDs.contains(first) && !lower.hasPrefix("com.apple.")
     }
 
-    nonisolated static func isInstalledAppBundleID(_ lower: String, environment: CleanEnvironment) -> Bool {
+    private static func isInstalledAppBundleID(_ lower: String, environment: CleanEnvironment) -> Bool {
         if environment.installedBundleIDs.contains(lower) {
             return true
         }
@@ -1054,7 +1041,7 @@ nonisolated enum CleanRuleEngine {
         return false
     }
 
-    nonisolated static func isProtectedOrRunningAppEntry(_ rawName: String, environment: CleanEnvironment) -> Bool {
+    private static func isProtectedOrRunningAppEntry(_ rawName: String, environment: CleanEnvironment) -> Bool {
         let lower = rawName.lowercased()
         if protectedCacheEntryNames.contains(lower) || lower.hasPrefix("com.apple.") {
             return true
@@ -1079,7 +1066,7 @@ nonisolated enum CleanRuleEngine {
         return false
     }
 
-    nonisolated private static func readableEntryTitle(from rawName: String, stripSuffix: String?) -> String {
+    private static func readableEntryTitle(from rawName: String, stripSuffix: String?) -> String {
         var cleaned = rawName
         if let suffix = stripSuffix, cleaned.lowercased().hasSuffix(suffix.lowercased()) {
             cleaned = String(cleaned.dropLast(suffix.count))
@@ -1090,7 +1077,7 @@ nonisolated enum CleanRuleEngine {
             let last = segments[segments.count - 1]
             let prev = segments[segments.count - 2]
             if genericTail.contains(last.lowercased()), prev.count >= 2 {
-                return "\( capitalizedProductName(prev) ) (\(cleaned))"
+                return "\(capitalizedProductName(prev)) (\(cleaned))"
             }
             if last.count >= 3 {
                 return capitalizedProductName(last)
@@ -1099,7 +1086,7 @@ nonisolated enum CleanRuleEngine {
         return cleaned
     }
 
-    nonisolated private static func capitalizedProductName(_ raw: String) -> String {
+    private static func capitalizedProductName(_ raw: String) -> String {
         guard let first = raw.first else { return raw }
         if raw.contains(where: { $0.isUppercase }) {
             return raw
@@ -1107,14 +1094,14 @@ nonisolated enum CleanRuleEngine {
         return String(first).uppercased() + raw.dropFirst()
     }
 
-    nonisolated private static func isRustOrMavenProject(_ projectDir: URL) -> Bool {
+    private static func isRustOrMavenProject(_ projectDir: URL) -> Bool {
         let fm = FileManager.default
         let cargo = projectDir.appending(path: "Cargo.toml").path(percentEncoded: false)
         let pom = projectDir.appending(path: "pom.xml").path(percentEncoded: false)
         return fm.fileExists(atPath: cargo) || fm.fileExists(atPath: pom)
     }
 
-    nonisolated private static func latestDate(_ lhs: Date?, _ rhs: Date?) -> Date? {
+    private static func latestDate(_ lhs: Date?, _ rhs: Date?) -> Date? {
         switch (lhs, rhs) {
         case let (a?, b?): max(a, b)
         case let (a?, nil): a
@@ -1123,7 +1110,7 @@ nonisolated enum CleanRuleEngine {
         }
     }
 
-    nonisolated private static func resolvedGitDirectory(in repoRoot: URL) -> URL {
+    private static func resolvedGitDirectory(in repoRoot: URL) -> URL {
         let dotGit = repoRoot.appending(path: ".git")
         var st = stat()
         if lstat(canonicalPath(dotGit), &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
@@ -1142,47 +1129,41 @@ nonisolated enum CleanRuleEngine {
         return dotGit
     }
 
-    nonisolated private static func latestRepositoryActivityDate(in repoRoot: URL, children: [URL]) -> Date? {
-        var latest = modificationDate(of: repoRoot)
+    private static func latestModificationDate(initial: Date?, urls: some Sequence<URL>) -> Date? {
+        var latest = initial
+        for url in urls {
+            if let date = modificationDate(of: url), date > (latest ?? .distantPast) {
+                latest = date
+            }
+        }
+        return latest
+    }
+
+    private static func latestRepositoryActivityDate(in repoRoot: URL, children: [URL]) -> Date? {
         let gitDir = resolvedGitDirectory(in: repoRoot)
-        for gitProbe in ["index", "HEAD", "FETCH_HEAD", "ORIG_HEAD", "logs/HEAD", "COMMIT_EDITMSG"] {
-            let url = gitDir.appending(path: gitProbe)
-            if let d = modificationDate(of: url), d > (latest ?? .distantPast) {
-                latest = d
-            }
+        let gitProbes = ["index", "HEAD", "FETCH_HEAD", "ORIG_HEAD", "logs/HEAD", "COMMIT_EDITMSG"]
+            .map { gitDir.appending(path: $0) }
+        let afterGit = latestModificationDate(initial: modificationDate(of: repoRoot), urls: gitProbes)
+        let childTargets = children.filter {
+            let name = $0.lastPathComponent
+            return name != ".git" && !projectArtifactNames.contains(name)
         }
-        for child in children {
-            let name = child.lastPathComponent
-            if name == ".git" || projectArtifactNames.contains(name) { continue }
-            if let d = modificationDate(of: child), d > (latest ?? .distantPast) {
-                latest = d
-            }
-        }
-        return latest
+        return latestModificationDate(initial: afterGit, urls: childTargets)
     }
 
-    nonisolated private static func latestProjectActivityDate(in projectDir: URL, artifactURL: URL) -> Date? {
-        var latest = modificationDate(of: projectDir)
+    private static func latestProjectActivityDate(in projectDir: URL, artifactURL: URL) -> Date? {
         let gitDir = resolvedGitDirectory(in: projectDir)
-        for gitProbe in ["index", "HEAD", "logs/HEAD"] {
-            let url = gitDir.appending(path: gitProbe)
-            if let gitDate = modificationDate(of: url), gitDate > (latest ?? .distantPast) {
-                latest = gitDate
-            }
-        }
-        if let artifactDate = modificationDate(of: artifactURL), artifactDate > (latest ?? .distantPast) {
-            latest = artifactDate
-        }
-        for child in immediateChildren(of: projectDir, includeHidden: false) {
-            guard child.standardizedFileURL != artifactURL.standardizedFileURL else { continue }
-            if let childDate = modificationDate(of: child), childDate > (latest ?? .distantPast) {
-                latest = childDate
-            }
-        }
-        return latest
+        let gitProbes = ["index", "HEAD", "logs/HEAD"].map { gitDir.appending(path: $0) }
+        let stdArtifact = artifactURL.standardizedFileURL
+        let siblingChildren = immediateChildren(of: projectDir, includeHidden: false)
+            .filter { $0.standardizedFileURL != stdArtifact }
+        return latestModificationDate(
+            initial: modificationDate(of: projectDir),
+            urls: gitProbes + [artifactURL] + siblingChildren
+        )
     }
 
-    nonisolated private static func immediateChildren(of directory: URL, includeHidden: Bool = false) -> [URL] {
+    private static func immediateChildren(of directory: URL, includeHidden: Bool = false) -> [URL] {
         var options: FileManager.DirectoryEnumerationOptions = [.skipsSubdirectoryDescendants, .skipsPackageDescendants]
         if !includeHidden {
             options.insert(.skipsHiddenFiles)
@@ -1195,14 +1176,14 @@ nonisolated enum CleanRuleEngine {
         )) ?? []
     }
 
-    nonisolated static func isSymbolicLink(_ url: URL) -> Bool {
+    static func isSymbolicLink(_ url: URL) -> Bool {
         guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]) else {
             return false
         }
         return values.isSymbolicLink == true
     }
 
-    nonisolated static func isDirectory(_ url: URL) -> Bool {
+    static func isDirectory(_ url: URL) -> Bool {
         guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
               values.isSymbolicLink != true else {
             return false
@@ -1210,14 +1191,14 @@ nonisolated enum CleanRuleEngine {
         return values.isDirectory == true
     }
 
-    nonisolated private static func modificationDate(of url: URL) -> Date? {
+    private static func modificationDate(of url: URL) -> Date? {
         try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
     /// Computes physical allocated bytes (with hard-link inode deduplication) without traversing into symbolic links.
     /// Uses POSIX `fts_open(FTS_PHYSICAL | FTS_NOCHDIR)` rather than `NSDirectoryEnumerator.skipDescendants()`,
     /// because calling `skipDescendants()` on a leaf symlink inside `node_modules/.bin` aborts enumeration of the parent directory.
-    nonisolated static func directoryMetrics(
+    static func directoryMetrics(
         at rootURL: URL,
         cancelToken: CleanCancellationToken? = nil
     ) -> (bytes: UInt64, lastModified: Date?) {

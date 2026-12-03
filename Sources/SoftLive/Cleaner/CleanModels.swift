@@ -80,7 +80,6 @@ struct InstalledAppTarget: Identifiable, Equatable, Sendable {
     let version: String
     let bundleSizeBytes: UInt64
     let residuals: [AppResidualItem]
-    let lastModified: Date?
 
     nonisolated init(
         bundleURL: URL,
@@ -88,8 +87,7 @@ struct InstalledAppTarget: Identifiable, Equatable, Sendable {
         displayName: String,
         version: String,
         bundleSizeBytes: UInt64,
-        residuals: [AppResidualItem],
-        lastModified: Date? = nil
+        residuals: [AppResidualItem]
     ) {
         let std = bundleURL.standardizedFileURL
         self.id = CleanRuleEngine.canonicalPath(std)
@@ -99,7 +97,6 @@ struct InstalledAppTarget: Identifiable, Equatable, Sendable {
         self.version = version
         self.bundleSizeBytes = bundleSizeBytes
         self.residuals = residuals
-        self.lastModified = lastModified
     }
 
     nonisolated var totalSizeBytes: UInt64 {
@@ -109,12 +106,6 @@ struct InstalledAppTarget: Identifiable, Equatable, Sendable {
     nonisolated var residualSizeBytes: UInt64 {
         residuals.reduce(0) { sum, item in
             item.kind == .appBundle ? sum : (sum &+ item.sizeBytes)
-        }
-    }
-
-    nonisolated var residualFileCount: Int {
-        residuals.reduce(0) { count, item in
-            item.kind == .appBundle ? count : (count + 1)
         }
     }
 }
@@ -176,19 +167,6 @@ enum CleanCategory: String, CaseIterable, Identifiable, Sendable {
             L10n.tr("残留", "Leftovers")
         }
     }
-
-    var subtitle: String {
-        switch self {
-        case .appCaches:
-            L10n.tr("应用缓存、日志、崩溃报告与更新包（跳过运行中应用）", "User caches, logs, crash reports & updaters (skips running apps)")
-        case .devCaches:
-            L10n.tr("Xcode、Simulator、Homebrew、npm / pnpm / Cargo / pip / AI 缓存", "Xcode, Simulator, Homebrew, npm / pnpm / Cargo / pip & AI caches")
-        case .staleArtifacts:
-            L10n.tr("闲置项目的 .build / node_modules / target / .next / dist", "Inactive project .build / node_modules / target / .next / dist")
-        case .leftoversAndInstallers:
-            L10n.tr("已卸载应用的孤立数据目录与下载区旧安装包（DMG / PKG / ZIP）", "Orphaned app leftovers & old Downloads installers")
-        }
-    }
 }
 
 /// Sort order for discovered cleanup candidates.
@@ -220,10 +198,6 @@ enum CleanStaleThreshold: Int, CaseIterable, Sendable {
         case .fourteenDays: L10n.tr("14 天", "14d")
         case .thirtyDays: L10n.tr("30 天", "30d")
         }
-    }
-
-    var timeInterval: TimeInterval {
-        TimeInterval(rawValue) * 86_400
     }
 }
 
@@ -306,10 +280,11 @@ struct DiskSpaceSummary: Equatable, Sendable {
 
 /// Result summary emitted after moving selected items to the Trash.
 struct CleanSummaryReport: Equatable, Sendable {
+    static let empty = CleanSummaryReport(trashedCount: 0, freedBytes: 0, skippedCount: 0)
+
     let trashedCount: Int
     let freedBytes: UInt64
     let skippedCount: Int
-    let completedAt: Date
 }
 
 extension CleanCandidate {

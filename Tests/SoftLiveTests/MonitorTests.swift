@@ -419,4 +419,19 @@ import Testing
         )
         #expect(immediate.topCPU == first.topCPU)
     }
+
+    @Test func processSamplerPathHelpersMatchNSStringEdgeCases() {
+        #expect(ProcessSampler.lastPathComponent(of: "") == "")
+        #expect(ProcessSampler.lastPathComponent(of: "/") == "/")
+        #expect(ProcessSampler.lastPathComponent(of: "///") == "/")
+        #expect(ProcessSampler.lastPathComponent(of: "node") == "node")
+        #expect(ProcessSampler.lastPathComponent(of: "/usr/bin/node/") == "node")
+        #expect(ProcessSampler.lastPathComponent(of: "next-server (v16.3.6)") == "next-server (v16.3.6)")
+
+        #expect(ProcessSampler.deletingPathExtension(of: "") == "")
+        #expect(ProcessSampler.deletingPathExtension(of: ".bashrc") == ".bashrc")
+        #expect(ProcessSampler.deletingPathExtension(of: "foo.") == "foo.")
+        #expect(ProcessSampler.deletingPathExtension(of: "foo.bar.js") == "foo.bar")
+        #expect(ProcessSampler.deletingPathExtension(of: "cli") == "cli")
+    }
 }

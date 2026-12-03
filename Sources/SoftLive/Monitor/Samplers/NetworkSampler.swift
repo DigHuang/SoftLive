@@ -1,5 +1,4 @@
 import Darwin
-import Foundation
 
 struct NetworkCounters: Equatable, Sendable {
     var receivedBytes: UInt64 = 0
@@ -43,8 +42,7 @@ final class NetworkSampler {
             previousInstant = now
             return (0, 0)
         }
-        let elapsed = prevInstant.duration(to: now)
-        let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18
+        let seconds = prevInstant.elapsedSeconds(to: now)
         guard seconds >= 0.25 else {
             return cachedRates
         }

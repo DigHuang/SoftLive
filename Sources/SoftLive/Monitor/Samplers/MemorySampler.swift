@@ -21,7 +21,10 @@ enum MemorySampler {
         let total = ProcessInfo.processInfo.physicalMemory
         guard total > 0 else { return (0, .normal, MemoryDetails()) }
         let pageSize = UInt64(getpagesize())
-        let used = usedBytes(stats: stats, pageSize: pageSize)
+        let appBytes = appMemoryBytes(stats: stats, pageSize: pageSize)
+        let wiredBytes = UInt64(stats.wire_count) * pageSize
+        let compressedBytes = UInt64(stats.compressor_page_count) * pageSize
+        let used = appBytes + wiredBytes + compressedBytes
         let usage = min(max(Double(used) / Double(total), 0), 1)
         let rawPressure = Sysctl.int("kern.memorystatus_vm_pressure_level")
         let pressure = MemoryPressureLevel(rawValue: rawPressure) ?? .normal
@@ -30,12 +33,6 @@ enum MemorySampler {
             return (usage, pressure, MemoryDetails(totalBytes: total, usedBytes: used, pressure: pressure))
         }
 
-        let appPages = stats.internal_page_count > stats.purgeable_count
-            ? UInt64(stats.internal_page_count - stats.purgeable_count)
-            : 0
-        let appBytes = appPages * pageSize
-        let wiredBytes = UInt64(stats.wire_count) * pageSize
-        let compressedBytes = UInt64(stats.compressor_page_count) * pageSize
         let freeBytes = total > used ? (total - used) : 0
 
         var swap = xsw_usage()
@@ -58,10 +55,14 @@ enum MemorySampler {
 
     /// Matches macOS Activity Monitor "Memory Used": App Memory + Wired + Compressed.
     static func usedBytes(stats: vm_statistics64, pageSize: UInt64) -> UInt64 {
+        appMemoryBytes(stats: stats, pageSize: pageSize)
+            + (UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * pageSize
+    }
+
+    private static func appMemoryBytes(stats: vm_statistics64, pageSize: UInt64) -> UInt64 {
         let appPages = stats.internal_page_count > stats.purgeable_count
             ? UInt64(stats.internal_page_count - stats.purgeable_count)
             : 0
-        let usedPages = appPages + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)
-        return usedPages * pageSize
+        return appPages * pageSize
     }
 }

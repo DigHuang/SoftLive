@@ -689,6 +689,18 @@ import Testing
         )
         #expect(CleanRuleEngine.canSafelyTrash(dmgCandidate, environment: env))
 
+        // 2b. Excluded paths (direct or ancestor) must block `canSafelyTrash`
+        let envWithExcluded = CleanEnvironment(
+            homeDirectory: tempHome,
+            runningBundleIDs: [],
+            runningProcessNames: [],
+            excludedPaths: [downloadsDir.path(percentEncoded: false)],
+            staleDays: 7,
+            minimumCacheEntryBytes: 1024,
+            minimumInstallerBytes: 1024
+        )
+        #expect(!CleanRuleEngine.canSafelyTrash(dmgCandidate, environment: envWithExcluded))
+
         // 3. Invalid .app bundles, SoftLive itself, and bundles inside ~/.Trash must be rejected
         let fakeFileApp = outsideDir.appending(path: "FakeFile.app")
         try Data(repeating: 0x11, count: 8192).write(to: fakeFileApp)
@@ -908,7 +920,34 @@ import Testing
         state.isOpen = true
         state.selectedSection = .cleaner
 
+        #expect(CleanCandidate.formatBytes(0) == "0 KB")
+        #expect(CleanCandidate.formatBytes(512 * 1024) == "512 KB")
+        #expect(CleanCandidate.formatBytes(UInt64(2.5 * 1_048_576)) == "2.5 MB")
+        #expect(CleanCandidate.formatBytes(12 * 1_048_576) == "12 MB")
+        #expect(CleanCandidate.formatBytes(2 * 1_073_741_824) == "2.0 GB")
+
+        let nowRef = Date(timeIntervalSince1970: 1_760_000_000)
+        let todayCandidate = CleanCandidate(
+            url: tempHome.appending(path: "Library/Caches/today", directoryHint: .isDirectory),
+            category: .appCaches,
+            title: "Today",
+            subtitle: "~/Library/Caches/today",
+            sizeBytes: 1024,
+            safetyTier: .safe,
+            lastModified: nowRef
+        )
+        let oldCandidate = CleanCandidate(
+            url: tempHome.appending(path: "Library/Caches/old", directoryHint: .isDirectory),
+            category: .appCaches,
+            title: "Old",
+            subtitle: "~/Library/Caches/old",
+            sizeBytes: 1024,
+            safetyTier: .safe,
+            lastModified: nowRef.addingTimeInterval(-10 * 86_400)
+        )
         preferences.language = .en
+        #expect(todayCandidate.formattedAge(now: nowRef) == "Today")
+        #expect(oldCandidate.formattedAge(now: nowRef) == "10d ago")
         #expect(CleanSafetyTier.checkFirst.badgeTitle == "Check First")
         #expect(CleanSortOrder.ageDesc.displayName == "Oldest")
         for size in [ControlCenterWindow.minWindowSize, ControlCenterWindow.defaultSize, NSSize(width: 900, height: 760)] {
@@ -925,6 +964,8 @@ import Testing
             }
         }
         preferences.language = .zhHans
+        #expect(todayCandidate.formattedAge(now: nowRef) == "今天")
+        #expect(oldCandidate.formattedAge(now: nowRef) == "10天前")
         #expect(CleanSafetyTier.checkFirst.badgeTitle == "需核对")
         #expect(CleanSortOrder.ageDesc.displayName == "最久未动")
         for size in [ControlCenterWindow.minWindowSize, ControlCenterWindow.defaultSize, NSSize(width: 900, height: 760)] {
