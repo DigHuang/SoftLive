@@ -99,21 +99,11 @@ enum StageEffects {
         scales.append(1.0)
         tilts.append(0.0)
 
-        let keyTimes = times.map { NSNumber(value: min(1, max(0, ($0 - nowTime) / remaining))) }
-
-        let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
-        scaleAnim.keyTimes = keyTimes
-        scaleAnim.values = scales.map { NSNumber(value: Double($0)) }
-        scaleAnim.duration = remaining
-
-        let tiltAnim = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-        tiltAnim.keyTimes = keyTimes
-        tiltAnim.values = tilts.map { NSNumber(value: Double($0)) }
-        tiltAnim.duration = remaining
-
-        let group = CAAnimationGroup()
-        group.animations = [scaleAnim, tiltAnim]
-        group.duration = remaining
+        let keyTimes = StageWordAnimation.normalizedKeyTimes(times, from: nowTime, duration: remaining)
+        let group = StageWordAnimation.animationGroup([
+            StageWordAnimation.keyframeAnimation(keyPath: "transform.scale", keyTimes: keyTimes, values: scales, duration: remaining),
+            StageWordAnimation.keyframeAnimation(keyPath: "transform.rotation.z", keyTimes: keyTimes, values: tilts, duration: remaining),
+        ], duration: remaining)
         parent.add(group, forKey: Self.cameraPulseKey)
     }
 
@@ -129,8 +119,7 @@ enum StageEffects {
         isPlaying: Bool,
         accent: NSColor
     ) {
-        let burstDuration = 0.52
-        let burstEnd = word.start + burstDuration
+        let burstEnd = word.start + 0.52
         guard isPlaying, burstEnd > nowTime else { return }
 
         let armH = max(wordSize.width, 72) * (isLast ? 1.65 : 1.25)
@@ -153,61 +142,26 @@ enum StageEffects {
         crossHalo.lineWidth = isLast ? 7.0 : 5.0
         crossHalo.lineCap = .round
 
-        let crossLayer = CAShapeLayer()
-        crossLayer.path = crossPath
-        crossLayer.position = center
-        crossLayer.strokeColor = NSColor.white.cgColor
-        crossLayer.lineWidth = isLast ? 2.6 : 1.8
-        crossLayer.lineCap = .round
-        crossLayer.opacity = 0
+        let crossLayer = makeBurstLayer(
+            path: crossPath,
+            position: center,
+            strokeColor: NSColor.white.cgColor,
+            lineWidth: isLast ? 2.6 : 1.8,
+            lineCap: .round
+        )
         crossLayer.addSublayer(crossHalo)
         parent.addSublayer(crossLayer)
 
-        var times: [TimeInterval] = [nowTime]
-        var scales: [CGFloat] = [0.1]
-        var ops: [Float] = [0]
-
-        if word.start > nowTime {
-            times.append(word.start)
-            scales.append(0.15)
-            ops.append(0)
-        }
-        let flashPeak = min(burstEnd, max(nowTime, word.start) + 0.06)
-        if flashPeak > (times.last ?? nowTime) {
-            times.append(flashPeak)
-            scales.append(1.15)
-            ops.append(1.0)
-        }
-        if burstEnd > (times.last ?? nowTime) {
-            times.append(burstEnd)
-            scales.append(1.65)
-            ops.append(0)
-        }
-
-        let endT = nowTime + remaining
-        if endT > (times.last ?? nowTime) {
-            times.append(endT)
-            scales.append(1.65)
-            ops.append(0)
-        }
-        guard times.count > 1 else { return }
-
-        let keyTimes = times.map { NSNumber(value: min(1, max(0, ($0 - nowTime) / remaining))) }
-
-        let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
-        scaleAnim.keyTimes = keyTimes
-        scaleAnim.values = scales.map { NSNumber(value: Double($0)) }
-        scaleAnim.duration = remaining
-
-        let opAnim = CAKeyframeAnimation(keyPath: "opacity")
-        opAnim.keyTimes = keyTimes
-        opAnim.values = ops.map { NSNumber(value: $0) }
-        opAnim.duration = remaining
-
-        let group = CAAnimationGroup()
-        group.animations = [scaleAnim, opAnim]
-        group.duration = remaining
-        crossLayer.add(group, forKey: StageWordAnimation.key)
+        addScaleOpacityBurst(
+            to: crossLayer,
+            wordStart: word.start,
+            peakTime: min(burstEnd, max(nowTime, word.start) + 0.06),
+            endTime: burstEnd,
+            nowTime: nowTime,
+            remaining: remaining,
+            scales: (0.1, 0.15, 1.15, 1.65),
+            opacities: (0, 0, 1.0, 0)
+        )
     }
 
     /// Expanding concentric shockwave ring (`ringOrnament` from Folia `hanabi`).
@@ -222,71 +176,34 @@ enum StageEffects {
         isPlaying: Bool,
         accent: NSColor
     ) {
-        let ringDuration = 0.68
-        let ringEnd = word.start + ringDuration
+        let ringEnd = word.start + 0.68
         guard isPlaying, ringEnd > nowTime else { return }
 
         let baseR = max(wordSize.width, wordSize.height) * (isLast ? 0.85 : 0.62)
         let ringPath = CGMutablePath()
         ringPath.addEllipse(in: CGRect(x: -baseR, y: -baseR, width: baseR * 2, height: baseR * 2))
 
-        let ringLayer = CAShapeLayer()
-        ringLayer.path = ringPath
-        ringLayer.position = center
-        ringLayer.fillColor = nil
-        ringLayer.strokeColor = accent.blended(withFraction: 0.35, of: .white)?.cgColor ?? accent.cgColor
-        ringLayer.lineWidth = isLast ? 2.4 : 1.6
+        let ringLayer = makeBurstLayer(
+            path: ringPath,
+            position: center,
+            strokeColor: accent.blended(withFraction: 0.35, of: .white)?.cgColor ?? accent.cgColor,
+            lineWidth: isLast ? 2.4 : 1.6
+        )
         if !isLast {
             ringLayer.lineDashPattern = [10, 6]
         }
-        ringLayer.opacity = 0
         parent.addSublayer(ringLayer)
 
-        var times: [TimeInterval] = [nowTime]
-        var scales: [CGFloat] = [0.2]
-        var ops: [Float] = [0]
-
-        if word.start > nowTime {
-            times.append(word.start)
-            scales.append(0.25)
-            ops.append(0)
-        }
-        let mid = min(ringEnd, max(nowTime, word.start) + 0.10)
-        if mid > (times.last ?? nowTime) {
-            times.append(mid)
-            scales.append(0.85)
-            ops.append(0.92)
-        }
-        if ringEnd > (times.last ?? nowTime) {
-            times.append(ringEnd)
-            scales.append(isLast ? 2.25 : 1.75)
-            ops.append(0)
-        }
-
-        let endT = nowTime + remaining
-        if endT > (times.last ?? nowTime) {
-            times.append(endT)
-            scales.append(isLast ? 2.25 : 1.75)
-            ops.append(0)
-        }
-        guard times.count > 1 else { return }
-
-        let keyTimes = times.map { NSNumber(value: min(1, max(0, ($0 - nowTime) / remaining))) }
-
-        let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
-        scaleAnim.keyTimes = keyTimes
-        scaleAnim.values = scales.map { NSNumber(value: Double($0)) }
-        scaleAnim.duration = remaining
-
-        let opAnim = CAKeyframeAnimation(keyPath: "opacity")
-        opAnim.keyTimes = keyTimes
-        opAnim.values = ops.map { NSNumber(value: $0) }
-        opAnim.duration = remaining
-
-        let group = CAAnimationGroup()
-        group.animations = [scaleAnim, opAnim]
-        group.duration = remaining
-        ringLayer.add(group, forKey: StageWordAnimation.key)
+        addScaleOpacityBurst(
+            to: ringLayer,
+            wordStart: word.start,
+            peakTime: min(ringEnd, max(nowTime, word.start) + 0.10),
+            endTime: ringEnd,
+            nowTime: nowTime,
+            remaining: remaining,
+            scales: (0.2, 0.25, 0.85, isLast ? 2.25 : 1.75),
+            opacities: (0, 0, 0.92, 0)
+        )
     }
 
     /// Geometric PV ornaments (`◇` diamond frame, `⌜⌟` corner brackets, or diagonal slash) for `.inkTrace`.
@@ -302,8 +219,7 @@ enum StageEffects {
         isPlaying: Bool,
         accent: NSColor
     ) {
-        let dur = 0.62
-        let end = word.start + dur
+        let end = word.start + 0.62
         guard isPlaying, end > nowTime else { return }
 
         let path = CGMutablePath()
@@ -337,70 +253,25 @@ enum StageEffects {
             path.addLine(to: CGPoint(x: sx, y: sy))
         }
 
-        let layer = CAShapeLayer()
-        layer.path = path
-        layer.position = center
-        layer.fillColor = nil
-        layer.strokeColor = (isLast ? NSColor.white : accent).cgColor
-        layer.lineWidth = isLast ? 2.2 : 1.6
-        layer.opacity = 0
+        let layer = makeBurstLayer(
+            path: path,
+            position: center,
+            strokeColor: (isLast ? NSColor.white : accent).cgColor,
+            lineWidth: isLast ? 2.2 : 1.6
+        )
         parent.addSublayer(layer)
 
-        var times: [TimeInterval] = [nowTime]
-        var scales: [CGFloat] = [0.4]
-        var rots: [CGFloat] = [-0.35]
-        var ops: [Float] = [0]
-
-        if word.start > nowTime {
-            times.append(word.start)
-            scales.append(0.45)
-            rots.append(-0.35)
-            ops.append(0)
-        }
-        let peak = min(end, max(nowTime, word.start) + 0.09)
-        if peak > (times.last ?? nowTime) {
-            times.append(peak)
-            scales.append(1.08)
-            rots.append(0.0)
-            ops.append(0.90)
-        }
-        if end > (times.last ?? nowTime) {
-            times.append(end)
-            scales.append(1.42)
-            rots.append(0.22)
-            ops.append(0)
-        }
-
-        let endT = nowTime + remaining
-        if endT > (times.last ?? nowTime) {
-            times.append(endT)
-            scales.append(1.42)
-            rots.append(0.22)
-            ops.append(0)
-        }
-        guard times.count > 1 else { return }
-
-        let keyTimes = times.map { NSNumber(value: min(1, max(0, ($0 - nowTime) / remaining))) }
-
-        let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
-        scaleAnim.keyTimes = keyTimes
-        scaleAnim.values = scales.map { NSNumber(value: Double($0)) }
-        scaleAnim.duration = remaining
-
-        let rotAnim = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-        rotAnim.keyTimes = keyTimes
-        rotAnim.values = rots.map { NSNumber(value: Double($0)) }
-        rotAnim.duration = remaining
-
-        let opAnim = CAKeyframeAnimation(keyPath: "opacity")
-        opAnim.keyTimes = keyTimes
-        opAnim.values = ops.map { NSNumber(value: $0) }
-        opAnim.duration = remaining
-
-        let group = CAAnimationGroup()
-        group.animations = [scaleAnim, rotAnim, opAnim]
-        group.duration = remaining
-        layer.add(group, forKey: StageWordAnimation.key)
+        addScaleOpacityBurst(
+            to: layer,
+            wordStart: word.start,
+            peakTime: min(end, max(nowTime, word.start) + 0.09),
+            endTime: end,
+            nowTime: nowTime,
+            remaining: remaining,
+            scales: (0.4, 0.45, 1.08, 1.42),
+            opacities: (0, 0, 0.90, 0),
+            rotations: (-0.35, -0.35, 0.0, 0.22)
+        )
     }
 
     static func addSparksIfNeeded(
@@ -434,13 +305,13 @@ enum StageEffects {
             sparkPath.addLine(to: CGPoint(x: center.x + dx * outer, y: center.y + dy * outer))
         }
 
-        let sparkLayer = CAShapeLayer()
-        sparkLayer.path = sparkPath
-        sparkLayer.strokeColor = accent.blended(withFraction: 0.5, of: .white)?.cgColor ?? accent.cgColor
-        sparkLayer.fillColor = nil
-        sparkLayer.lineWidth = isLast ? 2.4 : 1.7
-        sparkLayer.lineCap = .round
-        sparkLayer.opacity = 0
+        let sparkLayer = makeBurstLayer(
+            path: sparkPath,
+            position: .zero,
+            strokeColor: accent.blended(withFraction: 0.5, of: .white)?.cgColor ?? accent.cgColor,
+            lineWidth: isLast ? 2.4 : 1.7,
+            lineCap: .round
+        )
         parent.addSublayer(sparkLayer)
 
         var times: [TimeInterval] = [nowTime]
@@ -477,26 +348,86 @@ enum StageEffects {
         }
         guard times.count > 1 else { return }
 
-        let keyTimes = times.map { NSNumber(value: min(1, max(0, ($0 - nowTime) / remaining))) }
-
-        let endAnim = CAKeyframeAnimation(keyPath: "strokeEnd")
-        endAnim.keyTimes = keyTimes
-        endAnim.values = headVals.map { NSNumber(value: Double($0)) }
-        endAnim.duration = remaining
-
-        let startAnim = CAKeyframeAnimation(keyPath: "strokeStart")
-        startAnim.keyTimes = keyTimes
-        startAnim.values = tailVals.map { NSNumber(value: Double($0)) }
-        startAnim.duration = remaining
-
-        let opAnim = CAKeyframeAnimation(keyPath: "opacity")
-        opAnim.keyTimes = keyTimes
-        opAnim.values = opVals.map { NSNumber(value: $0) }
-        opAnim.duration = remaining
-
-        let group = CAAnimationGroup()
-        group.animations = [endAnim, startAnim, opAnim]
-        group.duration = remaining
+        let keyTimes = StageWordAnimation.normalizedKeyTimes(times, from: nowTime, duration: remaining)
+        let group = StageWordAnimation.animationGroup([
+            StageWordAnimation.keyframeAnimation(keyPath: "strokeEnd", keyTimes: keyTimes, values: headVals, duration: remaining),
+            StageWordAnimation.keyframeAnimation(keyPath: "strokeStart", keyTimes: keyTimes, values: tailVals, duration: remaining),
+            StageWordAnimation.keyframeAnimation(keyPath: "opacity", keyTimes: keyTimes, values: opVals, duration: remaining),
+        ], duration: remaining)
         sparkLayer.add(group, forKey: StageWordAnimation.key)
+    }
+
+    private static func makeBurstLayer(
+        path: CGPath,
+        position: CGPoint,
+        strokeColor: CGColor,
+        lineWidth: CGFloat,
+        lineCap: CAShapeLayerLineCap = .butt
+    ) -> CAShapeLayer {
+        let layer = CAShapeLayer()
+        layer.path = path
+        layer.position = position
+        layer.fillColor = nil
+        layer.strokeColor = strokeColor
+        layer.lineWidth = lineWidth
+        layer.lineCap = lineCap
+        layer.opacity = 0
+        return layer
+    }
+
+    private static func addScaleOpacityBurst(
+        to layer: CALayer,
+        wordStart: TimeInterval,
+        peakTime: TimeInterval,
+        endTime: TimeInterval,
+        nowTime: TimeInterval,
+        remaining: TimeInterval,
+        scales: (initial: CGFloat, wait: CGFloat, peak: CGFloat, end: CGFloat),
+        opacities: (initial: Float, wait: Float, peak: Float, end: Float),
+        rotations: (initial: CGFloat, wait: CGFloat, peak: CGFloat, end: CGFloat)? = nil
+    ) {
+        var times: [TimeInterval] = [nowTime]
+        var scaleVals: [CGFloat] = [scales.initial]
+        var opVals: [Float] = [opacities.initial]
+        var rotVals: [CGFloat] = rotations.map { [$0.initial] } ?? []
+
+        if wordStart > nowTime {
+            times.append(wordStart)
+            scaleVals.append(scales.wait)
+            opVals.append(opacities.wait)
+            if let rotations { rotVals.append(rotations.wait) }
+        }
+        if peakTime > (times.last ?? nowTime) {
+            times.append(peakTime)
+            scaleVals.append(scales.peak)
+            opVals.append(opacities.peak)
+            if let rotations { rotVals.append(rotations.peak) }
+        }
+        if endTime > (times.last ?? nowTime) {
+            times.append(endTime)
+            scaleVals.append(scales.end)
+            opVals.append(opacities.end)
+            if let rotations { rotVals.append(rotations.end) }
+        }
+        let endT = nowTime + remaining
+        if endT > (times.last ?? nowTime) {
+            times.append(endT)
+            scaleVals.append(scales.end)
+            opVals.append(opacities.end)
+            if let rotations { rotVals.append(rotations.end) }
+        }
+        guard times.count > 1 else { return }
+
+        let keyTimes = StageWordAnimation.normalizedKeyTimes(times, from: nowTime, duration: remaining)
+        var animations: [CAAnimation] = [
+            StageWordAnimation.keyframeAnimation(keyPath: "transform.scale", keyTimes: keyTimes, values: scaleVals, duration: remaining),
+            StageWordAnimation.keyframeAnimation(keyPath: "opacity", keyTimes: keyTimes, values: opVals, duration: remaining),
+        ]
+        if rotations != nil {
+            animations.append(
+                StageWordAnimation.keyframeAnimation(keyPath: "transform.rotation.z", keyTimes: keyTimes, values: rotVals, duration: remaining)
+            )
+        }
+        layer.add(StageWordAnimation.animationGroup(animations, duration: remaining), forKey: StageWordAnimation.key)
     }
 }

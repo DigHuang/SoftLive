@@ -168,7 +168,6 @@ final class AppleMusicSource: PlayerSource {
             id: id,
             title: title,
             artist: current.value(forKey: "artist") as? String ?? "",
-            album: current.value(forKey: "album") as? String ?? "",
             duration: current.value(forKey: "duration") as? Double ?? 0,
             source: .appleMusic
         )

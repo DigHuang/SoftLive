@@ -32,11 +32,6 @@ struct SystemMetrics: Equatable, Sendable {
         return min(max(celsius / 100.0, 0), 1)
     }
 
-    static func formatPercentage(_ fraction: Double) -> String {
-        let clamped = min(max(fraction, 0), 1)
-        return "\(Int((clamped * 100).rounded()))%"
-    }
-
     static func formatTemperature(_ celsius: Double?) -> String {
         guard let celsius else { return "--°" }
         return "\(Int(celsius.rounded()))°"
@@ -50,18 +45,6 @@ struct SystemMetrics: Equatable, Sendable {
     static func formatWatts(_ watts: Double?) -> String {
         guard let watts, watts >= 0 else { return "-- W" }
         return String(format: "%.1f W", watts)
-    }
-
-    static func formatBytes(_ bytes: UInt64) -> String {
-        let gb = Double(bytes) / 1_073_741_824
-        if gb >= 1.0 {
-            return String(format: "%.1f GB", gb)
-        }
-        let mb = Double(bytes) / 1_048_576
-        if mb >= 1.0 {
-            return String(format: "%.0f MB", mb)
-        }
-        return "0 MB"
     }
 
     static func formatCompactBytes(_ bytes: UInt64) -> String {

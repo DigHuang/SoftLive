@@ -1,5 +1,3 @@
-import Foundation
-
 /// NetEase Cloud Music lyric provider: catalog search and lyrics
 /// (word-synced YRC when available, else line-synced LRC, plus the Chinese translation).
 enum NetEaseAPI {

@@ -33,8 +33,13 @@ final class OverlayPanel: NSPanel {
         hasShadow = false
         hidesOnDeactivate = false
 
-        let host = OverlayHostingView(rootView: content)
-        host.sizingOptions = []
+        let host = FirstMouseHostingView(
+            rootView: content,
+            sizingOptions: [],
+            isWindowMovableByDrag: true,
+            stripsCommandModifier: true,
+            forwardsRightClickMenu: true
+        )
         host.menu = menu
         contentView = host
 
@@ -80,7 +85,7 @@ final class OverlayPanel: NSPanel {
                 }
                 if lastTopHeight != topHeight {
                     lastTopHeight = topHeight
-                    (contentView as? OverlayHitTesting)?.activeTopHeight = topHeight
+                    (contentView as? any FirstMouseHitTesting)?.activeTopHeight = topHeight
                 }
                 if lastVisible != isVisible {
                     lastVisible = isVisible
@@ -126,74 +131,5 @@ extension NSWindow {
         let clampedX = min(max(sizedFrame.minX, screen.minX), max(screen.minX, screen.maxX - clampedWidth))
         let clampedY = min(max(sizedFrame.minY, screen.minY), max(screen.minY, screen.maxY - clampedHeight))
         return NSRect(x: clampedX, y: clampedY, width: clampedWidth, height: clampedHeight)
-    }
-}
-
-extension NSWindow.Level {
-    /// Just above the Finder's desktop icons and below every app window: where desktop widgets live.
-    static let desktopWidget = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-}
-
-private protocol OverlayHitTesting: AnyObject {
-    var activeTopHeight: CGFloat? { get set }
-}
-
-/// Routes first-click interaction to SwiftUI controls, drags the window on mouse-drag,
-/// and forwards right-clicks to `menu`.
-private final class OverlayHostingView<Content: View>: NSHostingView<Content>, OverlayHitTesting {
-    var activeTopHeight: CGFloat?
-    private var mouseDownPoint: NSPoint?
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        if let activeTopHeight {
-            let local = convert(point, from: superview)
-            let fromTop = isFlipped ? local.y : bounds.height - local.y
-            if fromTop > activeTopHeight { return nil }
-        }
-        return super.hitTest(point)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        mouseDownPoint = event.locationInWindow
-        super.mouseDown(with: Self.strippingCommand(event))
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let clean = Self.strippingCommand(event)
-        if let start = mouseDownPoint,
-           hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 4 {
-            mouseDownPoint = nil
-            window?.performDrag(with: clean)
-            return
-        }
-        super.mouseDragged(with: clean)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        mouseDownPoint = nil
-        super.mouseUp(with: Self.strippingCommand(event))
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard let menu else { return super.rightMouseDown(with: event) }
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
-    }
-
-    /// Strips the Command (⌘) modifier so clicking buttons while holding ⌘ behaves like a normal click.
-    private static func strippingCommand(_ event: NSEvent) -> NSEvent {
-        guard event.modifierFlags.contains(.command) else { return event }
-        return NSEvent.mouseEvent(
-            with: event.type,
-            location: event.locationInWindow,
-            modifierFlags: event.modifierFlags.subtracting(.command),
-            timestamp: event.timestamp,
-            windowNumber: event.windowNumber,
-            context: nil,
-            eventNumber: event.eventNumber,
-            clickCount: event.clickCount,
-            pressure: event.pressure
-        ) ?? event
     }
 }

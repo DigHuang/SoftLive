@@ -4,7 +4,7 @@ import SwiftUI
 /// Floating always-on-top pinned screenshot window with scroll-to-zoom, Option+scroll opacity, and context menu.
 final class ShotPinnedWindow: NSPanel {
     private let document: ShotDocument
-    private weak var controller: ShotController?
+    private weak let controller: ShotController?
     private var zoomScale: CGFloat = 1.0
     private var pinnedOpacity: CGFloat = 1.0
     private var baseLogicalSize: NSSize
@@ -18,10 +18,7 @@ final class ShotPinnedWindow: NSPanel {
 
         let rawSize = document.logicalSize
         self.lastDocumentLogicalSize = rawSize
-        let mouse = NSEvent.mouseLocation
-        let activeScreen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })?.visibleFrame
-            ?? NSScreen.main?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let activeScreen = NSScreen.shotActiveVisibleFrame
         self.baseLogicalSize = Self.fittedBaseSize(for: rawSize, in: activeScreen)
         self.canvasView = ShotPinnedCanvasView(document: document)
 
@@ -32,16 +29,14 @@ final class ShotPinnedWindow: NSPanel {
             defer: false
         )
 
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
+        configureShotFloatingPanel(
+            level: .floating,
+            collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary],
+            hasShadow: true
+        )
         // Window dragging is triggered explicitly from non-text `mouseDragged` via `performDrag(with:)`
         // so dragging across VisionKit Live Text selects text cleanly instead of moving the window.
         isMovableByWindowBackground = false
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
 
         canvasView.owner = self
         canvasView.frame = NSRect(origin: .zero, size: baseLogicalSize)
@@ -194,6 +189,11 @@ final class ShotPinnedWindow: NSPanel {
 }
 
 private final class ShotPinnedCanvasView: NSView {
+    private static let badgeTextAttributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
+        .foregroundColor: NSColor.white,
+    ]
+
     weak var owner: ShotPinnedWindow?
     let liveTextOverlay = ShotLiveTextOverlay()
 
@@ -201,7 +201,7 @@ private final class ShotPinnedCanvasView: NSView {
     private var renderedImage: NSImage
     private var trackingArea: NSTrackingArea?
     private var pendingWindowDragEvent: NSEvent?
-    private var controlsHost: ShotFirstMouseHostingView<ShotPinnedControlsBar>?
+    private var controlsHost: FirstMouseHostingView<ShotPinnedControlsBar>?
     private var isHovered = false {
         didSet {
             if isHovered != oldValue {
@@ -234,7 +234,7 @@ private final class ShotPinnedCanvasView: NSView {
             onEdit: { [weak self] in self?.owner?.openEditor() },
             onClose: { [weak self] in self?.owner?.closePin() }
         )
-        let host = ShotFirstMouseHostingView(rootView: controlsView, sizingOptions: [.intrinsicContentSize])
+        let host = FirstMouseHostingView(rootView: controlsView, sizingOptions: [.intrinsicContentSize])
         host.isHidden = true
         addSubview(host)
         self.controlsHost = host
@@ -318,42 +318,42 @@ private final class ShotPinnedCanvasView: NSView {
     override func mouseUp(with event: NSEvent) { pendingWindowDragEvent = nil }
 
     override func rightMouseDown(with event: NSEvent) {
-        let menu = NSMenu()
-        menu.addItem(makeMenuItem(L10n.tr("复制图片", "Copy Image")) { [weak self] in self?.owner?.copyImage() })
-        menu.addItem(makeMenuItem(L10n.tr("保存图片", "Save Image")) { [weak self] in self?.owner?.saveImage() })
-        if liveTextOverlay.hasRecognizedText {
-            menu.addItem(makeMenuItem(L10n.tr("复制全部文字", "Copy All Text")) { [weak self] in _ = self?.liveTextOverlay.copyAll() })
-        }
-        menu.addItem(makeMenuItem(L10n.tr("标注与美化套壳…", "Annotate & Beautify…")) { [weak self] in self?.owner?.openEditor() })
-        menu.addItem(.separator())
-        menu.addItem(makeMenuItem(L10n.tr("还原 100% 大小", "Reset Zoom (100%)")) { [weak self] in self?.owner?.setZoom(1.0) })
-
         let currentOpacity = owner?.currentOpacityPercent ?? 100
-        let opacityMenu = NSMenu()
-        for value in [100, 80, 60, 40] {
-            opacityMenu.addItem(makeMenuItem("\(value)%", isSelected: currentOpacity == value) { [weak self] in
-                self?.owner?.setPinnedOpacity(CGFloat(value) / 100.0)
-            })
+        var entries: [FrostMenuEntry] = [
+            .item(title: L10n.tr("复制图片", "Copy Image")) { [weak self] in self?.owner?.copyImage() },
+            .item(title: L10n.tr("保存图片", "Save Image")) { [weak self] in self?.owner?.saveImage() },
+        ]
+        if liveTextOverlay.hasRecognizedText {
+            entries.append(
+                .item(title: L10n.tr("复制全部文字", "Copy All Text")) { [weak self] in
+                    _ = self?.liveTextOverlay.copyAll()
+                }
+            )
         }
-        let opacityParent = NSMenuItem(title: L10n.tr("透明度", "Opacity"), action: nil, keyEquivalent: "")
-        opacityParent.submenu = opacityMenu
-        menu.addItem(opacityParent)
+        entries.append(contentsOf: [
+            .item(title: L10n.tr("标注与美化套壳…", "Annotate & Beautify…")) { [weak self] in
+                self?.owner?.openEditor()
+            },
+            .separator,
+            .item(title: L10n.tr("还原 100% 大小", "Reset Zoom (100%)")) { [weak self] in
+                self?.owner?.setZoom(1.0)
+            },
+            .submenu(
+                title: L10n.tr("透明度", "Opacity"),
+                entries: [100, 80, 60, 40].map { value in
+                    .item(title: "\(value)%", isSelected: currentOpacity == value) { [weak self] in
+                        self?.owner?.setPinnedOpacity(CGFloat(value) / 100.0)
+                    }
+                }
+            ),
+            .separator,
+            .item(title: L10n.tr("关闭贴图", "Close Pin")) { [weak self] in
+                self?.owner?.closePin()
+            },
+        ])
 
-        menu.addItem(.separator())
-        menu.addItem(makeMenuItem(L10n.tr("关闭贴图", "Close Pin")) { [weak self] in self?.owner?.closePin() })
+        let menu = FrostDropdownLayout.buildMenu(entries: entries, font: nil)
         NSMenu.popUpContextMenu(menu, with: event, for: self)
-    }
-
-    private func makeMenuItem(_ title: String, isSelected: Bool = false, action: @escaping () -> Void) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: #selector(performMenuAction(_:)), keyEquivalent: "")
-        item.target = self
-        item.state = isSelected ? .on : .off
-        item.representedObject = FrostMenuActionBox(handler: action)
-        return item
-    }
-
-    @objc private func performMenuAction(_ sender: NSMenuItem) {
-        (sender.representedObject as? FrostMenuActionBox)?.handler()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -371,27 +371,21 @@ private final class ShotPinnedCanvasView: NSView {
         path.stroke()
 
         if let badgeText {
-            drawBadge(badgeText)
+            drawBadge(badgeText, in: ctx)
         }
     }
 
-    private func drawBadge(_ text: String) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
-            .foregroundColor: NSColor.white,
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
-        let pillRect = NSRect(
-            x: round(bounds.midX - (size.width + 18) / 2),
-            y: 12,
-            width: ceil(size.width) + 18,
-            height: 24
-        )
-        ShotSharedPalette.darkFrostPillNSColor.setFill()
-        NSBezierPath(roundedRect: pillRect, xRadius: 12, yRadius: 12).fill()
-        (text as NSString).draw(
-            at: NSPoint(x: pillRect.minX + 9, y: pillRect.minY + round((pillRect.height - size.height) / 2)),
-            withAttributes: attrs
+    private func drawBadge(_ text: String, in ctx: CGContext) {
+        ShotOverlayDrawing.drawPill(
+            text,
+            attributes: Self.badgeTextAttributes,
+            origin: { size in CGPoint(x: bounds.midX - size.width / 2, y: 12) },
+            horizontalPadding: 9,
+            height: 24,
+            cornerRadius: 12,
+            hasBorder: false,
+            in: bounds,
+            context: ctx
         )
     }
 }
@@ -402,20 +396,31 @@ private struct ShotPinnedControlsBar: View {
     let onEdit: () -> Void
     let onClose: () -> Void
 
-    @State private var hoveredSymbol: String?
+    @State private var hoveredID: String?
 
     var body: some View {
         HStack(spacing: 4) {
             pillButton(
-                "doc.on.doc",
+                id: "copy",
+                symbol: "doc.on.doc",
                 help: liveText.hasSelection
                     ? L10n.tr("复制选中文字", "Copy Selected Text")
                     : L10n.tr("复制", "Copy"),
                 isActive: liveText.hasSelection,
                 action: onCopy
             )
-            pillButton("square.and.pencil", help: L10n.tr("标注与美化套壳", "Annotate & Beautify"), action: onEdit)
-            pillButton("xmark", help: L10n.tr("关闭", "Close"), action: onClose)
+            pillButton(
+                id: "edit",
+                symbol: "square.and.pencil",
+                help: L10n.tr("标注与美化套壳", "Annotate & Beautify"),
+                action: onEdit
+            )
+            pillButton(
+                id: "close",
+                symbol: "xmark",
+                help: L10n.tr("关闭", "Close"),
+                action: onClose
+            )
         }
         .padding(4)
         .background(ShotSharedPalette.darkFrostPillSurface, in: Capsule())
@@ -425,31 +430,23 @@ private struct ShotPinnedControlsBar: View {
     }
 
     private func pillButton(
-        _ symbol: String,
+        id: String,
+        symbol: String,
         help: String,
         isActive: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        let isHovered = hoveredSymbol == symbol
-        return ShotSymbolIcon(symbol, baseSize: 12.0)
-            .foregroundStyle(isActive || isHovered ? Color.white : Color.white.opacity(0.92))
-            .frame(width: 24, height: 24)
-            .background {
-                if isActive {
-                    Circle().fill(SoftLiveTheme.accent)
-                } else if isHovered {
-                    Circle().fill(Color.white.opacity(0.14))
-                }
-            }
-            .contentShape(Circle())
-            .onHover { hovering in
-                if hovering {
-                    hoveredSymbol = symbol
-                } else if hoveredSymbol == symbol {
-                    hoveredSymbol = nil
-                }
-            }
-            .onTapGesture(perform: action)
-            .help(help)
+        ShotDarkFrostIconButton(
+            id: id,
+            hoveredID: $hoveredID,
+            symbol: symbol,
+            symbolSize: 12.0,
+            diameter: 24,
+            idleOpacity: 0.92,
+            brightenOnHover: true,
+            tone: isActive ? .prominent : .standard(hoverOpacity: 0.14),
+            help: help,
+            action: action
+        )
     }
 }

@@ -9,6 +9,7 @@ enum FrostMenuEntry {
         isEnabled: Bool = true,
         action: () -> Void
     )
+    case submenu(title: String, entries: [FrostMenuEntry])
     case separator
 }
 
@@ -21,6 +22,14 @@ enum FrostDropdownIndicator {
     case picker
     case menu
     case none
+
+    fileprivate var symbolName: String? {
+        switch self {
+        case .picker: "chevron.up.chevron.down"
+        case .menu: "chevron.down"
+        case .none: nil
+        }
+    }
 }
 
 enum FrostDropdownChrome {
@@ -29,7 +38,7 @@ enum FrostDropdownChrome {
     case iconSquare(size: CGFloat)
     case borderless(height: CGFloat)
 
-    var height: CGFloat {
+    fileprivate var height: CGFloat {
         switch self {
         case .controlCenter: 28
         case .toolbar(let height), .borderless(let height): height
@@ -37,14 +46,14 @@ enum FrostDropdownChrome {
         }
     }
 
-    var fixedWidth: CGFloat? {
+    fileprivate var fixedWidth: CGFloat? {
         switch self {
         case .iconSquare(let size): size
         case .controlCenter, .toolbar, .borderless: nil
         }
     }
 
-    var horizontalPadding: CGFloat {
+    fileprivate var horizontalPadding: CGFloat {
         switch self {
         case .controlCenter: 10
         case .toolbar: 9
@@ -53,21 +62,21 @@ enum FrostDropdownChrome {
         }
     }
 
-    var cornerRadius: CGFloat {
+    fileprivate var cornerRadius: CGFloat {
         switch self {
         case .controlCenter: 7
         case .toolbar, .iconSquare, .borderless: 6.5
         }
     }
 
-    var hasBorder: Bool {
+    fileprivate var hasBorder: Bool {
         switch self {
         case .controlCenter, .toolbar, .iconSquare: true
         case .borderless: false
         }
     }
 
-    var spacing: CGFloat {
+    fileprivate var spacing: CGFloat {
         switch self {
         case .controlCenter: 6
         case .toolbar, .borderless: 5
@@ -75,7 +84,7 @@ enum FrostDropdownChrome {
         }
     }
 
-    var indicatorPointSize: CGFloat {
+    fileprivate var indicatorPointSize: CGFloat {
         switch self {
         case .controlCenter: 9.5
         case .toolbar, .iconSquare, .borderless: 8.5
@@ -85,7 +94,7 @@ enum FrostDropdownChrome {
 
 enum FrostDropdownLayout {
     static let defaultVerticalGap: CGFloat = 6
-    static let menuItemIconSize = NSSize(width: 16, height: 16)
+    private static let menuItemIconSize = NSSize(width: 16, height: 16)
 
     /// Computes the flipped trigger-view origin so the popup `NSMenu` opens cleanly below the pill.
     static func menuOrigin(
@@ -104,7 +113,7 @@ enum FrostDropdownLayout {
         return NSPoint(x: x, y: bounds.height + verticalGap)
     }
 
-    static func resizedMenuIcon(_ image: NSImage) -> NSImage {
+    private static func resizedMenuIcon(_ image: NSImage) -> NSImage {
         let copy = image.copy() as? NSImage ?? image
         copy.size = menuItemIconSize
         return copy
@@ -112,32 +121,46 @@ enum FrostDropdownLayout {
 
     static func buildMenu(
         entries: [FrostMenuEntry],
-        minimumWidth: CGFloat,
-        target: AnyObject?,
-        action: Selector
+        minimumWidth: CGFloat = 0,
+        font: NSFont? = NSFont.menuFont(ofSize: 13),
+        customAction: (target: AnyObject, action: Selector)? = nil
     ) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.font = NSFont.menuFont(ofSize: 13)
+        if let font {
+            menu.font = font
+        }
         menu.minimumWidth = minimumWidth
 
         for entry in entries {
             switch entry {
             case .separator:
                 menu.addItem(.separator())
+            case let .submenu(title, childEntries):
+                let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                parent.submenu = buildMenu(
+                    entries: childEntries,
+                    minimumWidth: 0,
+                    font: font,
+                    customAction: customAction
+                )
+                menu.addItem(parent)
             case let .item(title, image, isSelected, isEnabled, handler):
+                let box = FrostMenuActionBox(handler: handler)
+                let resolvedTarget: AnyObject? = isEnabled ? (customAction?.target ?? box) : nil
+                let resolvedAction: Selector? = isEnabled ? (customAction?.action ?? #selector(FrostMenuActionBox.invoke(_:))) : nil
                 let item = NSMenuItem(
                     title: title,
-                    action: isEnabled ? action : nil,
+                    action: resolvedAction,
                     keyEquivalent: ""
                 )
-                item.target = isEnabled ? target : nil
+                item.target = resolvedTarget
                 item.isEnabled = isEnabled
                 item.state = isSelected ? .on : .off
                 if let image {
                     item.image = resizedMenuIcon(image)
                 }
-                item.representedObject = FrostMenuActionBox(handler: handler)
+                item.representedObject = box
                 menu.addItem(item)
             }
         }
@@ -151,18 +174,71 @@ final class FrostMenuActionBox: NSObject {
     init(handler: @escaping () -> Void) {
         self.handler = handler
     }
+
+    @objc func invoke(_ sender: NSMenuItem) {
+        handler()
+    }
+}
+
+/// Standardized `.controlCenter` `FrostDropdown` picker backed by a binding over `Hashable` options.
+struct FrostPicker<Option: Hashable>: View {
+    let title: String
+    let options: [Option]
+    @Binding var selection: Option
+    var alignment: FrostDropdownAlignment = .trailing
+    var fontSize: CGFloat = 12.5
+    let label: (Option) -> String
+    var icon: ((Option) -> NSImage?)? = nil
+
+    var body: some View {
+        let current = selection
+        let currentLabel = label(current)
+        let currentIcon = icon?(current)
+        let entries: [FrostMenuEntry] = options.map { option in
+            .item(
+                title: label(option),
+                image: icon?(option),
+                isSelected: option == current
+            ) {
+                selection = option
+            }
+        }
+
+        return FrostDropdown(
+            entries: entries,
+            chrome: .controlCenter,
+            alignment: alignment,
+            indicator: .picker,
+            accessibilityLabel: title,
+            accessibilityValue: currentLabel
+        ) {
+            HStack(spacing: 6) {
+                if let currentIcon {
+                    Image(nsImage: currentIcon)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 15, height: 15)
+                }
+                Text(currentLabel)
+                    .font(.system(size: fontSize, weight: .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+        }
+    }
 }
 
 /// Compact Frost pill trigger backed by a native AppKit `NSMenu` anchored strictly below its frame.
 struct FrostDropdown<Label: View>: View {
-    let entries: [FrostMenuEntry]
-    let chrome: FrostDropdownChrome
-    let alignment: FrostDropdownAlignment
-    let indicator: FrostDropdownIndicator
-    let accessibilityLabelText: String?
-    let accessibilityValueText: String?
-    let toolTipText: String?
-    @ViewBuilder let label: () -> Label
+    private let entries: [FrostMenuEntry]
+    private let chrome: FrostDropdownChrome
+    private let alignment: FrostDropdownAlignment
+    private let indicator: FrostDropdownIndicator
+    private let accessibilityLabelText: String?
+    private let accessibilityValueText: String?
+    private let toolTipText: String?
+    @ViewBuilder private let label: () -> Label
 
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
@@ -243,17 +319,10 @@ struct FrostDropdown<Label: View>: View {
 
     @ViewBuilder
     private var indicatorView: some View {
-        switch indicator {
-        case .picker:
-            Image(systemName: "chevron.up.chevron.down")
+        if let symbolName = indicator.symbolName {
+            Image(systemName: symbolName)
                 .font(.system(size: chrome.indicatorPointSize, weight: .semibold))
                 .foregroundStyle(.secondary)
-        case .menu:
-            Image(systemName: "chevron.down")
-                .font(.system(size: chrome.indicatorPointSize, weight: .semibold))
-                .foregroundStyle(.secondary)
-        case .none:
-            EmptyView()
         }
     }
 }
@@ -379,9 +448,7 @@ final class DropdownTriggerNSView: NSView {
         onMenuOpenChange?(true)
         let menu = FrostDropdownLayout.buildMenu(
             entries: entries,
-            minimumWidth: bounds.width,
-            target: self,
-            action: #selector(performMenuAction(_:))
+            minimumWidth: bounds.width
         )
         let origin = FrostDropdownLayout.menuOrigin(
             bounds: bounds,
@@ -403,10 +470,5 @@ final class DropdownTriggerNSView: NSView {
         let hovering = bounds.contains(point)
         isHovering = hovering
         onHoverChange?(hovering)
-    }
-
-    @objc private func performMenuAction(_ sender: NSMenuItem) {
-        guard let box = sender.representedObject as? FrostMenuActionBox else { return }
-        box.handler()
     }
 }

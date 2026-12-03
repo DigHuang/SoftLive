@@ -137,7 +137,7 @@ nonisolated enum ShotRecordingState: Equatable, Sendable {
         return false
     }
 
-    func elapsed(at now: Date = Date()) -> TimeInterval {
+    func elapsed(at now: Date = .now) -> TimeInterval {
         switch self {
         case .idle, .preparing, .finalizing:
             return 0
@@ -156,7 +156,7 @@ nonisolated struct ShotRecordingOutput: Sendable {
     let scaleFactor: CGFloat
 }
 
-enum ShotRecordingError: LocalizedError {
+nonisolated enum ShotRecordingError: ShotLocalizedError {
     case permissionDenied
     case targetUnavailable
     case alreadyRecording
@@ -165,7 +165,7 @@ enum ShotRecordingError: LocalizedError {
     case noFramesCaptured
     case exportFailed(String)
 
-    private var messages: (zh: String, en: String) {
+    var bilingualMessages: (zh: String, en: String) {
         switch self {
         case .permissionDenied:
             ("需要「屏幕录制」权限才能录屏", "Screen Recording permission is required to record.")
@@ -182,18 +182,6 @@ enum ShotRecordingError: LocalizedError {
         case .exportFailed(let detail):
             ("导出失败：\(detail)", "Export failed: \(detail)")
         }
-    }
-
-    @MainActor var localizedMessage: String {
-        let pair = messages
-        return L10n.tr(pair.zh, pair.en)
-    }
-
-    var errorDescription: String? {
-        if Thread.isMainThread {
-            return MainActor.assumeIsolated { localizedMessage }
-        }
-        return messages.en
     }
 }
 
@@ -223,7 +211,7 @@ final class ShotRecordingDocument: Identifiable {
 
     init(
         id: UUID = UUID(),
-        createdAt: Date = Date(),
+        createdAt: Date = .now,
         sourceVideoURL: URL,
         exportedURL: URL? = nil,
         format: ShotRecordingFormat,

@@ -1,10 +1,10 @@
 import AppKit
-import Darwin
 import Foundation
+import Synchronization
 
 /// Pre-indexed directory entries under `~/Library` so matching dozens of installed `.app` bundles
 /// performs only a single pass of directory listings.
-nonisolated struct UserLibraryIndex: Sendable {
+private nonisolated struct UserLibraryIndex: Sendable {
     struct Entry: Sendable {
         let url: URL
         let name: String
@@ -80,26 +80,26 @@ nonisolated enum AppUninstallEngine {
         guard cancelToken?.isCancelled != true else { return [] }
         let stdHome = homeDirectory.standardizedFileURL
         let appDirs = applicationDirectories ?? [
-            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            URL(filePath: "/Applications", directoryHint: .isDirectory),
             stdHome.appending(path: "Applications", directoryHint: .isDirectory)
         ]
 
-        let bundleURLs = discoverAppBundles(in: appDirs, cancelToken: cancelToken)
+        let bundleURLs = CleanRuleEngine.discoverAppBundles(in: appDirs, cancelToken: cancelToken)
         guard !bundleURLs.isEmpty, cancelToken?.isCancelled != true else { return [] }
 
         let libraryIndex = UserLibraryIndex(homeDirectory: stdHome)
-        let collector = LockedCollector<InstalledAppTarget>()
+        let collected = Mutex<[InstalledAppTarget]>([])
 
         DispatchQueue.concurrentPerform(iterations: bundleURLs.count) { idx in
             guard cancelToken?.isCancelled != true else { return }
             let bundleURL = bundleURLs[idx]
             if let target = inspectApp(at: bundleURL, libraryIndex: libraryIndex, cancelToken: cancelToken) {
-                collector.append(target)
+                collected.withLock { $0.append(target) }
             }
         }
 
         guard cancelToken?.isCancelled != true else { return [] }
-        return collector.elements.sorted { lhs, rhs in
+        return collected.withLock { $0 }.sorted { lhs, rhs in
             if lhs.totalSizeBytes != rhs.totalSizeBytes {
                 return lhs.totalSizeBytes > rhs.totalSizeBytes
             }
@@ -117,7 +117,7 @@ nonisolated enum AppUninstallEngine {
         return inspectApp(at: appURL, libraryIndex: libraryIndex, cancelToken: cancelToken)
     }
 
-    static func inspectApp(
+    private static func inspectApp(
         at appURL: URL,
         libraryIndex: UserLibraryIndex,
         cancelToken: CleanCancellationToken? = nil
@@ -130,12 +130,12 @@ nonisolated enum AppUninstallEngine {
             return nil
         }
 
-        let resolvedPath = CleanRuleEngine.canonicalResolvedPath(stdURL)
+        let resolvedPath = PathUtilities.canonicalResolvedPath(stdURL)
         if isProtectedSystemOrTrashPath(resolvedPath, homeDirectory: libraryIndex.homeDirectory) {
             return nil
         }
 
-        if resolvedPath == CleanRuleEngine.canonicalResolvedPath(Bundle.main.bundleURL) {
+        if resolvedPath == PathUtilities.canonicalResolvedPath(Bundle.main.bundleURL) {
             return nil
         }
 
@@ -176,7 +176,7 @@ nonisolated enum AppUninstallEngine {
             url: stdURL,
             kind: .appBundle,
             title: stdURL.lastPathComponent,
-            subtitle: compactDisplayPath(stdURL, homeDirectory: libraryIndex.homeDirectory),
+            subtitle: PathUtilities.abbreviatedPath(stdURL, homeDirectory: libraryIndex.homeDirectory),
             sizeBytes: bundleMetrics.bytes,
             safetyTier: .safe
         )
@@ -199,8 +199,7 @@ nonisolated enum AppUninstallEngine {
             displayName: displayName,
             version: version,
             bundleSizeBytes: bundleMetrics.bytes,
-            residuals: allResiduals,
-            lastModified: bundleMetrics.lastModified
+            residuals: allResiduals
         )
     }
 
@@ -213,8 +212,8 @@ nonisolated enum AppUninstallEngine {
         allowRunning: Bool = false
     ) -> Bool {
         let fm = FileManager.default
-        let targetPath = CleanRuleEngine.canonicalPath(item.url)
-        let resolvedTargetPath = CleanRuleEngine.canonicalResolvedPath(item.url)
+        let targetPath = PathUtilities.canonicalPath(item.url)
+        let resolvedTargetPath = PathUtilities.canonicalResolvedPath(item.url)
         guard fm.fileExists(atPath: targetPath),
               !CleanRuleEngine.isSymbolicLink(item.url) else {
             return false
@@ -229,7 +228,7 @@ nonisolated enum AppUninstallEngine {
         if isProtectedBundleID(lowerID) {
             return false
         }
-        if resolvedTargetPath == CleanRuleEngine.canonicalResolvedPath(Bundle.main.bundleURL) {
+        if resolvedTargetPath == PathUtilities.canonicalResolvedPath(Bundle.main.bundleURL) {
             return false
         }
 
@@ -238,7 +237,7 @@ nonisolated enum AppUninstallEngine {
         }
 
         if item.kind == .appBundle {
-            let resolvedAppBundlePath = CleanRuleEngine.canonicalResolvedPath(app.bundleURL)
+            let resolvedAppBundlePath = PathUtilities.canonicalResolvedPath(app.bundleURL)
             guard resolvedTargetPath == resolvedAppBundlePath && resolvedTargetPath.lowercased().hasSuffix(".app") else {
                 return false
             }
@@ -285,7 +284,7 @@ nonisolated enum AppUninstallEngine {
             || path == "/sbin" || path.hasPrefix("/sbin/") {
             return true
         }
-        let trashPath = CleanRuleEngine.canonicalResolvedPath(
+        let trashPath = PathUtilities.canonicalResolvedPath(
             homeDirectory.appending(path: ".Trash", directoryHint: .isDirectory)
         )
         return path == trashPath || path.hasPrefix(trashPath + "/")
@@ -311,7 +310,7 @@ nonisolated enum AppUninstallEngine {
             tier: CleanSafetyTier
         ) {
             guard cancelToken?.isCancelled != true else { return }
-            let path = CleanRuleEngine.canonicalPath(entry.url)
+            let path = PathUtilities.canonicalPath(entry.url)
             guard seenPaths.insert(path).inserted else { return }
             let metrics = CleanRuleEngine.directoryMetrics(at: entry.url, cancelToken: cancelToken)
             guard cancelToken?.isCancelled != true, metrics.bytes > 0 else { return }
@@ -320,97 +319,69 @@ nonisolated enum AppUninstallEngine {
                     url: entry.url,
                     kind: kind,
                     title: entry.name,
-                    subtitle: compactDisplayPath(entry.url, homeDirectory: libraryIndex.homeDirectory),
+                    subtitle: PathUtilities.abbreviatedPath(entry.url, homeDirectory: libraryIndex.homeDirectory),
                     sizeBytes: metrics.bytes,
                     safetyTier: tier
                 )
             )
         }
 
-        // 1. Application Support
-        for entry in libraryIndex.appSupport {
-            guard cancelToken?.isCancelled != true else { return [] }
-            if matchesBundleIDOrName(entry.lowerName, bundleID: bundleID, nameKeys: nameKeys) {
-                addEntry(entry, kind: .appSupport, tier: .safe)
+        func collect(
+            _ entries: [UserLibraryIndex.Entry],
+            kind: AppResidualKind,
+            tier: CleanSafetyTier = .safe,
+            matching predicate: (String) -> Bool
+        ) -> Bool {
+            for entry in entries {
+                guard cancelToken?.isCancelled != true else { return false }
+                if predicate(entry.lowerName) {
+                    addEntry(entry, kind: kind, tier: tier)
+                }
             }
+            return true
         }
 
-        // 2. Caches
-        for entry in libraryIndex.caches {
-            guard cancelToken?.isCancelled != true else { return [] }
-            if matchesBundleIDOrName(entry.lowerName, bundleID: bundleID, nameKeys: nameKeys) {
-                addEntry(entry, kind: .caches, tier: .safe)
-            }
-        }
-
+        // 1. Application Support & 2. Caches
+        guard collect(libraryIndex.appSupport, kind: .appSupport, matching: {
+            matchesBundleIDOrName($0, bundleID: bundleID, nameKeys: nameKeys)
+        }),
+        collect(libraryIndex.caches, kind: .caches, matching: {
+            matchesBundleIDOrName($0, bundleID: bundleID, nameKeys: nameKeys)
+        }),
         // 3. Sandbox Containers
-        for entry in libraryIndex.containers {
-            guard cancelToken?.isCancelled != true else { return [] }
-            if matchesBundleIDPrefix(entry.lowerName, bundleID: bundleID) {
-                addEntry(entry, kind: .containers, tier: .safe)
-            }
-        }
-
+        collect(libraryIndex.containers, kind: .containers, matching: {
+            matchesBundleIDPrefix($0, bundleID: bundleID)
+        }),
         // 4. Preferences & ByHost Preferences
-        for entry in libraryIndex.preferences where entry.lowerName.hasSuffix(".plist") {
-            guard cancelToken?.isCancelled != true else { return [] }
-            let stem = String(entry.lowerName.dropLast(".plist".count))
-            if matchesBundleIDPrefix(stem, bundleID: bundleID) {
-                addEntry(entry, kind: .preferences, tier: .safe)
-            }
-        }
-        for entry in libraryIndex.byHostPreferences where entry.lowerName.hasSuffix(".plist") {
-            guard cancelToken?.isCancelled != true else { return [] }
-            if entry.lowerName.hasPrefix(bundleID + ".") {
-                addEntry(entry, kind: .preferences, tier: .safe)
-            }
-        }
-
+        collect(libraryIndex.preferences, kind: .preferences, matching: {
+            $0.hasSuffix(".plist") && matchesBundleIDPrefix(String($0.dropLast(".plist".count)), bundleID: bundleID)
+        }),
+        collect(libraryIndex.byHostPreferences, kind: .preferences, matching: {
+            $0.hasSuffix(".plist") && $0.hasPrefix(bundleID + ".")
+        }),
         // 5. Saved Application State, HTTPStorages, WebKit
-        for entry in libraryIndex.savedStates where entry.lowerName.hasSuffix(".savedstate") {
-            guard cancelToken?.isCancelled != true else { return [] }
-            let stem = String(entry.lowerName.dropLast(".savedstate".count))
-            if matchesBundleIDPrefix(stem, bundleID: bundleID) {
-                addEntry(entry, kind: .stateAndWeb, tier: .safe)
-            }
-        }
-        for entry in libraryIndex.httpStorages {
-            guard cancelToken?.isCancelled != true else { return [] }
-            let stem = entry.lowerName.hasSuffix(".binarycookies")
-                ? String(entry.lowerName.dropLast(".binarycookies".count))
-                : entry.lowerName
-            if matchesBundleIDPrefix(stem, bundleID: bundleID) {
-                addEntry(entry, kind: .stateAndWeb, tier: .safe)
-            }
-        }
-        for entry in libraryIndex.webKit {
-            guard cancelToken?.isCancelled != true else { return [] }
-            if matchesBundleIDPrefix(entry.lowerName, bundleID: bundleID) {
-                addEntry(entry, kind: .stateAndWeb, tier: .safe)
-            }
-        }
-
+        collect(libraryIndex.savedStates, kind: .stateAndWeb, matching: {
+            $0.hasSuffix(".savedstate") && matchesBundleIDPrefix(String($0.dropLast(".savedstate".count)), bundleID: bundleID)
+        }),
+        collect(libraryIndex.httpStorages, kind: .stateAndWeb, matching: {
+            let stem = $0.hasSuffix(".binarycookies") ? String($0.dropLast(".binarycookies".count)) : $0
+            return matchesBundleIDPrefix(stem, bundleID: bundleID)
+        }),
+        collect(libraryIndex.webKit, kind: .stateAndWeb, matching: {
+            matchesBundleIDPrefix($0, bundleID: bundleID)
+        }),
         // 6. Logs
-        for entry in libraryIndex.logs {
-            guard cancelToken?.isCancelled != true else { return [] }
-            if matchesBundleIDOrName(entry.lowerName, bundleID: bundleID, nameKeys: nameKeys) {
-                addEntry(entry, kind: .logs, tier: .safe)
-            }
-        }
-
+        collect(libraryIndex.logs, kind: .logs, matching: {
+            matchesBundleIDOrName($0, bundleID: bundleID, nameKeys: nameKeys)
+        }),
         // 7. Group Containers & LaunchAgents (`.checkFirst` so shared vendor containers require manual review)
-        for entry in libraryIndex.groupContainers {
-            guard cancelToken?.isCancelled != true else { return [] }
-            if matchesBoundaryDelimitedBundleID(entry.lowerName, bundleID: bundleID) {
-                addEntry(entry, kind: .sharedAndAgents, tier: .checkFirst)
-            }
-        }
-        for entry in libraryIndex.launchAgents where entry.lowerName.hasSuffix(".plist") {
-            guard cancelToken?.isCancelled != true else { return [] }
-            let stem = String(entry.lowerName.dropLast(".plist".count))
-            if matchesBundleIDPrefix(stem, bundleID: bundleID) {
-                addEntry(entry, kind: .sharedAndAgents, tier: .checkFirst)
-            }
+        collect(libraryIndex.groupContainers, kind: .sharedAndAgents, tier: .checkFirst, matching: {
+            matchesBoundaryDelimitedBundleID($0, bundleID: bundleID)
+        }),
+        collect(libraryIndex.launchAgents, kind: .sharedAndAgents, tier: .checkFirst, matching: {
+            $0.hasSuffix(".plist") && matchesBundleIDPrefix(String($0.dropLast(".plist".count)), bundleID: bundleID)
+        }) else {
+            return []
         }
 
         return found.sorted { lhs, rhs in
@@ -494,60 +465,5 @@ nonisolated enum AppUninstallEngine {
             }
         }
         return keys
-    }
-
-    private static func discoverAppBundles(
-        in roots: [URL],
-        cancelToken: CleanCancellationToken? = nil
-    ) -> [URL] {
-        var urls: [URL] = []
-        var seen = Set<String>()
-        let fm = FileManager.default
-        let options: FileManager.DirectoryEnumerationOptions = [
-            .skipsHiddenFiles,
-            .skipsPackageDescendants,
-            .skipsSubdirectoryDescendants
-        ]
-
-        for root in roots {
-            guard cancelToken?.isCancelled != true else { return [] }
-            guard !CleanRuleEngine.isSymbolicLink(root),
-                  let items = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-                options: options
-            ) else { continue }
-
-            for item in items where !CleanRuleEngine.isSymbolicLink(item) {
-                guard cancelToken?.isCancelled != true else { return [] }
-                if item.pathExtension.lowercased() == "app" {
-                    let path = CleanRuleEngine.canonicalPath(item)
-                    if seen.insert(path).inserted {
-                        urls.append(item.standardizedFileURL)
-                    }
-                } else if let subItems = try? fm.contentsOfDirectory(
-                    at: item,
-                    includingPropertiesForKeys: [.isSymbolicLinkKey],
-                    options: options
-                ) {
-                    for sub in subItems where sub.pathExtension.lowercased() == "app" && !CleanRuleEngine.isSymbolicLink(sub) {
-                        let path = CleanRuleEngine.canonicalPath(sub)
-                        if seen.insert(path).inserted {
-                            urls.append(sub.standardizedFileURL)
-                        }
-                    }
-                }
-            }
-        }
-        return urls
-    }
-
-    private static func compactDisplayPath(_ url: URL, homeDirectory: URL) -> String {
-        let path = CleanRuleEngine.canonicalPath(url)
-        let homePath = CleanRuleEngine.canonicalPath(homeDirectory)
-        if path.hasPrefix(homePath + "/") {
-            return "~" + String(path.dropFirst(homePath.count))
-        }
-        return path
     }
 }

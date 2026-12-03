@@ -578,8 +578,16 @@ import Testing
         #expect(cleaner.selectedApp?.displayName == "Dropped Tool")
 
         cleaner.performSynchronousAppScan(homeDirectory: tempHome, applicationDirectories: [tempApps])
-        #expect(cleaner.installedApps.contains { $0.id == CleanRuleEngine.canonicalPath(droppedApp) })
+        #expect(cleaner.installedApps.contains { $0.id == PathUtilities.canonicalPath(droppedApp) })
         #expect(cleaner.selectedApp?.displayName == "Dropped Tool")
+
+        // Rejecting a non-`.app` drop while a prior `.app` inspection is in flight must clear `isInspectingDrop`.
+        cleaner.inspectDroppedAppURL(droppedApp, homeDirectory: tempHome)
+        #expect(cleaner.isInspectingDrop)
+        let invalidDrop = externalDir.appending(path: "readme.txt")
+        cleaner.inspectDroppedAppURL(invalidDrop, homeDirectory: tempHome)
+        #expect(!cleaner.isInspectingDrop)
+        #expect(cleaner.dropErrorMessage != nil)
     }
 
     @Test func skipsActiveMonorepoSubpackagesFreshArtifactsAndGitWorktreeActivity() throws {
@@ -688,6 +696,29 @@ import Testing
             safetyTier: .checkFirst
         )
         #expect(CleanRuleEngine.canSafelyTrash(dmgCandidate, environment: env))
+
+        // 2b. Excluded paths (direct, ancestor, or root `"/"`) must block `canSafelyTrash`
+        let envWithExcluded = CleanEnvironment(
+            homeDirectory: tempHome,
+            runningBundleIDs: [],
+            runningProcessNames: [],
+            excludedPaths: [downloadsDir.path(percentEncoded: false)],
+            staleDays: 7,
+            minimumCacheEntryBytes: 1024,
+            minimumInstallerBytes: 1024
+        )
+        #expect(!CleanRuleEngine.canSafelyTrash(dmgCandidate, environment: envWithExcluded))
+
+        let envExcludingRoot = CleanEnvironment(
+            homeDirectory: tempHome,
+            runningBundleIDs: [],
+            runningProcessNames: [],
+            excludedPaths: ["/"],
+            staleDays: 7,
+            minimumCacheEntryBytes: 1024,
+            minimumInstallerBytes: 1024
+        )
+        #expect(!CleanRuleEngine.canSafelyTrash(dmgCandidate, environment: envExcludingRoot))
 
         // 3. Invalid .app bundles, SoftLive itself, and bundles inside ~/.Trash must be rejected
         let fakeFileApp = outsideDir.appending(path: "FakeFile.app")
@@ -908,7 +939,34 @@ import Testing
         state.isOpen = true
         state.selectedSection = .cleaner
 
+        #expect(UnitFormatter.formatBytes(0, style: .fileSizes) == "0 KB")
+        #expect(UnitFormatter.formatBytes(512 * 1024, style: .fileSizes) == "512 KB")
+        #expect(UnitFormatter.formatBytes(UInt64(2.5 * 1_048_576), style: .fileSizes) == "2.5 MB")
+        #expect(UnitFormatter.formatBytes(12 * 1_048_576, style: .fileSizes) == "12 MB")
+        #expect(UnitFormatter.formatBytes(2 * 1_073_741_824, style: .fileSizes) == "2.0 GB")
+
+        let nowRef = Date(timeIntervalSince1970: 1_760_000_000)
+        let todayCandidate = CleanCandidate(
+            url: tempHome.appending(path: "Library/Caches/today", directoryHint: .isDirectory),
+            category: .appCaches,
+            title: "Today",
+            subtitle: "~/Library/Caches/today",
+            sizeBytes: 1024,
+            safetyTier: .safe,
+            lastModified: nowRef
+        )
+        let oldCandidate = CleanCandidate(
+            url: tempHome.appending(path: "Library/Caches/old", directoryHint: .isDirectory),
+            category: .appCaches,
+            title: "Old",
+            subtitle: "~/Library/Caches/old",
+            sizeBytes: 1024,
+            safetyTier: .safe,
+            lastModified: nowRef.addingTimeInterval(-10 * 86_400)
+        )
         preferences.language = .en
+        #expect(todayCandidate.formattedAge(now: nowRef) == "Today")
+        #expect(oldCandidate.formattedAge(now: nowRef) == "10d ago")
         #expect(CleanSafetyTier.checkFirst.badgeTitle == "Check First")
         #expect(CleanSortOrder.ageDesc.displayName == "Oldest")
         for size in [ControlCenterWindow.minWindowSize, ControlCenterWindow.defaultSize, NSSize(width: 900, height: 760)] {
@@ -925,6 +983,8 @@ import Testing
             }
         }
         preferences.language = .zhHans
+        #expect(todayCandidate.formattedAge(now: nowRef) == "今天")
+        #expect(oldCandidate.formattedAge(now: nowRef) == "10天前")
         #expect(CleanSafetyTier.checkFirst.badgeTitle == "需核对")
         #expect(CleanSortOrder.ageDesc.displayName == "最久未动")
         for size in [ControlCenterWindow.minWindowSize, ControlCenterWindow.defaultSize, NSSize(width: 900, height: 760)] {

@@ -61,7 +61,7 @@ struct AppResidualItem: Identifiable, Equatable, Sendable {
         safetyTier: CleanSafetyTier
     ) {
         let std = url.standardizedFileURL
-        self.id = CleanRuleEngine.canonicalPath(std)
+        self.id = PathUtilities.canonicalPath(std)
         self.url = std
         self.kind = kind
         self.title = title
@@ -80,7 +80,6 @@ struct InstalledAppTarget: Identifiable, Equatable, Sendable {
     let version: String
     let bundleSizeBytes: UInt64
     let residuals: [AppResidualItem]
-    let lastModified: Date?
 
     nonisolated init(
         bundleURL: URL,
@@ -88,18 +87,16 @@ struct InstalledAppTarget: Identifiable, Equatable, Sendable {
         displayName: String,
         version: String,
         bundleSizeBytes: UInt64,
-        residuals: [AppResidualItem],
-        lastModified: Date? = nil
+        residuals: [AppResidualItem]
     ) {
         let std = bundleURL.standardizedFileURL
-        self.id = CleanRuleEngine.canonicalPath(std)
+        self.id = PathUtilities.canonicalPath(std)
         self.bundleURL = std
         self.bundleID = bundleID
         self.displayName = displayName
         self.version = version
         self.bundleSizeBytes = bundleSizeBytes
         self.residuals = residuals
-        self.lastModified = lastModified
     }
 
     nonisolated var totalSizeBytes: UInt64 {
@@ -109,12 +106,6 @@ struct InstalledAppTarget: Identifiable, Equatable, Sendable {
     nonisolated var residualSizeBytes: UInt64 {
         residuals.reduce(0) { sum, item in
             item.kind == .appBundle ? sum : (sum &+ item.sizeBytes)
-        }
-    }
-
-    nonisolated var residualFileCount: Int {
-        residuals.reduce(0) { count, item in
-            item.kind == .appBundle ? count : (count + 1)
         }
     }
 }
@@ -176,19 +167,6 @@ enum CleanCategory: String, CaseIterable, Identifiable, Sendable {
             L10n.tr("残留", "Leftovers")
         }
     }
-
-    var subtitle: String {
-        switch self {
-        case .appCaches:
-            L10n.tr("应用缓存、日志、崩溃报告与更新包（跳过运行中应用）", "User caches, logs, crash reports & updaters (skips running apps)")
-        case .devCaches:
-            L10n.tr("Xcode、Simulator、Homebrew、npm / pnpm / Cargo / pip / AI 缓存", "Xcode, Simulator, Homebrew, npm / pnpm / Cargo / pip & AI caches")
-        case .staleArtifacts:
-            L10n.tr("闲置项目的 .build / node_modules / target / .next / dist", "Inactive project .build / node_modules / target / .next / dist")
-        case .leftoversAndInstallers:
-            L10n.tr("已卸载应用的孤立数据目录与下载区旧安装包（DMG / PKG / ZIP）", "Orphaned app leftovers & old Downloads installers")
-        }
-    }
 }
 
 /// Sort order for discovered cleanup candidates.
@@ -221,10 +199,6 @@ enum CleanStaleThreshold: Int, CaseIterable, Sendable {
         case .thirtyDays: L10n.tr("30 天", "30d")
         }
     }
-
-    var timeInterval: TimeInterval {
-        TimeInterval(rawValue) * 86_400
-    }
 }
 
 /// Language-paired title produced off-MainActor by `CleanRuleEngine` and resolved dynamically via `L10n`.
@@ -256,7 +230,7 @@ struct CleanCandidate: Identifiable, Equatable, Sendable {
         lastModified: Date? = nil
     ) {
         let std = url.standardizedFileURL
-        self.id = CleanRuleEngine.canonicalPath(std)
+        self.id = PathUtilities.canonicalPath(std)
         self.url = std
         self.category = category
         self.title = title
@@ -287,7 +261,7 @@ struct DiskSpaceSummary: Equatable, Sendable {
         return min(max(Double(usedBytes) / Double(totalBytes), 0), 1)
     }
 
-    nonisolated static func current(for url: URL = URL(fileURLWithPath: "/")) -> DiskSpaceSummary {
+    nonisolated static func current(for url: URL = URL(filePath: "/", directoryHint: .isDirectory)) -> DiskSpaceSummary {
         let keys: Set<URLResourceKey> = [
             .volumeTotalCapacityKey,
             .volumeAvailableCapacityForImportantUsageKey,
@@ -306,33 +280,14 @@ struct DiskSpaceSummary: Equatable, Sendable {
 
 /// Result summary emitted after moving selected items to the Trash.
 struct CleanSummaryReport: Equatable, Sendable {
+    static let empty = CleanSummaryReport(trashedCount: 0, freedBytes: 0, skippedCount: 0)
+
     let trashedCount: Int
     let freedBytes: UInt64
     let skippedCount: Int
-    let completedAt: Date
 }
 
 extension CleanCandidate {
-    /// Formats byte counts across KB, MB, and GB so sub-megabyte caches never display as "0 MB".
-    static func formatBytes(_ bytes: UInt64) -> String {
-        if bytes == 0 {
-            return "0 KB"
-        }
-        let kb = Double(bytes) / 1024.0
-        if kb < 1024.0 {
-            return "\(max(Int(kb.rounded()), 1)) KB"
-        }
-        let mb = kb / 1024.0
-        if mb < 10.0 {
-            return String(format: "%.1f MB", mb)
-        }
-        if mb < 1024.0 {
-            return "\(Int(mb.rounded())) MB"
-        }
-        let gb = mb / 1024.0
-        return String(format: "%.1f GB", gb)
-    }
-
     /// Formats a relative age label (e.g. "12 天前" / "12d ago") for display in candidate rows.
     func formattedAge(now: Date = .now) -> String? {
         guard let lastModified else { return nil }

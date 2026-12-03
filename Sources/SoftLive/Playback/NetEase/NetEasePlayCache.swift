@@ -13,8 +13,7 @@ final class NetEasePlayCache {
     private var lastDirectoryModDate: Date?
     private lazy var watcher = directory.map { url in
         FileWatcher(url: url) { [weak self] in
-            self?.cachedStarts = nil
-            self?.lastDirectoryModDate = nil
+            self?.invalidateCache()
             self?.onChange?()
         }
     }
@@ -26,6 +25,10 @@ final class NetEasePlayCache {
     func startWatching() { watcher?.start() }
     func stopWatching() {
         watcher?.stop()
+        invalidateCache()
+    }
+
+    private func invalidateCache() {
         cachedStarts = nil
         lastDirectoryModDate = nil
     }
@@ -34,7 +37,7 @@ final class NetEasePlayCache {
     func starts() -> [Int: Date] {
         guard let directory else { return [:] }
         // Fresh value every time: URL resource values are cached per URL instance.
-        let currentModDate = (try? FileManager.default.attributesOfItem(atPath: directory.path))?[.modificationDate] as? Date
+        let currentModDate = (try? FileManager.default.attributesOfItem(atPath: directory.path(percentEncoded: false)))?[.modificationDate] as? Date
         if let cached = cachedStarts, let currentModDate, let lastDirectoryModDate, currentModDate <= lastDirectoryModDate {
             return cached
         }

@@ -5,7 +5,7 @@ import SwiftUI
 
 @Observable
 final class ShotTrimWindowState {
-    var windowSize: NSSize = ShotTrimWindow.defaultSize
+    fileprivate var windowSize: NSSize = ShotTrimWindow.defaultSize
     var trimStart: TimeInterval
     var trimEnd: TimeInterval
     var format: ShotRecordingFormat {
@@ -15,10 +15,10 @@ final class ShotTrimWindowState {
     }
     var gifFPS: ShotGIFFPS
     var gifScale: ShotGIFScale
-    var currentTime: TimeInterval
-    var isPlaying = false
-    var isMuted = false
-    var filmstrip: [NSImage] = []
+    private(set) var currentTime: TimeInterval
+    fileprivate(set) var isPlaying = false
+    fileprivate(set) var isMuted = false
+    fileprivate(set) var filmstrip: [NSImage] = []
 
     @ObservationIgnored private let loopPlayer = ShotTrimLoopPlayer()
     @ObservationIgnored private var filmstripTask: Task<Void, Never>?
@@ -28,7 +28,7 @@ final class ShotTrimWindowState {
 
     let duration: TimeInterval
 
-    var player: AVPlayer? { loopPlayer.player }
+    fileprivate var player: AVPlayer? { loopPlayer.player }
     var selectedDuration: TimeInterval { max(0, trimEnd - trimStart) }
     var isTrimModified: Bool { trimStart > 0.05 || (duration - trimEnd) > 0.05 }
     private var effectiveMuted: Bool { isMuted || format == .gif }
@@ -48,7 +48,7 @@ final class ShotTrimWindowState {
         tearDown()
     }
 
-    func loadMedia(for document: ShotRecordingDocument) {
+    fileprivate func loadMedia(for document: ShotRecordingDocument) {
         let url = document.sourceVideoURL
         isPlaying = false
         _ = loopPlayer.load(
@@ -72,33 +72,33 @@ final class ShotTrimWindowState {
         }
     }
 
-    func togglePlayPause() {
+    fileprivate func togglePlayPause() {
         if isPlaying { pause() } else { play() }
     }
 
-    func play() {
+    private func play() {
         resumePlaybackAfterScrub = false
         isPlaying = loopPlayer.play()
     }
 
-    func pause() {
+    private func pause() {
         resumePlaybackAfterScrub = false
         isPlaying = false
         loopPlayer.pause()
     }
 
-    func toggleMute() {
+    fileprivate func toggleMute() {
         isMuted.toggle()
         syncPlayerMute()
     }
 
-    func seek(to seconds: TimeInterval) {
+    private func seek(to seconds: TimeInterval) {
         let clamped = min(max(trimStart, seconds), trimEnd)
         if currentTime != clamped { currentTime = clamped }
         loopPlayer.seek(to: clamped)
     }
 
-    func scrub(to seconds: TimeInterval) {
+    fileprivate func scrub(to seconds: TimeInterval) {
         if !isScrubbing {
             isScrubbing = true
             let wasPlaying = isPlaying
@@ -108,7 +108,7 @@ final class ShotTrimWindowState {
         seek(to: seconds)
     }
 
-    func endScrub() {
+    fileprivate func endScrub() {
         guard isScrubbing else { return }
         let shouldResume = resumePlaybackAfterScrub
         isScrubbing = false
@@ -138,13 +138,13 @@ final class ShotTrimWindowState {
         return format == .gif && (gifFPS != document.gifFPS || gifScale != document.gifScale)
     }
 
-    func performCopy(document: ShotRecordingDocument, controller: ShotController) {
+    fileprivate func performCopy(document: ShotRecordingDocument, controller: ShotController) {
         runExportAction(document: document, controller: controller) { ok in
             if ok { controller.copyRecording(document) }
         }
     }
 
-    func performSave(document: ShotRecordingDocument, controller: ShotController) {
+    fileprivate func performSave(document: ShotRecordingDocument, controller: ShotController) {
         runExportAction(document: document, controller: controller) { ok in
             if ok { _ = controller.saveRecording(document) }
         }
@@ -206,23 +206,13 @@ final class ShotTrimWindowState {
 
 /// Resizable native Frost Trim & Export window opened on demand from Recording Quick Access cards.
 /// Unloads `AVPlayer`, filmstrip bitmaps, and the SwiftUI view tree immediately upon close.
-final class ShotTrimWindow: NSWindow, NSWindowDelegate {
+final class ShotTrimWindow: ShotStudioWindow {
     fileprivate static let defaultSize = NSSize(width: 860, height: 600)
-    fileprivate static let minWindowSize = NSSize(width: 760, height: 540)
+    override class var minimumWindowSize: NSSize { NSSize(width: 760, height: 540) }
 
     let document: ShotRecordingDocument
-    private weak var controller: ShotController?
+    private weak let controller: ShotController?
     private let windowState: ShotTrimWindowState
-
-    override var minSize: NSSize {
-        get { Self.minWindowSize }
-        set { super.minSize = Self.minWindowSize }
-    }
-
-    override var contentMinSize: NSSize {
-        get { Self.minWindowSize }
-        set { super.contentMinSize = Self.minWindowSize }
-    }
 
     init(document: ShotRecordingDocument, controller: ShotController) {
         self.document = document
@@ -230,19 +220,9 @@ final class ShotTrimWindow: NSWindow, NSWindowDelegate {
         self.windowState = ShotTrimWindowState(document: document)
 
         super.init(
-            contentRect: NSRect(origin: .zero, size: Self.defaultSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+            title: L10n.tr("SoftLive 录屏裁剪", "SoftLive Recording Trim"),
+            defaultSize: Self.defaultSize
         )
-
-        title = L10n.tr("SoftLive 录屏裁剪", "SoftLive Recording Trim")
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-        isMovableByWindowBackground = false
-        isReleasedWhenClosed = false
-        collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
-        delegate = self
 
         windowState.loadMedia(for: document)
 
@@ -252,22 +232,7 @@ final class ShotTrimWindow: NSWindow, NSWindowDelegate {
             state: windowState,
             onClose: { [weak self] in self?.close() }
         )
-        let host = NSHostingView(rootView: rootView)
-        host.sizingOptions = []
-        host.autoresizingMask = [.width, .height]
-        host.frame = NSRect(origin: .zero, size: Self.defaultSize)
-        contentView = host
-
-        minSize = Self.minWindowSize
-        contentMinSize = Self.minWindowSize
-
-        if let visible = NSScreen.main?.visibleFrame {
-            setFrameOrigin(NSPoint(
-                x: round(visible.midX - Self.defaultSize.width / 2),
-                y: round(visible.midY - Self.defaultSize.height / 2)
-            ))
-        }
-        windowState.windowSize = frame.size
+        installStudioContent(rootView)
     }
 
     isolated deinit {
@@ -275,32 +240,16 @@ final class ShotTrimWindow: NSWindow, NSWindowDelegate {
         contentView = nil
     }
 
-    func show() {
-        windowState.windowSize = frame.size
-        contentView?.frame = NSRect(origin: .zero, size: frame.size)
-        NSApp.activate()
-        makeKeyAndOrderFront(nil)
-    }
-
     func tearDown() {
         windowState.tearDown()
     }
 
-    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        NSSize(
-            width: max(frameSize.width, Self.minWindowSize.width),
-            height: max(frameSize.height, Self.minWindowSize.height)
-        )
+    override func didUpdateWindowSize(_ size: NSSize) {
+        windowState.windowSize = size
     }
 
-    func windowDidResize(_ notification: Notification) {
-        windowState.windowSize = frame.size
-        contentView?.frame = NSRect(origin: .zero, size: frame.size)
-    }
-
-    func windowWillClose(_ notification: Notification) {
+    override func willCloseStudioWindow() {
         windowState.tearDown()
-        contentView = nil
         controller?.closeTrim()
     }
 
@@ -347,8 +296,9 @@ private struct ShotTrimView: View {
     @State private var isPreviewHovered = false
 
     var body: some View {
-        let winWidth = max(state.windowSize.width, ShotTrimWindow.minWindowSize.width)
-        let winHeight = max(state.windowSize.height, ShotTrimWindow.minWindowSize.height)
+        let minSize = ShotTrimWindow.minimumWindowSize
+        let winWidth = max(state.windowSize.width, minSize.width)
+        let winHeight = max(state.windowSize.height, minSize.height)
 
         VStack(spacing: 0) {
             headerBar(logicalSize: document.logicalSize)
@@ -357,13 +307,13 @@ private struct ShotTrimView: View {
                 .frame(height: 52)
                 .background(SoftLiveTheme.surface)
 
-            Rectangle().fill(SoftLiveTheme.hairline).frame(height: 0.5)
+            SoftLiveTheme.hairlineDivider()
 
             videoStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(SoftLiveTheme.windowBackdrop)
 
-            Rectangle().fill(SoftLiveTheme.hairline).frame(height: 0.5)
+            SoftLiveTheme.hairlineDivider()
 
             ShotTrimTimelineView(state: state)
                 .frame(height: 54)
@@ -371,7 +321,7 @@ private struct ShotTrimView: View {
                 .padding(.vertical, 12)
                 .background(SoftLiveTheme.surface)
 
-            Rectangle().fill(SoftLiveTheme.hairline).frame(height: 0.5)
+            SoftLiveTheme.hairlineDivider()
 
             exportBar
                 .padding(.horizontal, 16)
@@ -508,19 +458,23 @@ private struct ShotTrimView: View {
             .disabled(isExporting)
 
             if state.format == .gif {
-                gifDropdown(
+                FrostPicker(
                     title: L10n.tr("帧率", "FPS"),
                     options: ShotGIFFPS.allCases,
                     selection: $state.gifFPS,
+                    alignment: .leading,
+                    fontSize: 12,
                     label: { $0.displayName }
                 )
                 .disabled(isExporting)
                 .opacity(isExporting ? 0.48 : 1.0)
 
-                gifDropdown(
+                FrostPicker(
                     title: L10n.tr("尺寸", "Size"),
                     options: ShotGIFScale.allCases,
                     selection: $state.gifScale,
+                    alignment: .leading,
+                    fontSize: 12,
                     label: { $0.displayName }
                 )
                 .disabled(isExporting)
@@ -569,33 +523,6 @@ private struct ShotTrimView: View {
             .controlSize(.small)
             .disabled(isExporting)
             .fixedSize(horizontal: true, vertical: false)
-        }
-    }
-
-    private func gifDropdown<Option: Hashable>(
-        title: String,
-        options: [Option],
-        selection: Binding<Option>,
-        label: @escaping (Option) -> String
-    ) -> some View {
-        let current = selection.wrappedValue
-        let entries: [FrostMenuEntry] = options.map { option in
-            .item(title: label(option), isSelected: option == current) {
-                selection.wrappedValue = option
-            }
-        }
-        return FrostDropdown(
-            entries: entries,
-            chrome: .controlCenter,
-            alignment: .leading,
-            indicator: .picker,
-            accessibilityLabel: title,
-            accessibilityValue: label(current)
-        ) {
-            Text(label(current))
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
         }
     }
 }
@@ -849,10 +776,9 @@ private final class ShotTrimPlayerNSView: NSView {
 
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        playerLayer.frame = bounds
-        CATransaction.commit()
+        CALayer.shotWithoutAnimation {
+            playerLayer.frame = bounds
+        }
     }
 
     func update(player: AVPlayer?, fallbackThumbnail: NSImage?) {
@@ -869,11 +795,10 @@ private final class ShotTrimPlayerNSView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(srgbRed: 0.07, green: 0.08, blue: 0.11, alpha: 1.0).setFill()
-        bounds.fill()
-        guard let fallbackThumbnail else { return }
-        let target = ShotCoordinateMath.aspectFitRect(size: fallbackThumbnail.size, in: bounds)
-        NSGraphicsContext.current?.imageInterpolation = .high
-        fallbackThumbnail.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1.0)
+        ShotOverlayDrawing.drawVideoPoster(
+            fallbackThumbnail,
+            in: bounds,
+            backgroundColor: NSColor(srgbRed: 0.07, green: 0.08, blue: 0.11, alpha: 1.0)
+        )
     }
 }

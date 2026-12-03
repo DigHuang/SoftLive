@@ -112,8 +112,7 @@ final class StageCanvasView: NSView {
 
     override func viewDidHide() {
         super.viewDidHide()
-        orbPrimaryLayer.removeAnimation(forKey: Self.orbDriftKey)
-        orbSecondaryLayer.removeAnimation(forKey: Self.orbDriftKey)
+        stopOrbAnimations()
         contentLayer.removeAnimation(forKey: StageEffects.cameraPulseKey)
     }
 
@@ -188,48 +187,60 @@ final class StageCanvasView: NSView {
         let w = bounds.width
         let h = bounds.height
         guard !isHiddenOrHasHiddenAncestor, w > 1, h > 1, playback?.isPlaying == true else {
-            orbPrimaryLayer.removeAnimation(forKey: Self.orbDriftKey)
-            orbSecondaryLayer.removeAnimation(forKey: Self.orbDriftKey)
+            stopOrbAnimations()
             return
         }
         if lastOrbSize != bounds.size {
-            orbPrimaryLayer.removeAnimation(forKey: Self.orbDriftKey)
-            orbSecondaryLayer.removeAnimation(forKey: Self.orbDriftKey)
+            stopOrbAnimations()
             lastOrbSize = bounds.size
         }
         if orbPrimaryLayer.animation(forKey: Self.orbDriftKey) == nil {
-            let drift1 = CAKeyframeAnimation(keyPath: "position")
-            drift1.values = [
-                NSValue(point: CGPoint(x: w * 0.25, y: h * 0.72)),
-                NSValue(point: CGPoint(x: w * 0.52, y: h * 0.58)),
-                NSValue(point: CGPoint(x: w * 0.30, y: h * 0.36)),
-                NSValue(point: CGPoint(x: w * 0.25, y: h * 0.72)),
-            ]
-            drift1.duration = 14
-            drift1.repeatCount = .infinity
-            drift1.calculationMode = .cubicPaced
-            orbPrimaryLayer.add(drift1, forKey: Self.orbDriftKey)
-
-            let drift2 = CAKeyframeAnimation(keyPath: "position")
-            drift2.values = [
-                NSValue(point: CGPoint(x: w * 0.76, y: h * 0.28)),
-                NSValue(point: CGPoint(x: w * 0.48, y: h * 0.44)),
-                NSValue(point: CGPoint(x: w * 0.72, y: h * 0.68)),
-                NSValue(point: CGPoint(x: w * 0.76, y: h * 0.28)),
-            ]
-            drift2.duration = 17
-            drift2.repeatCount = .infinity
-            drift2.calculationMode = .cubicPaced
-            orbSecondaryLayer.add(drift2, forKey: Self.orbDriftKey)
+            orbPrimaryLayer.add(
+                makeOrbDriftAnimation(
+                    points: [
+                        CGPoint(x: w * 0.25, y: h * 0.72),
+                        CGPoint(x: w * 0.52, y: h * 0.58),
+                        CGPoint(x: w * 0.30, y: h * 0.36),
+                        CGPoint(x: w * 0.25, y: h * 0.72),
+                    ],
+                    duration: 14
+                ),
+                forKey: Self.orbDriftKey
+            )
+            orbSecondaryLayer.add(
+                makeOrbDriftAnimation(
+                    points: [
+                        CGPoint(x: w * 0.76, y: h * 0.28),
+                        CGPoint(x: w * 0.48, y: h * 0.44),
+                        CGPoint(x: w * 0.72, y: h * 0.68),
+                        CGPoint(x: w * 0.76, y: h * 0.28),
+                    ],
+                    duration: 17
+                ),
+                forKey: Self.orbDriftKey
+            )
         }
+    }
+
+    private func stopOrbAnimations() {
+        orbPrimaryLayer.removeAnimation(forKey: Self.orbDriftKey)
+        orbSecondaryLayer.removeAnimation(forKey: Self.orbDriftKey)
+    }
+
+    private func makeOrbDriftAnimation(points: [CGPoint], duration: CFTimeInterval) -> CAKeyframeAnimation {
+        let drift = CAKeyframeAnimation(keyPath: "position")
+        drift.values = points.map { NSValue(point: $0) }
+        drift.duration = duration
+        drift.repeatCount = .infinity
+        drift.calculationMode = .cubicPaced
+        return drift
     }
 
     // MARK: - Refresh & Rebuild
 
     private func refreshIfNeeded(forceSync: Bool) {
         guard !isHiddenOrHasHiddenAncestor, bounds.width > 1, bounds.height > 1 else {
-            orbPrimaryLayer.removeAnimation(forKey: Self.orbDriftKey)
-            orbSecondaryLayer.removeAnimation(forKey: Self.orbDriftKey)
+            stopOrbAnimations()
             contentLayer.removeAnimation(forKey: StageEffects.cameraPulseKey)
             return
         }
@@ -281,23 +292,11 @@ final class StageCanvasView: NSView {
             )
         }
 
-        if let interlude = key.interlude {
+        if let activeInterlude = key.interlude ?? (key.text.isEmpty ? Interlude(start: nowTime, end: nowTime + 6) : nil) {
             activeWords = []
             activeRowCount = 0
             StageInterludeRenderer.render(
-                interlude: interlude,
-                nowTime: nowTime,
-                isPlaying: isPlaying,
-                in: contentLayer,
-                size: key.size,
-                palette: key.palette,
-                artwork: artwork
-            )
-        } else if key.text.isEmpty {
-            activeWords = []
-            activeRowCount = 0
-            StageInterludeRenderer.render(
-                interlude: Interlude(start: nowTime, end: nowTime + 6),
+                interlude: activeInterlude,
                 nowTime: nowTime,
                 isPlaying: isPlaying,
                 in: contentLayer,

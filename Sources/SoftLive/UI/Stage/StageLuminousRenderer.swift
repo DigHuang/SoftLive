@@ -16,7 +16,6 @@ struct StageLuminousRenderer {
         var rotateDeg: CGFloat
         var driftDeg: CGFloat
         var scale: CGFloat
-        var fontScale: CGFloat
         var mode: EnterMode
         var isAccentColored: Bool
         var margin: CGFloat
@@ -74,7 +73,6 @@ struct StageLuminousRenderer {
                 rotateDeg: (r2 - 0.5) * 24,
                 driftDeg: (r5 - 0.5) * 18,
                 scale: 1.04 + r3 * 0.22,
-                fontScale: fontScale,
                 mode: mode,
                 isAccentColored: isAccent,
                 margin: 0,
@@ -93,60 +91,45 @@ struct StageLuminousRenderer {
         }
         if !shapes.isEmpty { shapes[shapes.count - 1].margin = 0 }
 
-        let maxRowWidth = w * 0.80
-        var rows: [Range<Int>] = []
-        var rowStart = 0
-        var runningW: CGFloat = 0
-        for i in shapes.indices {
-            let itemW = shapes[i].width + shapes[i].margin
-            if i > rowStart && runningW + itemW > maxRowWidth {
-                rows.append(rowStart..<i)
-                rowStart = i
-                runningW = itemW
-            } else {
-                runningW += itemW
-            }
-        }
-        if rowStart < shapes.count {
-            rows.append(rowStart..<shapes.count)
-        }
-
-        let lineEnd = (words.last?.end ?? (nowTime + 2)) + 0.90
-        let remaining = max(0.05, lineEnd - nowTime)
+        let boxes = shapes.map { StageTextRenderer.WordLayoutBox(width: $0.width, margin: $0.margin) }
         let rowSpacing = baseFontSize * 1.68
-        let totalH = CGFloat(rows.count) * rowSpacing
-
         let lineBiasX = (StageWordAnimation.lineRandom(seed: seed, offset: 11) - 0.5) * (w * 0.14)
         let lineBiasY = (StageWordAnimation.lineRandom(seed: seed, offset: 12) - 0.5) * (h * 0.14)
         let diagSlope = (StageWordAnimation.lineRandom(seed: seed, offset: 13) - 0.5) * 0.18
-        let sideInset = max(48, w * 0.08)
-        let minRowY: CGFloat = 148
-        let maxRowY = max(minRowY, h - 78)
-        let rawStartY = floor((h - totalH) / 2 + totalH - rowSpacing / 2 + lineBiasY + 20)
-        let spanY = CGFloat(max(0, rows.count - 1)) * rowSpacing
-        let startY = min(maxRowY, max(minRowY + min(spanY, maxRowY - minRowY), rawStartY))
+        let rowsLayout = StageTextRenderer.layoutWordRows(
+            boxes: boxes,
+            canvasSize: size,
+            maxRowWidthRatio: 0.80,
+            rowSpacing: rowSpacing,
+            biasY: lineBiasY
+        )
 
-        for (ri, rowRange) in rows.enumerated() {
-            var rowW: CGFloat = 0
-            for idx in rowRange {
-                rowW += shapes[idx].width + (idx + 1 < rowRange.upperBound ? shapes[idx].margin : 0)
-            }
+        let lineEnd = (words.last?.end ?? (nowTime + 2)) + 0.90
+        let remaining = max(0.05, lineEnd - nowTime)
+
+        for (ri, rowRange) in rowsLayout.rows.enumerated() {
             let rowStaggerX = (StageWordAnimation.lineRandom(seed: seed + Double(ri) * 29, offset: 14) - 0.5) * (w * 0.16)
-            let minCursorX = sideInset
-            let maxCursorX = max(minCursorX, w - sideInset - rowW)
-            var cursorX = min(maxCursorX, max(minCursorX, floor((w - rowW) / 2 + lineBiasX + rowStaggerX)))
-            let rowY = startY - CGFloat(ri) * rowSpacing
+            var cursorX = StageTextRenderer.initialRowCursorX(
+                rowRange: rowRange,
+                boxes: boxes,
+                canvasWidth: w,
+                sideInset: rowsLayout.sideInset,
+                horizontalOffset: lineBiasX + rowStaggerX
+            )
+            let rowY = rowsLayout.topY - CGFloat(ri) * rowSpacing
 
             for idx in rowRange {
                 let s = shapes[idx]
                 let word = words[idx]
                 let diagLift = (cursorX - w / 2) * diagSlope
-                let halfW = s.width / 2
-                let minCX = sideInset + halfW
-                let maxCX = max(minCX, w - sideInset - halfW)
-                let center = CGPoint(
-                    x: min(maxCX, max(minCX, cursorX + halfW + s.dx)),
-                    y: min(maxRowY, max(minRowY, rowY + s.dy + diagLift))
+                let center = StageTextRenderer.clampedWordCenter(
+                    cursorX: cursorX,
+                    rowY: rowY,
+                    wordWidth: s.width,
+                    dx: s.dx,
+                    dy: s.dy + diagLift,
+                    canvasWidth: w,
+                    layout: rowsLayout
                 )
                 let isLast = idx == words.count - 1
                 addLuminousWordLayer(
@@ -163,7 +146,7 @@ struct StageLuminousRenderer {
                 cursorX += s.width + s.margin
             }
         }
-        return rows.count
+        return rowsLayout.rows.count
     }
 
     private func addLuminousWordLayer(

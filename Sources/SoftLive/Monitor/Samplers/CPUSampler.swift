@@ -1,5 +1,4 @@
 import Darwin
-import Foundation
 
 struct CPUTicks: Equatable, Sendable {
     var user: UInt32 = 0
@@ -7,8 +6,8 @@ struct CPUTicks: Equatable, Sendable {
     var idle: UInt32 = 0
     var nice: UInt32 = 0
 
-    var active: UInt32 { user &+ system &+ nice }
-    var total: UInt32 { active &+ idle }
+    private var active: UInt32 { user &+ system &+ nice }
+    fileprivate var total: UInt32 { active &+ idle }
 
     static func usage(from previous: CPUTicks, to current: CPUTicks) -> Double {
         let activeDelta = current.active &- previous.active
@@ -98,8 +97,8 @@ final class CPUSampler {
             let eAvg = eCores.isEmpty ? 0 : eCores.reduce(0, +) / Double(eCores.count)
             let pAvg = pCores.isEmpty ? 0 : pCores.reduce(0, +) / Double(pCores.count)
 
-            var loads = [Double](repeating: 0, count: 1)
-            getloadavg(&loads, 1)
+            var load1m = 0.0
+            getloadavg(&load1m, 1)
 
             cachedDetails = CPUDetails(
                 chipName: chipName,
@@ -110,7 +109,7 @@ final class CPUSampler {
                 performanceCores: pCores,
                 efficiencyUsage: eAvg,
                 performanceUsage: pAvg,
-                loadAverage1m: loads[0],
+                loadAverage1m: load1m,
                 topProcesses: topProcesses
             )
         }

@@ -10,7 +10,7 @@ enum SoftLive {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = PlaybackModel()
     private let preferences = Preferences()
     private lazy var monitor = SystemMonitor(preferences: preferences)

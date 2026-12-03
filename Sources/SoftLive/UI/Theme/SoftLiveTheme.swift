@@ -12,16 +12,18 @@ enum SoftLiveTheme {
     static let accent = Color(nsColor: accentNSColor)
 
     /// Muted Warm Amber for warnings, thermal warmth, `Check First`, and `Running`.
-    static let warning = adaptive(
+    static let warningNSColor = adaptiveNSColor(
         light: (0.70, 0.40, 0.02),
         dark: (0.96, 0.72, 0.24)
     )
+    static let warning = Color(nsColor: warningNSColor)
 
     /// Muted Crimson for critical threshold breaches, `Quit` confirmation, and destructive actions.
-    static let critical = adaptive(
+    static let criticalNSColor = adaptiveNSColor(
         light: (0.82, 0.19, 0.22),
         dark: (0.97, 0.43, 0.44)
     )
+    static let critical = Color(nsColor: criticalNSColor)
 
     /// Architectural detail-pane backdrop for Control Center.
     static let windowBackdrop = adaptive(
@@ -63,11 +65,12 @@ enum SoftLiveTheme {
     /// Three-state CPU load color matching user alert thresholds.
     static func cpuColor(
         _ usage: Double,
-        threshold: Double = MonitorCPUAlertThreshold.standard.fraction
+        threshold: Double = MonitorCPUAlertThreshold.standard.fraction,
+        normal: Color = accent
     ) -> Color {
         if usage >= threshold { return critical }
         if usage >= max(0.55, threshold - 0.15) { return warning }
-        return accent
+        return normal
     }
 
     /// Three-state memory status color derived from kernel pressure level and alert threshold.
@@ -94,20 +97,41 @@ enum SoftLiveTheme {
         return accent
     }
 
+    @ViewBuilder
+    static func hairlineDivider(_ axis: Axis = .horizontal) -> some View {
+        switch axis {
+        case .horizontal:
+            Rectangle()
+                .fill(hairline)
+                .frame(height: 0.5)
+        case .vertical:
+            Rectangle()
+                .fill(hairline)
+                .frame(width: 0.5)
+        }
+    }
+
+    private static func adaptiveNSColor(
+        light: RGB,
+        dark: RGB,
+        lightAlpha: CGFloat = 1,
+        darkAlpha: CGFloat = 1
+    ) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let rgb = isDark ? dark : light
+            let alpha = isDark ? darkAlpha : lightAlpha
+            return NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: alpha)
+        }
+    }
+
     private static func adaptive(
         light: RGB,
         dark: RGB,
         lightAlpha: CGFloat = 1,
         darkAlpha: CGFloat = 1
     ) -> Color {
-        Color(
-            nsColor: NSColor(name: nil) { appearance in
-                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                let rgb = isDark ? dark : light
-                let alpha = isDark ? darkAlpha : lightAlpha
-                return NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: alpha)
-            }
-        )
+        Color(nsColor: adaptiveNSColor(light: light, dark: dark, lightAlpha: lightAlpha, darkAlpha: darkAlpha))
     }
 
     private static func adaptivePrimary(lightAlpha: CGFloat, darkAlpha: CGFloat) -> Color {
@@ -120,10 +144,28 @@ enum SoftLiveTheme {
     }
 }
 
+extension View {
+    func frostSurfaceCard(cornerRadius: CGFloat = 12) -> some View {
+        frostChrome(fill: SoftLiveTheme.surface, cornerRadius: cornerRadius)
+    }
+
+    func frostInsetChrome(cornerRadius: CGFloat) -> some View {
+        frostChrome(fill: SoftLiveTheme.insetWell, cornerRadius: cornerRadius)
+    }
+
+    private func frostChrome(fill: Color, cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return background(fill, in: shape)
+            .overlay {
+                shape.strokeBorder(SoftLiveTheme.hairline, lineWidth: 0.5)
+            }
+    }
+}
+
 /// Lightweight AppKit vibrancy backdrop for native sidebar and popover surfaces.
 struct VisualEffectBackground: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    let blendingMode: NSVisualEffectView.BlendingMode
+    private let material: NSVisualEffectView.Material
+    private let blendingMode: NSVisualEffectView.BlendingMode
 
     init(
         material: NSVisualEffectView.Material = .sidebar,
@@ -152,4 +194,9 @@ struct VisualEffectBackground: NSViewRepresentable {
             view.state = .followsWindowActiveState
         }
     }
+}
+
+extension NSWindow.Level {
+    /// Placed immediately above Finder's desktop icons (`+1`) and below every normal application window.
+    static let desktopWidget = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
 }

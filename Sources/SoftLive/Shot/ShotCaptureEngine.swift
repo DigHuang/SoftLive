@@ -3,13 +3,13 @@ import CoreGraphics
 import Foundation
 @preconcurrency import ScreenCaptureKit
 
-enum ShotCaptureError: LocalizedError {
+nonisolated enum ShotCaptureError: ShotLocalizedError {
     case permissionDenied
     case noDisplaysFound
     case windowNotFound
     case captureFailed
 
-    private var messages: (zh: String, en: String) {
+    var bilingualMessages: (zh: String, en: String) {
         switch self {
         case .permissionDenied:
             ("需要「屏幕录制」权限才能截图", "Screen Recording permission is required to capture.")
@@ -20,18 +20,6 @@ enum ShotCaptureError: LocalizedError {
         case .captureFailed:
             ("截图未能完成，请重试", "Screenshot capture failed. Please try again.")
         }
-    }
-
-    @MainActor var localizedMessage: String {
-        let pair = messages
-        return L10n.tr(pair.zh, pair.en)
-    }
-
-    var errorDescription: String? {
-        if Thread.isMainThread {
-            return MainActor.assumeIsolated { localizedMessage }
-        }
-        return messages.en
     }
 }
 
@@ -47,10 +35,21 @@ enum ShotCaptureEngine {
     }
 
     static func openScreenRecordingSettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else {
-            return
-        }
-        NSWorkspace.shared.open(url)
+        ShotSystemSettings.open("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+    }
+
+    /// Returns the current on-screen AppKit frame for `windowID`, or `nil` if off-screen, hidden, or closed.
+    static func onScreenWindowFrame(windowID: CGWindowID) -> CGRect? {
+        guard let infoList = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]],
+              let info = infoList.first
+        else { return nil }
+
+        let screens = NSScreen.screens
+        return ShotCoordinateMath.onScreenAppKitWindowRect(
+            fromWindowInfo: info,
+            screenFrames: screens.map(\.frame),
+            primaryScreenHeight: ShotCoordinateMath.primaryScreenHeight(from: screens)
+        )
     }
 
     /// Captures a frozen full-resolution snapshot of every connected display along with front-to-back window geometry.
@@ -222,13 +221,7 @@ enum ShotCaptureEngine {
             height: Int((displayFrame.height * scaleFactor).rounded())
         )
 
-        let output = try await SCScreenshotManager.captureScreenshot(
-            contentFilter: filter,
-            configuration: config
-        )
-        guard let image = output.sdrImage else {
-            throw ShotCaptureError.captureFailed
-        }
+        let image = try await captureSDRImage(filter: filter, configuration: config)
         return (image, displayFrame, scaleFactor)
     }
 
@@ -239,10 +232,16 @@ enum ShotCaptureEngine {
         let config = makeBaseConfiguration()
         config.ignoreShadows = !includeShadow
         config.includeChildWindows = true
+        return try await captureSDRImage(filter: filter, configuration: config)
+    }
 
+    private static func captureSDRImage(
+        filter: SCContentFilter,
+        configuration: SCScreenshotConfiguration
+    ) async throws -> CGImage {
         let output = try await SCScreenshotManager.captureScreenshot(
             contentFilter: filter,
-            configuration: config
+            configuration: configuration
         )
         guard let image = output.sdrImage else {
             throw ShotCaptureError.captureFailed

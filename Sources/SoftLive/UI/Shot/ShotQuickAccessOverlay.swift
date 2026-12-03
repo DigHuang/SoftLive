@@ -15,10 +15,10 @@ final class ShotQuickAccessPanel: NSPanel {
     fileprivate static let bottomShadowPadding: CGFloat = 22
     private static let screenMargin: CGFloat = 16
 
-    private let hostView: ShotFirstMouseHostingView<ShotQuickAccessStackView>
+    private let hostView: FirstMouseHostingView<ShotQuickAccessStackView>
 
     init(controller: ShotController) {
-        self.hostView = ShotFirstMouseHostingView(rootView: ShotQuickAccessStackView(controller: controller))
+        self.hostView = FirstMouseHostingView(rootView: ShotQuickAccessStackView(controller: controller))
         super.init(
             contentRect: NSRect(
                 x: 0,
@@ -31,13 +31,7 @@ final class ShotQuickAccessPanel: NSPanel {
             defer: false
         )
 
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
+        configureShotFloatingPanel(level: .floating)
 
         hostView.autoresizingMask = [.width, .height]
         contentView = hostView
@@ -54,11 +48,7 @@ final class ShotQuickAccessPanel: NSPanel {
             + Self.bottomShadowPadding
         let totalWidth = Self.cardWidth + Self.horizontalShadowPadding * 2
 
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })?.visibleFrame
-            ?? NSScreen.main?.visibleFrame
-            ?? NSScreen.screens.first?.visibleFrame
-            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let screen = NSScreen.shotActiveVisibleFrame
         let clampedHeight = min(totalHeight, screen.height - 40)
         let origin = NSPoint(
             x: round(screen.minX + Self.screenMargin - Self.horizontalShadowPadding),
@@ -73,14 +63,15 @@ private struct ShotQuickAccessStackView: View {
     let controller: ShotController
 
     var body: some View {
+        let itemCount = controller.quickAccessItems.count
         let visibleItems = Array(controller.quickAccessItems.prefix(ShotController.maxQuickAccessItems))
         VStack(alignment: .leading, spacing: ShotQuickAccessPanel.stackSpacing) {
-            if controller.quickAccessItems.count > 1 {
+            if itemCount > 1 {
                 HStack {
                     Text(
                         L10n.tr(
-                            "最近捕获 (\(controller.quickAccessItems.count))",
-                            "Recent Captures (\(controller.quickAccessItems.count))"
+                            "最近捕获 (\(itemCount))",
+                            "Recent Captures (\(itemCount))"
                         )
                     )
                     .font(.system(size: 11, weight: .semibold))
@@ -601,10 +592,9 @@ private final class ShotDraggableVideoPreviewView: ShotDraggablePreviewBaseView 
 
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        playerLayer?.frame = bounds
-        CATransaction.commit()
+        CALayer.shotWithoutAnimation {
+            playerLayer?.frame = bounds
+        }
     }
 
     func apply(_ config: ShotDraggableVideoPreview) {
@@ -672,11 +662,10 @@ private final class ShotDraggableVideoPreviewView: ShotDraggablePreviewBaseView 
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 1.0).setFill()
-        bounds.fill()
-        guard let thumbnail else { return }
-        let target = ShotCoordinateMath.aspectFitRect(size: thumbnail.size, in: bounds)
-        NSGraphicsContext.current?.imageInterpolation = .high
-        thumbnail.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1.0)
+        ShotOverlayDrawing.drawVideoPoster(
+            thumbnail,
+            in: bounds,
+            backgroundColor: NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 1.0)
+        )
     }
 }

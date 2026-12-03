@@ -13,7 +13,9 @@ enum HTTPClient {
 
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.setValue("SoftLive/0.1 (macOS lyrics overlay)", forHTTPHeaderField: "User-Agent")
-        headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        for (field, value) in headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
 
         let (data, response) = try await URLSession.shared.data(for: request)
         switch (response as? HTTPURLResponse)?.statusCode ?? 0 {

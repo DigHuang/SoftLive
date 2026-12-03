@@ -8,9 +8,7 @@ enum ControlCenterForm {
     static let groupSpacing: CGFloat = 18
 
     static var rowDivider: some View {
-        Rectangle()
-            .fill(SoftLiveTheme.hairline)
-            .frame(height: 0.5)
+        SoftLiveTheme.hairlineDivider()
             .padding(.leading, 16)
     }
 
@@ -44,6 +42,7 @@ enum ControlCenterForm {
 
     static func row<Control: View>(
         _ title: String,
+        height: CGFloat = 42,
         @ViewBuilder control: () -> Control
     ) -> some View {
         HStack(spacing: 12) {
@@ -55,7 +54,7 @@ enum ControlCenterForm {
             control()
         }
         .padding(.horizontal, 16)
-        .frame(height: 42)
+        .frame(height: height)
     }
 
     static func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -74,42 +73,14 @@ enum ControlCenterForm {
         label: @escaping (Option) -> String,
         icon: ((Option) -> NSImage?)? = nil
     ) -> some View {
-        let current = selection.wrappedValue
-        let currentLabel = label(current)
-        let currentIcon = icon?(current)
-        let entries: [FrostMenuEntry] = options.map { option in
-            .item(
-                title: label(option),
-                image: icon?(option),
-                isSelected: option == current
-            ) {
-                selection.wrappedValue = option
-            }
-        }
-
-        return row(title) {
-            FrostDropdown(
-                entries: entries,
-                chrome: .controlCenter,
-                alignment: .trailing,
-                indicator: .picker,
-                accessibilityLabel: title,
-                accessibilityValue: currentLabel
-            ) {
-                HStack(spacing: 6) {
-                    if let currentIcon {
-                        Image(nsImage: currentIcon)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 15, height: 15)
-                    }
-                    Text(currentLabel)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-            }
+        row(title) {
+            FrostPicker(
+                title: title,
+                options: options,
+                selection: selection,
+                label: label,
+                icon: icon
+            )
         }
     }
 
@@ -157,14 +128,7 @@ enum ControlCenterForm {
             VStack(alignment: .leading, spacing: 0) {
                 content()
             }
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(SoftLiveTheme.surface)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(SoftLiveTheme.hairline, lineWidth: 0.5)
-                    }
-            }
+            .frostSurfaceCard(cornerRadius: 12)
         }
     }
 }

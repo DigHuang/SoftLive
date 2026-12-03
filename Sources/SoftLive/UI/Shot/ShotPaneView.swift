@@ -140,13 +140,7 @@ struct ShotPaneView: View {
 
                 ControlCenterForm.rowDivider
 
-                ControlCenterForm.row(L10n.tr("图片格式", "Image Format")) {
-                    ControlCenterForm.segmentedPicker(
-                        options: ShotImageFormat.allCases,
-                        selection: ControlCenterForm.binding(preferences, \.shotImageFormat),
-                        label: { $0.displayName }
-                    )
-                }
+                segmentedRow(L10n.tr("图片格式", "Image Format"), keyPath: \.shotImageFormat, label: \.displayName)
 
                 ControlCenterForm.rowDivider
 
@@ -184,53 +178,23 @@ struct ShotPaneView: View {
             }
 
             ControlCenterForm.group(title: L10n.tr("录屏与导出", "Recording & Export")) {
-                ControlCenterForm.row(L10n.tr("默认格式", "Default Format")) {
-                    ControlCenterForm.segmentedPicker(
-                        options: ShotRecordingFormat.allCases,
-                        selection: ControlCenterForm.binding(preferences, \.shotRecordFormat),
-                        label: { $0.displayName }
-                    )
-                }
+                segmentedRow(L10n.tr("默认格式", "Default Format"), keyPath: \.shotRecordFormat, label: \.displayName)
 
                 ControlCenterForm.rowDivider
 
-                ControlCenterForm.row(L10n.tr("视频编码", "Video Codec")) {
-                    ControlCenterForm.segmentedPicker(
-                        options: ShotVideoCodec.allCases,
-                        selection: ControlCenterForm.binding(preferences, \.shotRecordCodec),
-                        label: { $0.displayName }
-                    )
-                }
+                segmentedRow(L10n.tr("视频编码", "Video Codec"), keyPath: \.shotRecordCodec, label: \.displayName)
 
                 ControlCenterForm.rowDivider
 
-                ControlCenterForm.row(L10n.tr("录制帧率", "Frame Rate")) {
-                    ControlCenterForm.segmentedPicker(
-                        options: ShotRecordingFPS.allCases,
-                        selection: ControlCenterForm.binding(preferences, \.shotRecordFPS),
-                        label: { $0.displayName }
-                    )
-                }
+                segmentedRow(L10n.tr("录制帧率", "Frame Rate"), keyPath: \.shotRecordFPS, label: \.displayName)
 
                 ControlCenterForm.rowDivider
 
-                ControlCenterForm.row(L10n.tr("GIF 帧率", "GIF Frame Rate")) {
-                    ControlCenterForm.segmentedPicker(
-                        options: ShotGIFFPS.allCases,
-                        selection: ControlCenterForm.binding(preferences, \.shotRecordGIFFPS),
-                        label: { $0.displayName }
-                    )
-                }
+                segmentedRow(L10n.tr("GIF 帧率", "GIF Frame Rate"), keyPath: \.shotRecordGIFFPS, label: \.displayName)
 
                 ControlCenterForm.rowDivider
 
-                ControlCenterForm.row(L10n.tr("GIF 分辨率", "GIF Size")) {
-                    ControlCenterForm.segmentedPicker(
-                        options: ShotGIFScale.allCases,
-                        selection: ControlCenterForm.binding(preferences, \.shotRecordGIFScale),
-                        label: { $0.displayName }
-                    )
-                }
+                segmentedRow(L10n.tr("GIF 分辨率", "GIF Size"), keyPath: \.shotRecordGIFScale, label: \.displayName)
 
                 ControlCenterForm.rowDivider
 
@@ -402,22 +366,7 @@ struct ShotPaneView: View {
     }
 
     private var displaySavePath: String {
-        Self.abbreviatedPath(
-            shot.defaultSaveDirectory().path(percentEncoded: false),
-            homePath: FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
-        )
-    }
-
-    nonisolated static func abbreviatedPath(_ path: String, homePath: String) -> String {
-        let cleanPath = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
-        let cleanHome = homePath.hasSuffix("/") && homePath.count > 1 ? String(homePath.dropLast()) : homePath
-        if cleanPath == cleanHome {
-            return "~"
-        }
-        if cleanPath.hasPrefix(cleanHome + "/") {
-            return "~" + cleanPath.dropFirst(cleanHome.count)
-        }
-        return cleanPath
+        PathUtilities.abbreviatedPath(shot.defaultSaveDirectory())
     }
 
     private func chooseSaveFolder() {
@@ -486,6 +435,20 @@ struct ShotPaneView: View {
         }
     }
 
+    private func segmentedRow<Option: CaseIterable & Hashable>(
+        _ title: String,
+        keyPath: ReferenceWritableKeyPath<Preferences, Option>,
+        label: @escaping (Option) -> String
+    ) -> some View {
+        ControlCenterForm.row(title) {
+            ControlCenterForm.segmentedPicker(
+                options: Array(Option.allCases),
+                selection: ControlCenterForm.binding(preferences, keyPath),
+                label: label
+            )
+        }
+    }
+
     private func shortcutRecorderRow(_ title: String, name: KeyboardShortcuts.Name) -> some View {
         ControlCenterForm.row(title) {
             KeyboardShortcuts.Recorder(for: name) { _ in
@@ -520,17 +483,7 @@ struct ShotPaneView: View {
                 .fixedSize()
 
                 if showGrant {
-                    if isGrantProminent {
-                        Button(L10n.tr("前往授权", "Grant"), action: onGrant)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .fixedSize()
-                    } else {
-                        Button(L10n.tr("前往授权", "Grant"), action: onGrant)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .fixedSize()
-                    }
+                    grantButton(prominent: isGrantProminent, action: onGrant)
                 }
 
                 if showRefresh {
@@ -540,6 +493,22 @@ struct ShotPaneView: View {
                         .fixedSize()
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func grantButton(prominent: Bool, action: @escaping () -> Void) -> some View {
+        let label = L10n.tr("前往授权", "Grant")
+        if prominent {
+            Button(label, action: action)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .fixedSize()
+        } else {
+            Button(label, action: action)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
         }
     }
 }

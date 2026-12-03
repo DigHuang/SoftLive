@@ -8,7 +8,6 @@ import UniformTypeIdentifiers
 
 /// Pure offscreen compositing, beautify backdrop, Retina-aware export, and clipboard helpers for Shot.
 nonisolated enum ShotRenderer {
-    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let ciContext = CIContext(options: [
         .cacheIntermediates: false,
     ])
@@ -81,7 +80,7 @@ nonisolated enum ShotRenderer {
         format: ShotImageFormat,
         scaleFactor: CGFloat,
         to directory: URL,
-        date: Date = Date()
+        date: Date = .now
     ) throws -> URL {
         guard let encoded = encode(image, format: format, scaleFactor: scaleFactor) else {
             throw ShotCaptureError.captureFailed
@@ -104,7 +103,7 @@ nonisolated enum ShotRenderer {
         format: ShotImageFormat,
         scaleFactor: CGFloat,
         id: UUID,
-        date: Date = Date()
+        date: Date = .now
     ) -> URL? {
         guard let encoded = encode(image, format: format, scaleFactor: scaleFactor) else {
             return nil
@@ -162,18 +161,12 @@ nonisolated enum ShotRenderer {
     ) -> CGImage {
         let width = baseImage.width
         let height = baseImage.height
-        let colorSpace = baseImage.colorSpace ?? sRGB
-        guard width > 0, height > 0,
-              let context = CGContext(
-                  data: nil,
-                  width: width,
-                  height: height,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: colorSpace,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              )
-        else { return baseImage }
+        let colorSpace = baseImage.colorSpace ?? ShotCoordinateMath.sRGB
+        guard let context = ShotCoordinateMath.makeRGBAContext(
+            width: width,
+            height: height,
+            colorSpace: colorSpace
+        ) else { return baseImage }
 
         let canvasBounds = CGRect(x: 0, y: 0, width: width, height: height)
         context.draw(baseImage, in: canvasBounds)
@@ -585,20 +578,12 @@ nonisolated enum ShotRenderer {
 
         let outWidth = image.width + Int(paddingPx * 2)
         let outHeight = image.height + Int(paddingPx * 2)
-        guard outWidth > 0, outHeight > 0,
-              let context = CGContext(
-                  data: nil,
-                  width: outWidth,
-                  height: outHeight,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: sRGB,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              )
-        else { return image }
+        guard let context = ShotCoordinateMath.makeRGBAContext(width: outWidth, height: outHeight) else {
+            return image
+        }
 
         let canvasRect = CGRect(x: 0, y: 0, width: outWidth, height: outHeight)
-        drawBackdrop(preset: config.preset, in: canvasRect, colorSpace: sRGB, context: context)
+        drawBackdrop(preset: config.preset, in: canvasRect, colorSpace: ShotCoordinateMath.sRGB, context: context)
 
         let imageRect = CGRect(
             x: paddingPx,

@@ -85,11 +85,26 @@ nonisolated enum ShotInlineToolbarLayout {
     }
 }
 
+/// Observable placement state updated by `ShotAnchoredOverlayHost` and read by `ShotAnchoredDockContainer`.
+@Observable
+final class ShotAnchoredDockPlacement {
+    var subPanelAboveMainRow = false
+    var mainRowCentered = false
+
+    func apply(_ placement: ShotInlineToolbarLayout.Placement) {
+        if subPanelAboveMainRow != placement.subPanelAboveMainRow {
+            subPanelAboveMainRow = placement.subPanelAboveMainRow
+        }
+        if mainRowCentered != placement.mainRowCentered {
+            mainRowCentered = placement.mainRowCentered
+        }
+    }
+}
+
 /// Shared 2-tier dark-frost dock shell that locks `mainRow` in place while rendering an optional
 /// contextual `subPanel` above or below it, reporting intrinsic `mainRow` and total sizes.
 struct ShotAnchoredDockContainer<MainRow: View, SubPanel: View>: View {
-    let subPanelAboveMainRow: Bool
-    let mainRowCentered: Bool
+    let placement: ShotAnchoredDockPlacement
     var spacing: CGFloat = 6
     let onMainRowSizeChanged: (CGSize) -> Void
     let onTotalSizeChanged: (CGSize) -> Void
@@ -97,8 +112,10 @@ struct ShotAnchoredDockContainer<MainRow: View, SubPanel: View>: View {
     @ViewBuilder let subPanel: () -> SubPanel
 
     var body: some View {
-        let alignment: HorizontalAlignment = mainRowCentered ? .center : .trailing
-        let frameAlignment: Alignment = switch (subPanelAboveMainRow, mainRowCentered) {
+        let subAbove = placement.subPanelAboveMainRow
+        let centered = placement.mainRowCentered
+        let alignment: HorizontalAlignment = centered ? .center : .trailing
+        let frameAlignment: Alignment = switch (subAbove, centered) {
         case (true, true): .bottom
         case (true, false): .bottomTrailing
         case (false, true): .top
@@ -106,7 +123,7 @@ struct ShotAnchoredDockContainer<MainRow: View, SubPanel: View>: View {
         }
 
         VStack(alignment: alignment, spacing: spacing) {
-            if subPanelAboveMainRow {
+            if subAbove {
                 subPanel()
             }
             mainRow()
@@ -115,7 +132,7 @@ struct ShotAnchoredDockContainer<MainRow: View, SubPanel: View>: View {
                 } action: { newSize in
                     onMainRowSizeChanged(newSize)
                 }
-            if !subPanelAboveMainRow {
+            if !subAbove {
                 subPanel()
             }
         }
@@ -133,21 +150,17 @@ struct ShotAnchoredDockContainer<MainRow: View, SubPanel: View>: View {
 /// Hosts a lazily mounted dark-frost SwiftUI dock inside an AppKit overlay canvas and rigidly locks
 /// its primary row via `ShotInlineToolbarLayout` while contextual sub-panels pop above or below.
 final class ShotAnchoredOverlayHost<Content: View> {
+    let placement = ShotAnchoredDockPlacement()
     private let fallbackMainRowSize: CGSize
-    private let onPlacementChanged: (ShotInlineToolbarLayout.Placement) -> Void
 
-    private var host: ShotFirstMouseHostingView<Content>?
+    private var host: FirstMouseHostingView<Content>?
     private var cachedMainRowSize: CGSize = .zero
     private var cachedTotalSize: CGSize = .zero
     private var lockedMainRowFrame: CGRect?
     private var lockedMainRowCentered = false
 
-    init(
-        fallbackMainRowSize: CGSize,
-        onPlacementChanged: @escaping (ShotInlineToolbarLayout.Placement) -> Void
-    ) {
+    init(fallbackMainRowSize: CGSize) {
         self.fallbackMainRowSize = fallbackMainRowSize
-        self.onPlacementChanged = onPlacementChanged
     }
 
     isolated deinit {
@@ -168,16 +181,18 @@ final class ShotAnchoredOverlayHost<Content: View> {
         hasSubPanel: Bool,
         reanchor: Bool,
         makeContent: (
+            _ placement: ShotAnchoredDockPlacement,
             _ onMainRowSizeChanged: @escaping (CGSize) -> Void,
             _ onTotalSizeChanged: @escaping (CGSize) -> Void
         ) -> Content
     ) {
         if host == nil {
             let content = makeContent(
+                placement,
                 { [weak self] in self?.updateMainRowSize($0) },
                 { [weak self] in self?.updateTotalSize($0) }
             )
-            let hostingView = ShotFirstMouseHostingView(
+            let hostingView = FirstMouseHostingView(
                 rootView: content,
                 sizingOptions: [.intrinsicContentSize]
             )
@@ -274,15 +289,15 @@ final class ShotAnchoredOverlayHost<Content: View> {
 
     private func applyLockedLayout(totalSize: CGSize, in bounds: CGRect) {
         guard let host, let lockedFrame = lockedMainRowFrame else { return }
-        let placement = ShotInlineToolbarLayout.resolvePlacement(
+        let resolved = ShotInlineToolbarLayout.resolvePlacement(
             lockedMainRowFrame: lockedFrame,
             mainRowCentered: lockedMainRowCentered,
             totalSize: totalSize,
             in: bounds
         )
-        onPlacementChanged(placement)
-        if host.frame != placement.hostFrame {
-            host.frame = placement.hostFrame
+        placement.apply(resolved)
+        if host.frame != resolved.hostFrame {
+            host.frame = resolved.hostFrame
         }
     }
 }
@@ -298,8 +313,6 @@ final class ShotInlineToolbarState {
     var beautify: ShotBeautifyConfig
     var isWindowLocked = false
     var includeWindowShadow: Bool
-    var subPanelAboveMainRow = false
-    var subBarCentered = false
     let liveText: ShotLiveTextState
 
     init(
@@ -311,21 +324,13 @@ final class ShotInlineToolbarState {
         self.includeWindowShadow = includeWindowShadow
         self.liveText = liveText
     }
-
-    func applyPlacement(_ placement: ShotInlineToolbarLayout.Placement) {
-        if subPanelAboveMainRow != placement.subPanelAboveMainRow {
-            subPanelAboveMainRow = placement.subPanelAboveMainRow
-        }
-        if subBarCentered != placement.mainRowCentered {
-            subBarCentered = placement.mainRowCentered
-        }
-    }
 }
 
 /// 2-tier translucent dark frost floating toolbar rendered inside the opaque full-screen capture overlay.
 /// Deliberately avoids `.glassEffect` so it never samples behind the opaque frozen canvas window.
 struct ShotInlineToolbarView: View {
     @Bindable var state: ShotInlineToolbarState
+    let placement: ShotAnchoredDockPlacement
     let onSelectTool: (ShotAnnotationTool) -> Void
     let onUndo: () -> Void
     let onRedo: () -> Void
@@ -344,8 +349,7 @@ struct ShotInlineToolbarView: View {
 
     var body: some View {
         ShotAnchoredDockContainer(
-            subPanelAboveMainRow: state.subPanelAboveMainRow,
-            mainRowCentered: state.subBarCentered,
+            placement: placement,
             onMainRowSizeChanged: onMainRowSizeChanged,
             onTotalSizeChanged: onSizeChanged
         ) {
@@ -468,24 +472,21 @@ struct ShotInlineToolbarView: View {
     // MARK: - Shared Row Controls
 
     private var beautifyToggleButton: some View {
-        let active = state.isBeautifyOpen || state.beautify.isEnabled
-        let hovered = hoveredID == "beautify"
-        return ShotSymbolIcon("sparkles", baseSize: 12.5)
-            .foregroundStyle(active ? Color.white : Color.white.opacity(0.86))
-            .frame(width: 26, height: 26)
-            .background {
-                if state.isBeautifyOpen {
-                    Circle().fill(SoftLiveTheme.accent)
-                } else if state.beautify.isEnabled {
-                    Circle().fill(SoftLiveTheme.accent.opacity(0.45))
-                } else if hovered {
-                    Circle().fill(Color.white.opacity(0.12))
-                }
-            }
-            .contentShape(Circle())
-            .shotTrackHover("beautify", in: $hoveredID)
-            .onTapGesture(perform: onToggleBeautify)
-            .help(L10n.tr("美化套壳", "Beautify"))
+        let tone: ShotDarkFrostIconButton.Tone = if state.isBeautifyOpen {
+            .prominent
+        } else if state.beautify.isEnabled {
+            .active
+        } else {
+            .standard()
+        }
+        return ShotDarkFrostIconButton(
+            id: "beautify",
+            hoveredID: $hoveredID,
+            symbol: "sparkles",
+            tone: tone,
+            help: L10n.tr("美化套壳", "Beautify"),
+            action: onToggleBeautify
+        )
     }
 
     private var windowShadowChip: some View {
@@ -539,25 +540,16 @@ struct ShotInlineToolbarView: View {
     }
 
     private func toolButton(_ tool: ShotAnnotationTool) -> some View {
-        let isSelected = state.activeTool == tool
-        let id = "tool.\(tool.rawValue)"
-        let isHovered = hoveredID == id
-        return ShotSymbolIcon(tool.symbolName, baseSize: 12.5)
-            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.84))
-            .frame(width: 26, height: 26)
-            .background {
-                if isSelected {
-                    Circle().fill(SoftLiveTheme.accent)
-                } else if isHovered {
-                    Circle().fill(Color.white.opacity(0.12))
-                }
-            }
-            .contentShape(Circle())
-            .shotTrackHover(id, in: $hoveredID)
-            .onTapGesture {
-                onSelectTool(tool)
-            }
-            .help(tool.title)
+        ShotDarkFrostIconButton(
+            id: "tool.\(tool.rawValue)",
+            hoveredID: $hoveredID,
+            symbol: tool.symbolName,
+            idleOpacity: 0.84,
+            tone: state.activeTool == tool ? .prominent : .standard(),
+            help: tool.title
+        ) {
+            onSelectTool(tool)
+        }
     }
 
     private func actionIcon(
@@ -567,20 +559,14 @@ struct ShotInlineToolbarView: View {
         isEnabled: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
-        let isHovered = hoveredID == id && isEnabled
-        return ShotSymbolIcon(symbol, baseSize: 12.5)
-            .foregroundStyle(Color.white.opacity(isEnabled ? 0.88 : 0.30))
-            .frame(width: 26, height: 26)
-            .background {
-                if isHovered {
-                    Circle().fill(Color.white.opacity(0.12))
-                }
-            }
-            .contentShape(Circle())
-            .shotTrackHover(id, in: $hoveredID, isEnabled: isEnabled)
-            .onTapGesture {
-                if isEnabled { action() }
-            }
-            .help(help)
+        ShotDarkFrostIconButton(
+            id: id,
+            hoveredID: $hoveredID,
+            symbol: symbol,
+            idleOpacity: 0.88,
+            isEnabled: isEnabled,
+            help: help,
+            action: action
+        )
     }
 }

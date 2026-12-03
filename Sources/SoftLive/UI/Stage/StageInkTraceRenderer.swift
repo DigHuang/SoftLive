@@ -24,7 +24,6 @@ struct StageInkTraceRenderer {
         in contentLayer: CALayer
     ) -> Int {
         let w = size.width
-        let h = size.height
         let baseFontSize = min(68, max(40, round(w * 0.058)))
         let seed = floor(lineTime * 1000) + Double(text.count * 41)
         let lineEnd = (words.last?.end ?? (nowTime + 2)) + 0.90
@@ -68,54 +67,38 @@ struct StageInkTraceRenderer {
         }
         if !layouts.isEmpty { layouts[layouts.count - 1].margin = 0 }
 
-        let maxRowWidth = w * 0.82
-        var rows: [Range<Int>] = []
-        var rowStart = 0
-        var runningW: CGFloat = 0
-        for i in layouts.indices {
-            let itemW = layouts[i].size.width + layouts[i].margin
-            if i > rowStart && runningW + itemW > maxRowWidth {
-                rows.append(rowStart..<i)
-                rowStart = i
-                runningW = itemW
-            } else {
-                runningW += itemW
-            }
-        }
-        if rowStart < layouts.count {
-            rows.append(rowStart..<layouts.count)
-        }
-
+        let boxes = layouts.map { StageTextRenderer.WordLayoutBox(width: $0.size.width, margin: $0.margin) }
         let rowSpacing = baseFontSize * 1.62
-        let totalH = CGFloat(rows.count) * rowSpacing
-        let sideInset = max(48, w * 0.08)
-        let minRowY: CGFloat = 148
-        let maxRowY = max(minRowY, h - 78)
-        let rawTopY = floor((h - totalH) / 2 + totalH - rowSpacing / 2 + 20)
-        let spanY = CGFloat(max(0, rows.count - 1)) * rowSpacing
-        let topY = min(maxRowY, max(minRowY + min(spanY, maxRowY - minRowY), rawTopY))
+        let rowsLayout = StageTextRenderer.layoutWordRows(
+            boxes: boxes,
+            canvasSize: size,
+            maxRowWidthRatio: 0.82,
+            rowSpacing: rowSpacing
+        )
 
-        for (ri, rowRange) in rows.enumerated() {
-            var rowW: CGFloat = 0
-            for idx in rowRange {
-                rowW += layouts[idx].size.width + (idx + 1 < rowRange.upperBound ? layouts[idx].margin : 0)
-            }
+        for (ri, rowRange) in rowsLayout.rows.enumerated() {
             let rowStagger = (StageWordAnimation.lineRandom(seed: seed + Double(ri) * 19, offset: 8) - 0.5) * (w * 0.16)
-            let minCursorX = sideInset
-            let maxCursorX = max(minCursorX, w - sideInset - rowW)
-            var cursorX = min(maxCursorX, max(minCursorX, floor((w - rowW) / 2 + rowStagger)))
-            let rowY = topY - CGFloat(ri) * rowSpacing
+            var cursorX = StageTextRenderer.initialRowCursorX(
+                rowRange: rowRange,
+                boxes: boxes,
+                canvasWidth: w,
+                sideInset: rowsLayout.sideInset,
+                horizontalOffset: rowStagger
+            )
+            let rowY = rowsLayout.topY - CGFloat(ri) * rowSpacing
 
             for idx in rowRange {
                 let word = words[idx]
                 let item = layouts[idx]
                 let isLast = idx == words.count - 1
-                let halfW = item.size.width / 2
-                let minCX = sideInset + halfW
-                let maxCX = max(minCX, w - sideInset - halfW)
-                let center = CGPoint(
-                    x: min(maxCX, max(minCX, cursorX + halfW + item.dx)),
-                    y: min(maxRowY, max(minRowY, rowY + item.dy))
+                let center = StageTextRenderer.clampedWordCenter(
+                    cursorX: cursorX,
+                    rowY: rowY,
+                    wordWidth: item.size.width,
+                    dx: item.dx,
+                    dy: item.dy,
+                    canvasWidth: w,
+                    layout: rowsLayout
                 )
                 let pad: CGFloat = 24
                 let boxSize = CGSize(width: ceil(item.size.width + pad * 2), height: ceil(item.size.height + pad * 2))
@@ -125,56 +108,49 @@ struct StageInkTraceRenderer {
                 wordLayer.bounds = CGRect(origin: .zero, size: boxSize)
                 wordLayer.position = center
 
+                func makeStrokeLayer(color: CGColor, lineWidth: CGFloat, lineJoin: CAShapeLayerLineJoin = .round) -> CAShapeLayer {
+                    let layer = CAShapeLayer()
+                    layer.frame = wordLayer.bounds
+                    layer.path = glyphCGPath
+                    layer.fillColor = nil
+                    layer.strokeColor = color
+                    layer.lineWidth = lineWidth
+                    layer.lineJoin = lineJoin
+                    layer.lineCap = .round
+                    return layer
+                }
+
                 // 1. Faint Wireframe (`wireframeLayer`, 0.08 alpha) while waiting.
-                let wireframeLayer = CAShapeLayer()
-                wireframeLayer.frame = wordLayer.bounds
-                wireframeLayer.path = glyphCGPath
-                wireframeLayer.fillColor = nil
-                wireframeLayer.strokeColor = NSColor.white.withAlphaComponent(0.08).cgColor
-                wireframeLayer.lineWidth = 1.2
-                wireframeLayer.lineJoin = .round
-                wireframeLayer.lineCap = .round
+                let wireframeLayer = makeStrokeLayer(
+                    color: NSColor.white.withAlphaComponent(0.08).cgColor,
+                    lineWidth: 1.2
+                )
 
                 // 2. Main "描金" Chiseled Gold/Neon Outer Halo + Stroke (`goldHaloLayer` + `goldStrokeLayer`):
                 //    Drawn beneath `interiorMaskLayer` using a flat outer halo instead of live shadowRadius
                 //    so animating `strokeEnd` never triggers per-frame offscreen Gaussian blur passes.
                 let strokeColor = item.isClimax ? goldAccent : (palette.accent.blended(withFraction: 0.45, of: champagneGold) ?? goldAccent)
-                let goldHaloLayer = CAShapeLayer()
-                goldHaloLayer.frame = wordLayer.bounds
-                goldHaloLayer.path = glyphCGPath
-                goldHaloLayer.fillColor = nil
-                goldHaloLayer.strokeColor = strokeColor.withAlphaComponent(0.28).cgColor
-                goldHaloLayer.lineWidth = item.isClimax ? 13.0 : 11.0
-                goldHaloLayer.lineJoin = .round
-                goldHaloLayer.lineCap = .round
-
-                let goldStrokeLayer = CAShapeLayer()
-                goldStrokeLayer.frame = wordLayer.bounds
-                goldStrokeLayer.path = glyphCGPath
-                goldStrokeLayer.fillColor = nil
-                goldStrokeLayer.strokeColor = strokeColor.cgColor
-                goldStrokeLayer.lineWidth = item.isClimax ? 7.6 : 6.4
-                goldStrokeLayer.lineJoin = .round
-                goldStrokeLayer.lineCap = .round
+                let goldHaloLayer = makeStrokeLayer(
+                    color: strokeColor.withAlphaComponent(0.28).cgColor,
+                    lineWidth: item.isClimax ? 13.0 : 11.0
+                )
+                let goldStrokeLayer = makeStrokeLayer(
+                    color: strokeColor.cgColor,
+                    lineWidth: item.isClimax ? 7.6 : 6.4
+                )
 
                 // 3. Inner Razor-Sharp Champagne Gold Bevel (`innerGoldLayer`).
-                let innerGoldLayer = CAShapeLayer()
-                innerGoldLayer.frame = wordLayer.bounds
-                innerGoldLayer.path = glyphCGPath
-                innerGoldLayer.fillColor = nil
-                innerGoldLayer.strokeColor = brightCoreGold.cgColor
-                innerGoldLayer.lineWidth = 3.4
-                innerGoldLayer.lineJoin = .round
-                innerGoldLayer.lineCap = .round
+                let innerGoldLayer = makeStrokeLayer(
+                    color: brightCoreGold.cgColor,
+                    lineWidth: 3.4
+                )
 
                 // 4. Traveling White-Hot Laser Nib (`cometLaserLayer`).
-                let cometLaserLayer = CAShapeLayer()
-                cometLaserLayer.frame = wordLayer.bounds
-                cometLaserLayer.path = glyphCGPath
-                cometLaserLayer.fillColor = nil
-                cometLaserLayer.strokeColor = NSColor.white.cgColor
-                cometLaserLayer.lineWidth = 9.0
-                cometLaserLayer.lineCap = .round
+                let cometLaserLayer = makeStrokeLayer(
+                    color: NSColor.white.cgColor,
+                    lineWidth: 9.0,
+                    lineJoin: .miter
+                )
                 cometLaserLayer.opacity = 0
 
                 // 5. Dark-Glass Hollow Interior Mask (`interiorMaskLayer` with `.nonZero` winding):
@@ -322,77 +298,37 @@ struct StageInkTraceRenderer {
                     }
 
                     if times.count > 1 {
-                        let keyTimes = times.map { NSNumber(value: min(1, max(0, ($0 - nowTime) / remaining))) }
-
-                        let strokeAnim = CAKeyframeAnimation(keyPath: "strokeEnd")
-                        strokeAnim.keyTimes = keyTimes
-                        strokeAnim.values = strokeVals.map { NSNumber(value: Double($0)) }
-                        strokeAnim.duration = remaining
-
-                        let strokeOpAnim = CAKeyframeAnimation(keyPath: "opacity")
-                        strokeOpAnim.keyTimes = keyTimes
-                        strokeOpAnim.values = strokeOpVals.map { NSNumber(value: $0) }
-                        strokeOpAnim.duration = remaining
-
-                        let strokeGroup = CAAnimationGroup()
-                        strokeGroup.animations = [strokeAnim, strokeOpAnim]
-                        strokeGroup.duration = remaining
+                        let keyTimes = StageWordAnimation.normalizedKeyTimes(times, from: nowTime, duration: remaining)
+                        let strokeAnim = StageWordAnimation.keyframeAnimation(keyPath: "strokeEnd", keyTimes: keyTimes, values: strokeVals, duration: remaining)
+                        let strokeOpAnim = StageWordAnimation.keyframeAnimation(keyPath: "opacity", keyTimes: keyTimes, values: strokeOpVals, duration: remaining)
+                        let strokeGroup = StageWordAnimation.animationGroup([strokeAnim, strokeOpAnim], duration: remaining)
                         goldHaloLayer.add(strokeGroup, forKey: StageWordAnimation.key)
                         goldStrokeLayer.add(strokeGroup, forKey: StageWordAnimation.key)
                         innerGoldLayer.add(strokeGroup, forKey: StageWordAnimation.key)
                         interiorMaskLayer.add(strokeOpAnim, forKey: StageWordAnimation.key)
 
-                        let fillOpAnim = CAKeyframeAnimation(keyPath: "opacity")
-                        fillOpAnim.keyTimes = keyTimes
-                        fillOpAnim.values = fillOpVals.map { NSNumber(value: $0) }
-                        fillOpAnim.duration = remaining
+                        let fillOpAnim = StageWordAnimation.keyframeAnimation(keyPath: "opacity", keyTimes: keyTimes, values: fillOpVals, duration: remaining)
                         solidFillLayer.add(fillOpAnim, forKey: StageWordAnimation.key)
 
-                        let cometStartAnim = CAKeyframeAnimation(keyPath: "strokeStart")
-                        cometStartAnim.keyTimes = keyTimes
-                        cometStartAnim.values = cometStartVals.map { NSNumber(value: Double($0)) }
-                        cometStartAnim.duration = remaining
-
-                        let cometEndAnim = CAKeyframeAnimation(keyPath: "strokeEnd")
-                        cometEndAnim.keyTimes = keyTimes
-                        cometEndAnim.values = cometEndVals.map { NSNumber(value: Double($0)) }
-                        cometEndAnim.duration = remaining
-
-                        let cometOpAnim = CAKeyframeAnimation(keyPath: "opacity")
-                        cometOpAnim.keyTimes = keyTimes
-                        cometOpAnim.values = cometOpVals.map { NSNumber(value: $0) }
-                        cometOpAnim.duration = remaining
-
-                        let cometGroup = CAAnimationGroup()
-                        cometGroup.animations = [cometStartAnim, cometEndAnim, cometOpAnim]
-                        cometGroup.duration = remaining
+                        let cometGroup = StageWordAnimation.animationGroup([
+                            StageWordAnimation.keyframeAnimation(keyPath: "strokeStart", keyTimes: keyTimes, values: cometStartVals, duration: remaining),
+                            StageWordAnimation.keyframeAnimation(keyPath: "strokeEnd", keyTimes: keyTimes, values: cometEndVals, duration: remaining),
+                            StageWordAnimation.keyframeAnimation(keyPath: "opacity", keyTimes: keyTimes, values: cometOpVals, duration: remaining),
+                        ], duration: remaining)
                         cometLaserLayer.add(cometGroup, forKey: StageWordAnimation.key)
 
-                        let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
-                        scaleAnim.keyTimes = keyTimes
-                        scaleAnim.values = scaleVals.map { NSNumber(value: Double($0)) }
-                        scaleAnim.duration = remaining
-
-                        let rotYAnim = CAKeyframeAnimation(keyPath: "transform.rotation.y")
-                        rotYAnim.keyTimes = keyTimes
-                        rotYAnim.values = rotYVals.map { NSNumber(value: Double($0)) }
-                        rotYAnim.duration = remaining
-
-                        let wordGroup = CAAnimationGroup()
-                        wordGroup.animations = [scaleAnim, rotYAnim]
-                        wordGroup.duration = remaining
+                        let wordGroup = StageWordAnimation.animationGroup([
+                            StageWordAnimation.keyframeAnimation(keyPath: "transform.scale", keyTimes: keyTimes, values: scaleVals, duration: remaining),
+                            StageWordAnimation.keyframeAnimation(keyPath: "transform.rotation.y", keyTimes: keyTimes, values: rotYVals, duration: remaining),
+                        ], duration: remaining)
                         wordLayer.add(wordGroup, forKey: StageWordAnimation.key)
                     }
                 }
 
                 // Only trigger the expanding ghost echo + starburst on climax/final characters, not on every character!
                 if item.isClimax || isLast {
-                    let echoOutlineLayer = CAShapeLayer()
-                    echoOutlineLayer.frame = wordLayer.bounds
-                    echoOutlineLayer.path = glyphCGPath
-                    echoOutlineLayer.strokeColor = goldAccent.cgColor
-                    echoOutlineLayer.fillColor = nil
-                    echoOutlineLayer.lineWidth = 2.4
+                    let echoOutlineLayer = makeStrokeLayer(color: goldAccent.cgColor, lineWidth: 2.4, lineJoin: .miter)
+                    echoOutlineLayer.lineCap = .butt
                     echoOutlineLayer.opacity = 0
                     wordLayer.insertSublayer(echoOutlineLayer, below: wireframeLayer)
 
@@ -424,20 +360,11 @@ struct StageInkTraceRenderer {
                             eOps.append(0.0)
                         }
                         if eTimes.count > 1 {
-                            let eKeyTimes = eTimes.map { NSNumber(value: min(1, max(0, ($0 - nowTime) / remaining))) }
-                            let eScaleAnim = CAKeyframeAnimation(keyPath: "transform.scale")
-                            eScaleAnim.keyTimes = eKeyTimes
-                            eScaleAnim.values = eScales.map { NSNumber(value: Double($0)) }
-                            eScaleAnim.duration = remaining
-
-                            let eOpAnim = CAKeyframeAnimation(keyPath: "opacity")
-                            eOpAnim.keyTimes = eKeyTimes
-                            eOpAnim.values = eOps.map { NSNumber(value: $0) }
-                            eOpAnim.duration = remaining
-
-                            let eGroup = CAAnimationGroup()
-                            eGroup.animations = [eScaleAnim, eOpAnim]
-                            eGroup.duration = remaining
+                            let eKeyTimes = StageWordAnimation.normalizedKeyTimes(eTimes, from: nowTime, duration: remaining)
+                            let eGroup = StageWordAnimation.animationGroup([
+                                StageWordAnimation.keyframeAnimation(keyPath: "transform.scale", keyTimes: eKeyTimes, values: eScales, duration: remaining),
+                                StageWordAnimation.keyframeAnimation(keyPath: "opacity", keyTimes: eKeyTimes, values: eOps, duration: remaining),
+                            ], duration: remaining)
                             echoOutlineLayer.add(eGroup, forKey: StageWordAnimation.key)
                         }
                     }
@@ -482,6 +409,6 @@ struct StageInkTraceRenderer {
                 cursorX += item.size.width + item.margin
             }
         }
-        return rows.count
+        return rowsLayout.rows.count
     }
 }

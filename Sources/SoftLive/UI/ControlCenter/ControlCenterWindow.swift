@@ -52,7 +52,6 @@ final class ControlCenterState {
 final class ControlCenterWindow: NSWindow, NSWindowDelegate {
     static let defaultSize = NSSize(width: 780, height: 680)
     static let minWindowSize = NSSize(width: 740, height: 640)
-    static var windowSize: NSSize { defaultSize }
     private static let frameAutosave = "SoftLiveControlCenterWindow"
 
     let state = ControlCenterState()
@@ -107,25 +106,12 @@ final class ControlCenterWindow: NSWindow, NSWindowDelegate {
         contentView = host
 
         // Set `minSize` and `contentMinSize` AFTER assigning `contentView = host` so AppKit does not reset them.
-        minSize = Self.minWindowSize
-        contentMinSize = Self.minWindowSize
+        enforceMinimumWindowSize()
 
         let restored = setFrameUsingName(Self.frameAutosave)
         setFrameAutosaveName(Self.frameAutosave)
         if restored {
-            let targetWidth = max(frame.width, Self.minWindowSize.width)
-            let targetHeight = max(frame.height, Self.minWindowSize.height)
-            if abs(frame.width - targetWidth) > 0.5 || abs(frame.height - targetHeight) > 0.5 {
-                setFrame(
-                    NSRect(
-                        x: frame.minX,
-                        y: frame.maxY - targetHeight,
-                        width: targetWidth,
-                        height: targetHeight
-                    ),
-                    display: false
-                )
-            }
+            enforceMinimumWindowSize()
         } else if let screen = NSScreen.main?.visibleFrame {
             let origin = NSPoint(
                 x: round(screen.midX - Self.defaultSize.width / 2),
@@ -140,6 +126,16 @@ final class ControlCenterWindow: NSWindow, NSWindowDelegate {
         if let section {
             state.selectedSection = section
         }
+        enforceMinimumWindowSize()
+        state.windowSize = frame.size
+        state.isOpen = true
+        contentView?.isHidden = false
+        contentView?.frame = NSRect(origin: .zero, size: frame.size)
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+    }
+
+    private func enforceMinimumWindowSize() {
         minSize = Self.minWindowSize
         contentMinSize = Self.minWindowSize
         let targetWidth = max(frame.width, Self.minWindowSize.width)
@@ -155,12 +151,6 @@ final class ControlCenterWindow: NSWindow, NSWindowDelegate {
                 display: false
             )
         }
-        state.windowSize = frame.size
-        state.isOpen = true
-        contentView?.isHidden = false
-        contentView?.frame = NSRect(origin: .zero, size: frame.size)
-        NSApp.activate()
-        makeKeyAndOrderFront(nil)
     }
 
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
@@ -183,15 +173,15 @@ final class ControlCenterWindow: NSWindow, NSWindowDelegate {
 }
 
 struct ControlCenterView: View {
-    static let sidebarWidth: CGFloat = 172
+    private static let sidebarWidth: CGFloat = 172
     private static let githubURL = URL(string: "https://github.com/DigHuang/SoftLive")!
 
-    let model: PlaybackModel
-    let monitor: SystemMonitor
-    let cleaner: DiskCleaner
-    let shot: ShotController
-    let preferences: Preferences
-    let state: ControlCenterState
+    private let model: PlaybackModel
+    private let monitor: SystemMonitor
+    private let cleaner: DiskCleaner
+    private let shot: ShotController
+    private let preferences: Preferences
+    private let state: ControlCenterState
 
     @State private var hoveredSection: ControlCenterSection?
 
@@ -232,9 +222,8 @@ struct ControlCenterView: View {
                     .frame(width: Self.sidebarWidth, height: winHeight, alignment: .topLeading)
                     .background(VisualEffectBackground(material: .sidebar, blendingMode: .behindWindow))
 
-                Rectangle()
-                    .fill(SoftLiveTheme.hairline)
-                    .frame(width: 0.5, height: winHeight)
+                SoftLiveTheme.hairlineDivider(.vertical)
+                    .frame(height: winHeight)
                     .background(SoftLiveTheme.windowBackdrop)
 
                 detailPane
@@ -266,93 +255,80 @@ struct ControlCenterView: View {
 
     private func sidebarItem(_ section: ControlCenterSection) -> some View {
         let isSelected = state.selectedSection == section
-        let isHovered = hoveredSection == section
 
-        return HStack(spacing: 9) {
-            Image(systemName: section.icon)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isSelected ? SoftLiveTheme.accent : .secondary)
-                .frame(width: 20, alignment: .center)
+        return sidebarRow(for: section) {
+            HStack(spacing: 9) {
+                Image(systemName: section.icon)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(isSelected ? SoftLiveTheme.accent : .secondary)
+                    .frame(width: 20, alignment: .center)
 
-            Text(section.title)
-                .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                .foregroundStyle(isSelected ? .primary : .secondary)
+                Text(section.title)
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
 
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 34)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(SoftLiveTheme.selectionFill)
-            } else if isHovered {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(SoftLiveTheme.insetWell)
-            }
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .onHover { hovering in
-            if hovering {
-                if hoveredSection != section { hoveredSection = section }
-            } else if hoveredSection == section {
-                hoveredSection = nil
-            }
-        }
-        .onTapGesture {
-            withAnimation(.snappy(duration: 0.16)) {
-                state.selectedSection = section
+                Spacer(minLength: 0)
             }
         }
     }
 
     private var brandFooterEntry: some View {
         let isSelected = state.selectedSection == .about
-        let isHovered = hoveredSection == .about
 
-        return HStack(spacing: 8) {
-            Image(nsImage: BrandAssets.appIcon)
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 20, height: 20)
+        return sidebarRow(for: .about) {
+            HStack(spacing: 8) {
+                Image(nsImage: BrandAssets.appIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 20, height: 20)
 
-            Text("SoftLive")
-                .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .lineLimit(1)
+                Text("SoftLive")
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
 
-            Spacer(minLength: 4)
+                Spacer(minLength: 4)
 
-            Text(appVersionString)
-                .font(.system(size: 10.5, weight: .regular).monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 34)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(SoftLiveTheme.selectionFill)
-            } else if isHovered {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(SoftLiveTheme.insetWell)
+                Text(appVersionString)
+                    .font(.system(size: 10.5, weight: .regular).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .onHover { hovering in
-            if hovering {
-                if hoveredSection != .about { hoveredSection = .about }
-            } else if hoveredSection == .about {
-                hoveredSection = nil
+    }
+
+    private func sidebarRow<Content: View>(
+        for section: ControlCenterSection,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let isSelected = state.selectedSection == section
+        let isHovered = hoveredSection == section
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+        return content()
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background {
+                if isSelected {
+                    shape.fill(SoftLiveTheme.selectionFill)
+                } else if isHovered {
+                    shape.fill(SoftLiveTheme.insetWell)
+                }
             }
-        }
-        .onTapGesture {
-            withAnimation(.snappy(duration: 0.16)) {
-                state.selectedSection = .about
+            .contentShape(shape)
+            .onHover { hovering in
+                if hovering {
+                    if hoveredSection != section { hoveredSection = section }
+                } else if hoveredSection == section {
+                    hoveredSection = nil
+                }
             }
-        }
+            .onTapGesture {
+                withAnimation(.snappy(duration: 0.16)) {
+                    state.selectedSection = section
+                }
+            }
     }
 
     // MARK: - Right Detail Pane
@@ -644,27 +620,14 @@ struct ControlCenterView: View {
     }
 
     private func shortcutRow(title: String, shortcut: String) -> some View {
-        HStack(spacing: 12) {
-            Text(title)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            Spacer(minLength: 8)
-
+        ControlCenterForm.row(title, height: 40) {
             Text(shortcut)
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .frame(height: 22)
-                .background(SoftLiveTheme.insetWell, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(SoftLiveTheme.hairline, lineWidth: 0.5)
-                }
+                .frostInsetChrome(cornerRadius: 5)
                 .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 40)
     }
 }

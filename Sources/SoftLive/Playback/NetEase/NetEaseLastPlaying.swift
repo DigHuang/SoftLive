@@ -184,7 +184,7 @@ final class NetEaseLastPlaying {
 
     private static func modified(_ url: URL) -> Date {
         // Fresh value every time: URL resource values are cached per URL instance.
-        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date) ?? .distantPast
+        ((try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)))?[.modificationDate] as? Date) ?? .distantPast
     }
 
     // MARK: Decoding
@@ -276,10 +276,14 @@ final class NetEaseLastPlaying {
         let recordStart: Int
         var index: Int
 
-        mutating func nextByte() -> UInt8? {
+        private mutating func skipBlockHeaderIfNeeded() {
             if index > recordStart, (fileOffset + index).isMultiple(of: NetEaseLastPlaying.blockSize) {
                 index += NetEaseLastPlaying.blockHeaderSize
             }
+        }
+
+        mutating func nextByte() -> UInt8? {
+            skipBlockHeaderIfNeeded()
             guard index < bytes.count else { return nil }
             defer { index += 1 }
             return bytes[index]
@@ -290,9 +294,7 @@ final class NetEaseLastPlaying {
             var data = Data()
             data.reserveCapacity(count)
             while data.count < count {
-                if index > recordStart, (fileOffset + index).isMultiple(of: NetEaseLastPlaying.blockSize) {
-                    index += NetEaseLastPlaying.blockHeaderSize
-                }
+                skipBlockHeaderIfNeeded()
                 guard index < bytes.count else { return nil }
                 let room = NetEaseLastPlaying.blockSize - ((fileOffset + index) % NetEaseLastPlaying.blockSize)
                 let step = min(count - data.count, room)

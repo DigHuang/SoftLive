@@ -87,7 +87,7 @@ struct KaraokeLayerViewTests {
             LyricWord(start: 12, duration: 1, text: "世界"),
         ]
         let line = LyricLine(time: 10, text: "我的世界", words: words)
-        let track = Track(id: "1", title: "Song", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let track = Track(id: "1", title: "Song", artist: "Artist", duration: 180, source: .netEase)
         let playback = PlaybackState(track: track, isPlaying: true, position: 10, at: .now)
 
         let view = KaraokeLayerView(frame: NSRect(x: 0, y: 0, width: 300, height: 32))
@@ -173,7 +173,7 @@ struct KaraokeLayerViewTests {
     @Test func rendersThreeDotInterludeAndAdvancesAcrossThirds() throws {
         let interlude = Interlude(start: 10, end: 25)
         let interludeWords = KaraokeLayerView.interludeWords(for: interlude)
-        let track = Track(id: "1", title: "Song", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let track = Track(id: "1", title: "Song", artist: "Artist", duration: 180, source: .netEase)
         let playing = PlaybackState(track: track, isPlaying: true, position: 10, at: .now)
 
         let view = KaraokeLayerView(frame: NSRect(x: 0, y: 0, width: 300, height: 32))
@@ -279,12 +279,12 @@ struct KaraokeLayerViewTests {
                         state: centerState
                     )
                 )
-                centerHost.frame = NSRect(origin: .zero, size: ControlCenterWindow.windowSize)
+                centerHost.frame = NSRect(origin: .zero, size: ControlCenterWindow.defaultSize)
                 centerHost.layoutSubtreeIfNeeded()
-                #expect(centerHost.fittingSize == ControlCenterWindow.windowSize)
+                #expect(centerHost.fittingSize == ControlCenterWindow.defaultSize)
                 let centerRep = try #require(centerHost.bitmapImageRepForCachingDisplay(in: centerHost.bounds))
                 centerHost.cacheDisplay(in: centerHost.bounds, to: centerRep)
-                #expect(centerRep.pixelsWide >= Int(ControlCenterWindow.windowSize.width))
+                #expect(centerRep.pixelsWide >= Int(ControlCenterWindow.defaultSize.width))
 
                 let probeX = Int( CGFloat(centerRep.pixelsWide) * 0.55 )
                 let bgColor = try #require(centerRep.colorAt(x: probeX, y: 4))
@@ -410,7 +410,7 @@ struct KaraokeLayerViewTests {
             LyricWord(start: 10.4, duration: 0.8, text: String(longText.dropFirst(20))),
         ]
         let line = LyricLine(time: 10, text: longText, words: words)
-        let track = Track(id: "1", title: "Song", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let track = Track(id: "1", title: "Song", artist: "Artist", duration: 180, source: .netEase)
         let playing = PlaybackState(track: track, isPlaying: true, position: 10, at: .now)
 
         let view = KaraokeLayerView(frame: NSRect(x: 0, y: 0, width: 300, height: 42))
@@ -510,7 +510,7 @@ struct KaraokeLayerViewTests {
         preferences.showsDesktopWidget = true
         preferences.showsDesktopLyrics = true
 
-        let track = Track(id: "preview-1", title: "测试曲目", artist: "歌手", album: "", duration: 215, source: .netEase)
+        let track = Track(id: "preview-1", title: "测试曲目", artist: "歌手", duration: 215, source: .netEase)
         let source = PreviewSource()
         source.state = PlaybackState(track: track, isPlaying: false, position: 42, at: .now)
         let lyrics = Lyrics(lines: [

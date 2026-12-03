@@ -257,81 +257,37 @@ final class KaraokeLayerView: NSView {
         }
         wordRanges = ranges
 
-        let pixelW = max(1, Int(ceil(width * key.backingScale)))
-        let pixelH = max(1, Int(ceil(height * key.backingScale)))
-
-        func rasterize(fillColor: NSColor, tightShadowAlpha: CGFloat, ambientShadowAlpha: CGFloat) -> CGImage? {
-            guard let ctx = CGContext(
-                data: nil,
-                width: pixelW,
-                height: pixelH,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            ) else { return nil }
-
-            ctx.scaleBy(x: key.backingScale, y: key.backingScale)
+        let sungImage = rasterizeBitmap(
+            key: key,
+            fillColor: key.color,
+            tightShadowAlpha: 0.62,
+            ambientShadowAlpha: 0.45
+        ) { ctx, drawColor in
             ctx.translateBy(x: originX, y: baselineY)
             ctx.scaleBy(x: textScale, y: textScale)
-
             let drawLine = CTLineCreateWithAttributedString(NSAttributedString(string: key.text, attributes: [
                 .font: font,
-                .foregroundColor: fillColor
+                .foregroundColor: drawColor
             ]))
-
-            if key.hasShadow {
-                let fillAlpha = fillColor.alphaComponent
-                let opaqueLine = fillAlpha < 1 ? CTLineCreateWithAttributedString(NSAttributedString(string: key.text, attributes: [
+            ctx.textPosition = .zero
+            CTLineDraw(drawLine, ctx)
+        }
+        let unsungImage = key.hasShadow
+            ? rasterizeBitmap(
+                key: key,
+                fillColor: NSColor(white: 1.0, alpha: 0.56),
+                tightShadowAlpha: 0.52,
+                ambientShadowAlpha: 0.36
+            ) { ctx, drawColor in
+                ctx.translateBy(x: originX, y: baselineY)
+                ctx.scaleBy(x: textScale, y: textScale)
+                let drawLine = CTLineCreateWithAttributedString(NSAttributedString(string: key.text, attributes: [
                     .font: font,
-                    .foregroundColor: fillColor.withAlphaComponent(1)
-                ])) : drawLine
-
-                // Soft ambient shadow pass for depth.
-                ctx.saveGState()
-                ctx.setShadow(
-                    offset: CGSize(width: 0, height: -2),
-                    blur: 8,
-                    color: NSColor.black.withAlphaComponent(ambientShadowAlpha).cgColor
-                )
-                ctx.textPosition = .zero
-                CTLineDraw(opaqueLine, ctx)
-                ctx.restoreGState()
-
-                // Crisp contact shadow pass for edge legibility on light backgrounds.
-                // Drawing with opaque fill overwrites the contact shadow inside the glyph interior.
-                ctx.saveGState()
-                ctx.setShadow(
-                    offset: CGSize(width: 0, height: -0.8),
-                    blur: 2,
-                    color: NSColor.black.withAlphaComponent(tightShadowAlpha).cgColor
-                )
-                ctx.textPosition = .zero
-                CTLineDraw(opaqueLine, ctx)
-                ctx.restoreGState()
-
-                // Attenuate only the glyph interior to `fillAlpha` while keeping outer shadows intact.
-                if fillAlpha < 1 {
-                    let maskLine = CTLineCreateWithAttributedString(NSAttributedString(string: key.text, attributes: [
-                        .font: font,
-                        .foregroundColor: NSColor.black.withAlphaComponent(1 - fillAlpha)
-                    ]))
-                    ctx.saveGState()
-                    ctx.setBlendMode(.destinationOut)
-                    ctx.textPosition = .zero
-                    CTLineDraw(maskLine, ctx)
-                    ctx.restoreGState()
-                }
-            } else {
+                    .foregroundColor: drawColor
+                ]))
                 ctx.textPosition = .zero
                 CTLineDraw(drawLine, ctx)
             }
-            return ctx.makeImage()
-        }
-
-        let sungImage = rasterize(fillColor: key.color, tightShadowAlpha: 0.62, ambientShadowAlpha: 0.45)
-        let unsungImage = key.hasShadow
-            ? rasterize(fillColor: NSColor(white: 1.0, alpha: 0.56), tightShadowAlpha: 0.52, ambientShadowAlpha: 0.36)
             : sungImage
         applyRasterizedImages(sungImage: sungImage, unsungImage: unsungImage, key: key)
     }
@@ -359,68 +315,88 @@ final class KaraokeLayerView: NSView {
         }
         wordRanges = ranges
 
-        let pixelW = max(1, Int(ceil(width * key.backingScale)))
-        let pixelH = max(1, Int(ceil(height * key.backingScale)))
-
-        func rasterizeDots(fillColor: NSColor, tightShadowAlpha: CGFloat, ambientShadowAlpha: CGFloat) -> CGImage? {
-            guard let ctx = CGContext(
-                data: nil,
-                width: pixelW,
-                height: pixelH,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            ) else { return nil }
-
-            ctx.scaleBy(x: key.backingScale, y: key.backingScale)
-            if key.hasShadow {
-                let fillAlpha = fillColor.alphaComponent
-                let opaqueColor = fillColor.withAlphaComponent(1).cgColor
-
-                ctx.saveGState()
-                ctx.setShadow(
-                    offset: CGSize(width: 0, height: -2),
-                    blur: 8,
-                    color: NSColor.black.withAlphaComponent(ambientShadowAlpha).cgColor
-                )
-                ctx.setFillColor(opaqueColor)
-                ctx.addPath(dotsPath)
-                ctx.fillPath()
-                ctx.restoreGState()
-
-                ctx.saveGState()
-                ctx.setShadow(
-                    offset: CGSize(width: 0, height: -0.8),
-                    blur: 2,
-                    color: NSColor.black.withAlphaComponent(tightShadowAlpha).cgColor
-                )
-                ctx.setFillColor(opaqueColor)
-                ctx.addPath(dotsPath)
-                ctx.fillPath()
-                ctx.restoreGState()
-
-                if fillAlpha < 1 {
-                    ctx.saveGState()
-                    ctx.setBlendMode(.destinationOut)
-                    ctx.setFillColor(NSColor.black.withAlphaComponent(1 - fillAlpha).cgColor)
-                    ctx.addPath(dotsPath)
-                    ctx.fillPath()
-                    ctx.restoreGState()
-                }
-            } else {
-                ctx.setFillColor(fillColor.cgColor)
-                ctx.addPath(dotsPath)
-                ctx.fillPath()
-            }
-            return ctx.makeImage()
+        let drawDots: (CGContext, NSColor) -> Void = { ctx, drawColor in
+            ctx.setFillColor(drawColor.cgColor)
+            ctx.addPath(dotsPath)
+            ctx.fillPath()
         }
-
-        let sungImage = rasterizeDots(fillColor: key.color, tightShadowAlpha: 0.62, ambientShadowAlpha: 0.45)
+        let sungImage = rasterizeBitmap(
+            key: key,
+            fillColor: key.color,
+            tightShadowAlpha: 0.62,
+            ambientShadowAlpha: 0.45,
+            drawShape: drawDots
+        )
         let unsungImage = key.hasShadow
-            ? rasterizeDots(fillColor: NSColor(white: 1.0, alpha: 0.56), tightShadowAlpha: 0.52, ambientShadowAlpha: 0.36)
+            ? rasterizeBitmap(
+                key: key,
+                fillColor: NSColor(white: 1.0, alpha: 0.56),
+                tightShadowAlpha: 0.52,
+                ambientShadowAlpha: 0.36,
+                drawShape: drawDots
+            )
             : sungImage
         applyRasterizedImages(sungImage: sungImage, unsungImage: unsungImage, key: key)
+    }
+
+    private func rasterizeBitmap(
+        key: RenderKey,
+        fillColor: NSColor,
+        tightShadowAlpha: CGFloat,
+        ambientShadowAlpha: CGFloat,
+        drawShape: (CGContext, NSColor) -> Void
+    ) -> CGImage? {
+        let pixelW = max(1, Int(ceil(key.size.width * key.backingScale)))
+        let pixelH = max(1, Int(ceil(key.size.height * key.backingScale)))
+        guard let ctx = CGContext(
+            data: nil,
+            width: pixelW,
+            height: pixelH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+
+        ctx.scaleBy(x: key.backingScale, y: key.backingScale)
+        if key.hasShadow {
+            let fillAlpha = fillColor.alphaComponent
+            let opaqueColor = fillAlpha < 1 ? fillColor.withAlphaComponent(1) : fillColor
+
+            // Soft ambient shadow pass for depth.
+            ctx.saveGState()
+            ctx.setShadow(
+                offset: CGSize(width: 0, height: -2),
+                blur: 8,
+                color: NSColor.black.withAlphaComponent(ambientShadowAlpha).cgColor
+            )
+            drawShape(ctx, opaqueColor)
+            ctx.restoreGState()
+
+            // Crisp contact shadow pass for edge legibility on light backgrounds.
+            // Drawing with opaque fill overwrites the contact shadow inside the interior.
+            ctx.saveGState()
+            ctx.setShadow(
+                offset: CGSize(width: 0, height: -0.8),
+                blur: 2,
+                color: NSColor.black.withAlphaComponent(tightShadowAlpha).cgColor
+            )
+            drawShape(ctx, opaqueColor)
+            ctx.restoreGState()
+
+            // Attenuate only the shape interior to `fillAlpha` while keeping outer shadows intact.
+            if fillAlpha < 1 {
+                ctx.saveGState()
+                ctx.setBlendMode(.destinationOut)
+                drawShape(ctx, NSColor.black.withAlphaComponent(1 - fillAlpha))
+                ctx.restoreGState()
+            }
+        } else {
+            ctx.saveGState()
+            drawShape(ctx, fillColor)
+            ctx.restoreGState()
+        }
+        return ctx.makeImage()
     }
 
     private func applyRasterizedImages(sungImage: CGImage?, unsungImage: CGImage?, key: RenderKey) {
@@ -509,20 +485,17 @@ final class KaraokeLayerView: NSView {
         // Model state is the finished state so the line stays fully lit after the animation completes.
         setClipWidth(width)
 
-        let sungAnim = CAKeyframeAnimation(keyPath: "bounds")
-        sungAnim.values = sungValues
-        sungAnim.keyTimes = keyTimes
-        sungAnim.duration = remaining
-        sungAnim.calculationMode = .linear
+        sungClipLayer.add(makeBoundsAnimation(values: sungValues, keyTimes: keyTimes, duration: remaining), forKey: Self.karaokeKey)
+        unsungClipLayer.add(makeBoundsAnimation(values: unsungValues, keyTimes: keyTimes, duration: remaining), forKey: Self.karaokeKey)
+    }
 
-        let unsungAnim = CAKeyframeAnimation(keyPath: "bounds")
-        unsungAnim.values = unsungValues
-        unsungAnim.keyTimes = keyTimes
-        unsungAnim.duration = remaining
-        unsungAnim.calculationMode = .linear
-
-        sungClipLayer.add(sungAnim, forKey: Self.karaokeKey)
-        unsungClipLayer.add(unsungAnim, forKey: Self.karaokeKey)
+    private func makeBoundsAnimation(values: [NSValue], keyTimes: [NSNumber], duration: TimeInterval) -> CAKeyframeAnimation {
+        let animation = CAKeyframeAnimation(keyPath: "bounds")
+        animation.values = values
+        animation.keyTimes = keyTimes
+        animation.duration = duration
+        animation.calculationMode = .linear
+        return animation
     }
 
     private func setClipWidth(_ x: CGFloat) {

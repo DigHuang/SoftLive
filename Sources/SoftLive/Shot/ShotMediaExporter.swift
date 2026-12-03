@@ -22,10 +22,13 @@ nonisolated enum ShotFileStorage {
         "\(prefix) \(date.formatted(filenameDateFormat))"
     }
 
+    static func exists(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+    }
+
     static func ensureDirectory(_ directory: URL) throws {
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: directory.path(percentEncoded: false)) {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        if !exists(directory) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
     }
 
@@ -33,27 +36,21 @@ nonisolated enum ShotFileStorage {
         prefix: String,
         fileExtension: String,
         in directory: URL,
-        date: Date = Date()
+        date: Date = .now
     ) -> URL {
-        let fm = FileManager.default
         let baseName = filenameStem(prefix: prefix, date: date)
         var candidate = directory.appending(path: "\(baseName).\(fileExtension)")
         var suffix = 2
-        while fm.fileExists(atPath: candidate.path(percentEncoded: false)) {
+        while exists(candidate) {
             candidate = directory.appending(path: "\(baseName) (\(suffix)).\(fileExtension)")
             suffix += 1
         }
         return candidate
     }
 
-    static func canonicalPath(_ url: URL) -> String {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
-        return path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
-    }
-
-    static func isFile(_ url: URL, inside directory: URL) -> Bool {
-        let root = canonicalPath(directory)
-        let target = canonicalPath(url)
+    fileprivate static func isFile(_ url: URL, inside directory: URL) -> Bool {
+        let root = PathUtilities.canonicalResolvedPath(directory)
+        let target = PathUtilities.canonicalResolvedPath(url)
         return target.hasPrefix(root + "/")
     }
 
@@ -62,7 +59,7 @@ nonisolated enum ShotFileStorage {
         keeping protectedURLs: Set<URL> = [],
         maxFiles: Int = defaultMaxStagingFiles,
         maxAge: TimeInterval = defaultMaxStagingAge,
-        now: Date = Date()
+        now: Date = .now
     ) {
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(
@@ -71,13 +68,13 @@ nonisolated enum ShotFileStorage {
             options: [.skipsHiddenFiles]
         ) else { return }
 
-        let protectedPaths = Set(protectedURLs.map(canonicalPath))
+        let protectedPaths = Set(protectedURLs.map(PathUtilities.canonicalResolvedPath))
         let cutoff = now.addingTimeInterval(-maxAge)
         var protectedCount = 0
         var candidates: [(url: URL, modifiedAt: Date)] = []
 
         for entry in entries {
-            let path = canonicalPath(entry)
+            let path = PathUtilities.canonicalResolvedPath(entry)
             if protectedPaths.contains(path) {
                 protectedCount += 1
                 continue
@@ -125,13 +122,14 @@ nonisolated enum ShotMediaExporter {
     /// Prunes stale temporary recording files while retaining active URLs.
     static func pruneTempDirectory(
         keeping activeURLs: Set<URL> = [],
-        now: Date = Date(),
+        now: Date = .now,
         directory: URL = recordingsTempDirectory
     ) {
         ShotFileStorage.pruneDirectory(directory, keeping: activeURLs, now: now)
     }
 
     /// Dispatches a trim/conversion export to either MP4 or GIF based on `format`.
+    @concurrent
     static func export(
         sourceURL: URL,
         trimRange: ClosedRange<TimeInterval>? = nil,
@@ -162,39 +160,25 @@ nonisolated enum ShotMediaExporter {
 
     /// Exports `sourceURL` as MP4, optionally trimmed to `trimRange` and encoded with `codec`.
     /// Uses an instant lossless copy when untrimmed and the source already uses `codec`.
+    @concurrent
     static func exportMP4(
         sourceURL: URL,
         trimRange: ClosedRange<TimeInterval>? = nil,
         codec: ShotVideoCodec = .h264,
         to destinationURL: URL
     ) async throws -> URL {
-        try Task.checkCancellation()
-        let asset = AVURLAsset(url: sourceURL)
-        let duration = try await asset.load(.duration).seconds
-        guard duration.isFinite, duration > 0 else {
-            throw ShotRecordingError.exportFailed("Invalid source duration")
-        }
-        try Task.checkCancellation()
-
-        let isTrimmed: Bool
-        let resolvedRange: CMTimeRange
-        if let trimRange {
-            let start = min(max(0, trimRange.lowerBound), max(0, duration - 0.05))
-            let end = min(max(start + 0.05, trimRange.upperBound), duration)
-            isTrimmed = start > 0.05 || (duration - end) > 0.05
-            resolvedRange = CMTimeRange(
+        let (asset, duration, start, end, isTrimmed) = try await loadExportWindow(
+            sourceURL: sourceURL,
+            trimRange: trimRange
+        )
+        let resolvedRange = trimRange == nil
+            ? CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 600))
+            : CMTimeRange(
                 start: CMTime(seconds: start, preferredTimescale: 600),
                 end: CMTime(seconds: end, preferredTimescale: 600)
             )
-        } else {
-            isTrimmed = false
-            resolvedRange = CMTimeRange(
-                start: .zero,
-                duration: CMTime(seconds: duration, preferredTimescale: 600)
-            )
-        }
 
-        let sameFile = ShotFileStorage.canonicalPath(sourceURL) == ShotFileStorage.canonicalPath(destinationURL)
+        let sameFile = PathUtilities.canonicalResolvedPath(sourceURL) == PathUtilities.canonicalResolvedPath(destinationURL)
         let sourceMatchesCodec = await videoTrackMatchesCodec(asset: asset, codec: codec)
         try Task.checkCancellation()
 
@@ -250,6 +234,7 @@ nonisolated enum ShotMediaExporter {
 
     /// Exports `sourceURL` (optionally trimmed to `trimRange`) as an animated GIF via native ImageIO.
     /// Streams one decoded frame at a time into `CGImageDestination` for O(1) RAM usage and crisp per-frame local color tables.
+    @concurrent
     static func exportGIF(
         sourceURL: URL,
         trimRange: ClosedRange<TimeInterval>? = nil,
@@ -257,17 +242,12 @@ nonisolated enum ShotMediaExporter {
         maxWidth: Int? = 720,
         to destinationURL: URL
     ) async throws -> URL {
-        try Task.checkCancellation()
-        let asset = AVURLAsset(url: sourceURL)
-        let duration = try await asset.load(.duration).seconds
-        guard duration.isFinite, duration > 0 else {
-            throw ShotRecordingError.exportFailed("Invalid source duration")
-        }
-        try Task.checkCancellation()
+        let (asset, _, start, end, _) = try await loadExportWindow(
+            sourceURL: sourceURL,
+            trimRange: trimRange
+        )
 
         let clampedFPS = min(max(fps, 1), 30)
-        let start = min(max(0, trimRange?.lowerBound ?? 0), max(0, duration - 0.05))
-        let end = min(max(start + 0.05, trimRange?.upperBound ?? duration), duration)
         let span = max(0.05, end - start)
         let frameDelay = 1.0 / Double(clampedFPS)
 
@@ -359,6 +339,7 @@ nonisolated enum ShotMediaExporter {
     }
 
     /// Generates a single thumbnail frame at `time` (seconds), falling back to `0s` if needed.
+    @concurrent
     static func generateThumbnail(for url: URL, at time: TimeInterval = 0) async -> CGImage? {
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
@@ -393,6 +374,7 @@ nonisolated enum ShotMediaExporter {
     }
 
     /// Generates `count` evenly spaced filmstrip frames scaled to `targetHeight` for the trim timeline.
+    @concurrent
     static func generateFilmstrip(for url: URL, count: Int, targetHeight: CGFloat) async -> [CGImage] {
         let clampedCount = min(max(count, 1), 32)
         let asset = AVURLAsset(url: url)
@@ -439,7 +421,7 @@ nonisolated enum ShotMediaExporter {
         from sourceURL: URL,
         format: ShotRecordingFormat,
         to directory: URL,
-        date: Date = Date()
+        date: Date = .now
     ) throws -> URL {
         try ShotFileStorage.ensureDirectory(directory)
         let destination = ShotFileStorage.uniqueSaveURL(
@@ -453,6 +435,27 @@ nonisolated enum ShotMediaExporter {
     }
 
     // MARK: - Private Helpers
+
+    private static func loadExportWindow(
+        sourceURL: URL,
+        trimRange: ClosedRange<TimeInterval>?
+    ) async throws -> (asset: AVURLAsset, duration: TimeInterval, start: TimeInterval, end: TimeInterval, isTrimmed: Bool) {
+        try Task.checkCancellation()
+        let asset = AVURLAsset(url: sourceURL)
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0 else {
+            throw ShotRecordingError.exportFailed("Invalid source duration")
+        }
+        try Task.checkCancellation()
+
+        guard let trimRange else {
+            return (asset, duration, 0, duration, false)
+        }
+        let start = min(max(0, trimRange.lowerBound), max(0, duration - 0.05))
+        let end = min(max(start + 0.05, trimRange.upperBound), duration)
+        let isTrimmed = start > 0.05 || (duration - end) > 0.05
+        return (asset, duration, start, end, isTrimmed)
+    }
 
     private static func exportPreset(for codec: ShotVideoCodec) -> String {
         switch codec {
@@ -486,9 +489,8 @@ nonisolated enum ShotMediaExporter {
 
     private static func prepareDestination(_ url: URL) throws {
         try ShotFileStorage.ensureDirectory(url.deletingLastPathComponent())
-        let fm = FileManager.default
-        if fm.fileExists(atPath: url.path(percentEncoded: false)) {
-            try fm.removeItem(at: url)
+        if ShotFileStorage.exists(url) {
+            try FileManager.default.removeItem(at: url)
         }
     }
 }

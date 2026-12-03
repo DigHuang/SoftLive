@@ -10,33 +10,21 @@ private final class ShotEditorWindowState {
 
 /// Secondary post-commit Re-edit & Studio window opened on demand from Quick Access cards or Pinned windows.
 /// Preserves all vector annotations and beautify configuration created on the frozen capture stage.
-final class ShotEditorWindow: NSWindow, NSWindowDelegate {
+final class ShotEditorWindow: ShotStudioWindow {
     fileprivate static let defaultSize = NSSize(width: 980, height: 680)
-    fileprivate static let minWindowSize = NSSize(width: 820, height: 580)
+    override class var minimumWindowSize: NSSize { NSSize(width: 820, height: 580) }
 
     let document: ShotDocument
-    private weak var controller: ShotController?
+    private weak let controller: ShotController?
     private let windowState = ShotEditorWindowState()
-
-    override var minSize: NSSize {
-        get { Self.minWindowSize }
-        set { super.minSize = Self.minWindowSize }
-    }
-
-    override var contentMinSize: NSSize {
-        get { Self.minWindowSize }
-        set { super.contentMinSize = Self.minWindowSize }
-    }
 
     init(document: ShotDocument, controller: ShotController) {
         self.document = document
         self.controller = controller
 
         super.init(
-            contentRect: NSRect(origin: .zero, size: Self.defaultSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+            title: L10n.tr("SoftLive Shot 编辑器", "SoftLive Shot Studio"),
+            defaultSize: Self.defaultSize
         )
 
         windowState.liveTextOverlay.hitMode = .fullInterior
@@ -44,64 +32,25 @@ final class ShotEditorWindow: NSWindow, NSWindowDelegate {
             self?.controller?.copyRecognizedText(text)
         }
 
-        title = L10n.tr("SoftLive Shot 编辑器", "SoftLive Shot Studio")
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-        isMovableByWindowBackground = false
-        isReleasedWhenClosed = false
-        collectionBehavior = [.moveToActiveSpace, .fullScreenNone]
-        delegate = self
-
         let rootView = ShotEditorView(
             document: document,
             controller: controller,
             windowState: windowState,
             onDone: { [weak self] in self?.close() }
         )
-        let host = NSHostingView(rootView: rootView)
-        host.sizingOptions = []
-        host.autoresizingMask = [.width, .height]
-        host.frame = NSRect(origin: .zero, size: Self.defaultSize)
-        contentView = host
-
-        minSize = Self.minWindowSize
-        contentMinSize = Self.minWindowSize
-
-        if let visible = NSScreen.main?.visibleFrame {
-            setFrameOrigin(NSPoint(
-                x: round(visible.midX - Self.defaultSize.width / 2),
-                y: round(visible.midY - Self.defaultSize.height / 2)
-            ))
-        }
-        windowState.windowSize = frame.size
-    }
-
-    func show() {
-        windowState.windowSize = frame.size
-        contentView?.frame = NSRect(origin: .zero, size: frame.size)
-        NSApp.activate()
-        makeKeyAndOrderFront(nil)
+        installStudioContent(rootView)
     }
 
     func deactivateLiveText() {
         windowState.liveTextOverlay.deactivate()
     }
 
-    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        NSSize(
-            width: max(frameSize.width, Self.minWindowSize.width),
-            height: max(frameSize.height, Self.minWindowSize.height)
-        )
+    override func didUpdateWindowSize(_ size: NSSize) {
+        windowState.windowSize = size
     }
 
-    func windowDidResize(_ notification: Notification) {
-        windowState.windowSize = frame.size
-        contentView?.frame = NSRect(origin: .zero, size: frame.size)
-    }
-
-    func windowWillClose(_ notification: Notification) {
+    override func willCloseStudioWindow() {
         deactivateLiveText()
-        contentView = nil
         controller?.closeEditor()
     }
 
@@ -162,8 +111,9 @@ private struct ShotEditorView: View {
     var body: some View {
         let _ = document.revision
         let renderedSize = document.logicalSize
-        let winWidth = max(windowState.windowSize.width, ShotEditorWindow.minWindowSize.width)
-        let winHeight = max(windowState.windowSize.height, ShotEditorWindow.minWindowSize.height)
+        let minSize = ShotEditorWindow.minimumWindowSize
+        let winWidth = max(windowState.windowSize.width, minSize.width)
+        let winHeight = max(windowState.windowSize.height, minSize.height)
 
         VStack(spacing: 0) {
             topToolbar
@@ -172,7 +122,7 @@ private struct ShotEditorView: View {
                 .frame(height: 52)
                 .background(SoftLiveTheme.surface)
 
-            Rectangle().fill(SoftLiveTheme.hairline).frame(height: 0.5)
+            SoftLiveTheme.hairlineDivider()
 
             HStack(spacing: 0) {
                 ShotEditorCanvasRepresentable(
@@ -189,14 +139,14 @@ private struct ShotEditorView: View {
                 .background(SoftLiveTheme.windowBackdrop)
 
                 if showBeautifyInspector {
-                    Rectangle().fill(SoftLiveTheme.hairline).frame(width: 0.5)
+                    SoftLiveTheme.hairlineDivider(.vertical)
                     beautifyInspector
                         .frame(width: 248)
                         .background(SoftLiveTheme.surface)
                 }
             }
 
-            Rectangle().fill(SoftLiveTheme.hairline).frame(height: 0.5)
+            SoftLiveTheme.hairlineDivider()
 
             bottomBar(logicalSize: renderedSize)
                 .padding(.horizontal, 16)
@@ -524,6 +474,7 @@ private final class ShotEditorCanvasView: NSView {
 
     private func scheduleCommitTextSessionIfNeeded() {
         guard textSession.isActive else { return }
+        // Defer committing past SwiftUI `updateNSView` / AppKit `layout()` so `@Observable` document state isn't mutated mid-pass.
         DispatchQueue.main.async { [weak self] in
             self?.textSession.commit(save: true)
         }
@@ -720,33 +671,22 @@ private final class ShotEditorCanvasView: NSView {
             height: crop.height * layout.scaleY
         )
 
-        ctx.saveGState()
-        let mask = CGMutablePath()
-        mask.addRect(targetRect)
-        mask.addRect(cropViewRect)
-        ctx.addPath(mask)
-        ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45))
-        ctx.fillPath(using: .evenOdd)
+        ShotOverlayDrawing.drawDimmedScrim(in: targetRect, cutout: cropViewRect, alpha: 0.45, context: ctx)
 
+        ctx.saveGState()
         ctx.setStrokeColor(SoftLiveTheme.accentNSColor.cgColor)
         ctx.setLineWidth(2)
         ctx.stroke(cropViewRect)
+        ctx.restoreGState()
 
         if cropViewRect.width >= 12, cropViewRect.height >= 12 {
-            ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
-            ctx.setLineWidth(1.5)
-            for corner in [
-                CGPoint(x: cropViewRect.minX, y: cropViewRect.minY),
-                CGPoint(x: cropViewRect.maxX, y: cropViewRect.minY),
-                CGPoint(x: cropViewRect.minX, y: cropViewRect.maxY),
-                CGPoint(x: cropViewRect.maxX, y: cropViewRect.maxY),
-            ] {
-                let dot = CGRect(x: corner.x - 4, y: corner.y - 4, width: 8, height: 8)
-                ctx.fillEllipse(in: dot)
-                ctx.strokeEllipse(in: dot)
-            }
+            ShotSelectionHandle.drawHandles(
+                around: cropViewRect,
+                handles: ShotSelectionHandle.corners,
+                in: ctx,
+                strokeColor: SoftLiveTheme.accentNSColor.cgColor
+            )
         }
-        ctx.restoreGState()
     }
 
     private func drawVectorPreview(_ annotation: ShotAnnotation, layout: DisplayLayout, in ctx: CGContext) {

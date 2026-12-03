@@ -6,7 +6,7 @@ struct NetEaseSong: Decodable {
     struct ID: Decodable {
         let value: Int
 
-        init(from decoder: Decoder) throws {
+        init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
             if let number = try? container.decode(Int.self) {
                 value = number
@@ -18,9 +18,8 @@ struct NetEaseSong: Decodable {
         }
     }
 
-    struct Named: Decodable { let name: String }
-    struct Album: Decodable {
-        let name: String
+    private struct Named: Decodable { let name: String }
+    private struct Album: Decodable {
         let picUrl: String?
         let cover: String?
         let blurPicUrl: String?
@@ -34,8 +33,8 @@ struct NetEaseSong: Decodable {
     let name: String
     /// Milliseconds.
     let duration: Double
-    let artists: [Named]?
-    let album: Album?
+    private let artists: [Named]?
+    private let album: Album?
 
     var artistNames: [String] { (artists ?? []).map(\.name) }
 
@@ -44,7 +43,6 @@ struct NetEaseSong: Decodable {
             id: String(id.value),
             title: name,
             artist: artistNames.joined(separator: " / "),
-            album: album?.name ?? "",
             duration: duration / 1000,
             source: .netEase,
             artworkURL: album?.imageURL.flatMap(Self.artworkURL)

@@ -56,8 +56,7 @@ struct FrostDropdownTests {
                 },
             ],
             minimumWidth: 132,
-            target: receiver,
-            action: #selector(Receiver.handle(_:))
+            customAction: (target: receiver, action: #selector(Receiver.handle(_:)))
         )
 
         #expect(menu.minimumWidth == 132)
@@ -116,6 +115,111 @@ struct FrostDropdownTests {
         #expect(trigger.accessibilityValue() as? String == "Apple Music")
         #expect(trigger.bounds.size.width >= 90)
         #expect(trigger.bounds.size.height == 28)
+    }
+
+    @Test func disabledDropdownDisablesFirstMouseTrackingAndAccessibilityPress() throws {
+        let dropdown = FrostDropdown(
+            entries: [.item(title: "Frost", isSelected: true) {}],
+            chrome: .controlCenter,
+            accessibilityLabel: "Default Backdrop",
+            accessibilityValue: "Frost"
+        ) {
+            Text("Frost")
+        }
+        .disabled(true)
+
+        let host = NSHostingView(rootView: dropdown)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+
+        let trigger = try #require(findSubview(ofType: DropdownTriggerNSView.self, in: host))
+        #expect(!trigger.isEnabled)
+        #expect(!trigger.acceptsFirstMouse(for: nil))
+        #expect(!trigger.isAccessibilityEnabled())
+        #expect(!trigger.accessibilityPerformPress())
+        #expect(trigger.trackingAreas.isEmpty)
+    }
+
+    @Test func buildMenuSubmenuAndDefaultDispatcherWorkCleanly() throws {
+        var selectedValue: Int?
+        let menu = FrostDropdownLayout.buildMenu(entries: [
+            .submenu(
+                title: "Opacity",
+                entries: [
+                    .item(title: "100%", isSelected: true) { selectedValue = 100 },
+                    .item(title: "60%") { selectedValue = 60 },
+                ]
+            ),
+        ])
+
+        #expect(menu.items.count == 1)
+        let submenuItem = menu.items[0]
+        #expect(submenuItem.title == "Opacity")
+        let submenu = try #require(submenuItem.submenu)
+        #expect(submenu.items.count == 2)
+        #expect(submenu.items[0].state == .on)
+
+        let second = submenu.items[1]
+        let selector = try #require(second.action)
+        _ = (second.target as? NSObject)?.perform(selector, with: second)
+        #expect(selectedValue == 60)
+    }
+
+    @Test func firstMouseHostingViewStripsCommandModifierEvenWhenDragDisabled() throws {
+        final class MouseProbeResponder: NSResponder {
+            var lastDownHadCommand: Bool?
+            var lastUpHadCommand: Bool?
+
+            override func mouseDown(with event: NSEvent) {
+                lastDownHadCommand = event.modifierFlags.contains(.command)
+            }
+
+            override func mouseUp(with event: NSEvent) {
+                lastUpHadCommand = event.modifierFlags.contains(.command)
+            }
+        }
+
+        let host = FirstMouseHostingView(
+            rootView: EmptyView(),
+            sizingOptions: [],
+            isWindowMovableByDrag: false,
+            stripsCommandModifier: true
+        )
+        host.frame = NSRect(x: 0, y: 0, width: 100, height: 40)
+        let probe = MouseProbeResponder()
+        host.nextResponder = probe
+
+        let downEvent = try #require(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: NSPoint(x: 20, y: 20),
+                modifierFlags: [.command],
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            )
+        )
+        let upEvent = try #require(
+            NSEvent.mouseEvent(
+                with: .leftMouseUp,
+                location: NSPoint(x: 20, y: 20),
+                modifierFlags: [.command],
+                timestamp: 0.05,
+                windowNumber: 0,
+                context: nil,
+                eventNumber: 2,
+                clickCount: 1,
+                pressure: 0
+            )
+        )
+
+        host.mouseDown(with: downEvent)
+        host.mouseUp(with: upEvent)
+        #expect(probe.lastDownHadCommand == false)
+        #expect(probe.lastUpHadCommand == false)
     }
 
     private func findSubview<T: NSView>(ofType type: T.Type, in root: NSView) -> T? {

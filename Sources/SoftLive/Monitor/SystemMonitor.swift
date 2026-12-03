@@ -92,9 +92,8 @@ final class SystemMonitor {
     }
 
     @discardableResult
-    func terminateProcess(pid: pid_t, force: Bool = false) -> Bool {
-        let ok = ProcessSampler.terminate(pid: pid, force: force)
-        guard ok else { return false }
+    func terminateProcess(pid: pid_t) -> Bool {
+        guard ProcessSampler.terminate(pid: pid) else { return false }
         excludedPIDs.insert(pid)
         poll(recordHistory: false)
         killTasks[pid]?.cancel()
@@ -102,7 +101,7 @@ final class SystemMonitor {
             defer { self?.killTasks.removeValue(forKey: pid) }
             try? await Task.sleep(for: .milliseconds(350))
             guard let self, !Task.isCancelled, self.isEnabled else { return }
-            if !force, kill(pid, 0) == 0 {
+            if kill(pid, 0) == 0 {
                 _ = ProcessSampler.terminate(pid: pid, force: true)
             }
             try? await Task.sleep(for: .milliseconds(250))
@@ -209,5 +208,12 @@ final class SystemMonitor {
             buffer.removeFirst(buffer.count - Self.historyCapacity + 1)
         }
         buffer.append(min(max(value, 0), 1))
+    }
+}
+
+extension ContinuousClock.Instant {
+    func elapsedSeconds(to end: Self) -> Double {
+        let elapsed = duration(to: end)
+        return Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18
     }
 }

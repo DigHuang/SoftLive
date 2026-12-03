@@ -48,9 +48,7 @@ final class ProcessSampler {
 
     func isCPUBaselineStale(at now: ContinuousClock.Instant = .now) -> Bool {
         guard let previousInstant else { return true }
-        let d = previousInstant.duration(to: now)
-        let seconds = Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
-        return seconds > 3.5
+        return previousInstant.elapsedSeconds(to: now) > 3.5
     }
 
     func sample(
@@ -68,13 +66,7 @@ final class ProcessSampler {
             return (cachedTopCPU, cachedTopMemory)
         }
 
-        let elapsedSeconds: Double
-        if let previousInstant {
-            let d = previousInstant.duration(to: now)
-            elapsedSeconds = Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
-        } else {
-            elapsedSeconds = 0
-        }
+        let elapsedSeconds = previousInstant?.elapsedSeconds(to: now) ?? 0
 
         let canComputeCPU = elapsedSeconds > 0.05
         var nextCPUTicks: [pid_t: UInt64] = [:]
@@ -156,7 +148,7 @@ final class ProcessSampler {
                     pid: item.pid,
                     name: meta.name,
                     bundlePath: meta.bundlePath,
-                    valueText: SystemMetrics.formatBytes(item.bytes),
+                    valueText: UnitFormatter.formatBytes(item.bytes),
                     fraction: min(max(Double(item.bytes) / (safeTotalMem * 0.4), 0), 1),
                     isTerminable: Self.canSignal(pid: item.pid)
                 )
@@ -177,10 +169,7 @@ final class ProcessSampler {
     static func terminate(pid: pid_t, force: Bool = false) -> Bool {
         guard pid > 1, pid != getpid() else { return false }
         let signal = force ? SIGKILL : SIGTERM
-        if kill(pid, signal) == 0 || errno == ESRCH {
-            return true
-        }
-        return false
+        return kill(pid, signal) == 0 || errno == ESRCH
     }
 
     private static func readAllPIDs() -> ArraySlice<pid_t>? {
@@ -207,6 +196,10 @@ final class ProcessSampler {
         "node", "bun", "deno", "python", "python3", "ruby", "java", "php", "perl", "sh", "bash", "zsh",
     ]
 
+    private static let ignoredWorkingDirectoryNames: Set<String> = [
+        "/", "Users", NSUserName(), "Documents", "Desktop", "Downloads",
+    ]
+
     private func resolveMeta(for pid: pid_t, startTime: UInt64) -> ProcessMeta {
         if let cached = metaCache[pid], cached.startTime == startTime {
             return cached
@@ -221,7 +214,7 @@ final class ProcessSampler {
         proc_name(pid, &nameBuf, UInt32(nameBuf.count))
         var name = String(decoding: nameBuf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         if name.isEmpty, !fullPath.isEmpty {
-            name = (fullPath as NSString).lastPathComponent
+            name = Self.lastPathComponent(of: fullPath)
         }
 
         // Enrich CLI / Node / Python / Electron processes using KERN_PROCARGS2 and working directory
@@ -260,7 +253,7 @@ final class ProcessSampler {
         var baseTitle = fallbackName
         if let arg0 = args.first {
             let trimmed0 = arg0.trimmingCharacters(in: .whitespacesAndNewlines)
-            let last0 = (trimmed0 as NSString).lastPathComponent
+            let last0 = lastPathComponent(of: trimmed0)
             // Detect custom process.title (e.g. "next-server (v16.3.6)")
             if !genericCLIBinaries.contains(last0.lowercased()), !trimmed0.hasPrefix("/") {
                 if let paren = trimmed0.range(of: " (v") {
@@ -297,19 +290,41 @@ final class ProcessSampler {
         if arg.contains("/ts-node") || arg.contains("/tsx") {
             return "tsx"
         }
-        let last = (arg as NSString).lastPathComponent
+        let last = lastPathComponent(of: arg)
         guard !last.isEmpty, last != "index.js", last != "cli.js", last.count <= 24 else {
             return nil
         }
-        return (last as NSString).deletingPathExtension
+        return deletingPathExtension(of: last)
     }
 
     private static func cleanHelperName(_ raw: String) -> String {
         var result = raw
-        result = result.replacingOccurrences(of: " Helper (Renderer)", with: " (Renderer)")
-        result = result.replacingOccurrences(of: " Helper (GPU)", with: " (GPU)")
-        result = result.replacingOccurrences(of: " Helper (Plugin)", with: " (Plugin)")
+        for kind in ["Renderer", "GPU", "Plugin"] {
+            result = result.replacing(" Helper (\(kind))", with: " (\(kind))")
+        }
         return result
+    }
+
+    static func lastPathComponent(of path: String) -> String {
+        guard !path.isEmpty else { return "" }
+        var end = path.endIndex
+        while end > path.startIndex, path[path.index(before: end)] == "/" {
+            end = path.index(before: end)
+        }
+        guard end > path.startIndex else { return "/" }
+        let trimmed = path[..<end]
+        if let slash = trimmed.lastIndex(of: "/") {
+            return String(trimmed[trimmed.index(after: slash)...])
+        }
+        return String(trimmed)
+    }
+
+    static func deletingPathExtension(of component: String) -> String {
+        guard let dot = component.lastIndex(of: "."),
+              dot > component.startIndex,
+              component.index(after: dot) < component.endIndex
+        else { return component }
+        return String(component[..<dot])
     }
 
     private static func readProcessArgs(pid: pid_t) -> [String] {
@@ -362,9 +377,8 @@ final class ProcessSampler {
             }
         }
         guard !path.isEmpty, path != "/" else { return nil }
-        let last = (path as NSString).lastPathComponent
-        let ignored: Set<String> = ["/", "Users", NSUserName(), "Documents", "Desktop", "Downloads"]
-        guard !last.isEmpty, !ignored.contains(last) else { return nil }
+        let last = lastPathComponent(of: path)
+        guard !last.isEmpty, !ignoredWorkingDirectoryNames.contains(last) else { return nil }
         return last
     }
 }

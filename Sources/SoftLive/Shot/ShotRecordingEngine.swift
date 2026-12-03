@@ -45,7 +45,7 @@ nonisolated struct ShotRecordingTimeMapper: Sendable {
         isPaused = false
         if let pauseStart = pauseStartedAt {
             let delta = CMTimeSubtract(hostTime, pauseStart)
-            if delta.isValid && delta.isNumeric && delta > .zero {
+            if Self.isValidPositive(delta) {
                 totalPausedDuration = CMTimeAdd(totalPausedDuration, delta)
             }
         }
@@ -59,25 +59,25 @@ nonisolated struct ShotRecordingTimeMapper: Sendable {
         stream: StreamKind,
         sampleDuration: CMTime = .zero
     ) -> CMTime? {
-        guard !isPaused, rawPTS.isValid, rawPTS.isNumeric else { return nil }
+        guard !isPaused, Self.isValidNumeric(rawPTS) else { return nil }
 
         if startTime == nil {
             // Anchor the clip timeline on the first accepted video frame so audio never precedes frame 0.
             guard stream == .video else { return nil }
             startTime = rawPTS
             lastMappedByStream[.video] = .zero
-            if sampleDuration.isValid && sampleDuration.isNumeric && sampleDuration > .zero {
+            if Self.isValidPositive(sampleDuration) {
                 lastWrittenDuration = max(lastWrittenDuration, sampleDuration)
             }
             return .zero
         }
 
         let mapped = CMTimeSubtract(CMTimeSubtract(rawPTS, startTime!), totalPausedDuration)
-        guard mapped.isValid, mapped.isNumeric, mapped >= .zero else { return nil }
+        guard Self.isValidNumeric(mapped), mapped >= .zero else { return nil }
         if let previous = lastMappedByStream[stream], mapped <= previous { return nil }
 
         lastMappedByStream[stream] = mapped
-        let endPTS = (sampleDuration.isValid && sampleDuration.isNumeric && sampleDuration > .zero)
+        let endPTS = Self.isValidPositive(sampleDuration)
             ? CMTimeAdd(mapped, sampleDuration)
             : mapped
         if endPTS > lastWrittenDuration {
@@ -88,13 +88,21 @@ nonisolated struct ShotRecordingTimeMapper: Sendable {
 
     /// Advances video timeline bookkeeping when extending a static frame to `mappedPTS` on pause or stop.
     mutating func recordVideoTail(at mappedPTS: CMTime) -> Bool {
-        guard !isPaused, startTime != nil, mappedPTS.isValid, mappedPTS.isNumeric else { return false }
+        guard !isPaused, startTime != nil, Self.isValidNumeric(mappedPTS) else { return false }
         if let previous = lastMappedByStream[.video], mappedPTS <= previous { return false }
         lastMappedByStream[.video] = mappedPTS
         if mappedPTS > lastWrittenDuration {
             lastWrittenDuration = mappedPTS
         }
         return true
+    }
+
+    private static func isValidNumeric(_ time: CMTime) -> Bool {
+        time.isValid && time.isNumeric
+    }
+
+    private static func isValidPositive(_ time: CMTime) -> Bool {
+        isValidNumeric(time) && time > .zero
     }
 }
 
@@ -104,7 +112,7 @@ final class ShotRecordingEngine {
     fileprivate nonisolated static let systemAudioSampleRate = 48_000
     fileprivate nonisolated static let systemAudioChannelCount = 2
 
-    var onUnexpectedStop: ((Error) -> Void)?
+    var onUnexpectedStop: ((any Error) -> Void)?
 
     private var stream: SCStream?
     private var session: RecordingSession?
@@ -132,10 +140,7 @@ final class ShotRecordingEngine {
     }
 
     private static func openMicrophoneSettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else {
-            return
-        }
-        NSWorkspace.shared.open(url)
+        ShotSystemSettings.open("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
     }
 
     /// Maps an AppKit global screen rectangle (bottom-left origin) into display-local top-left logical points
@@ -361,7 +366,7 @@ final class ShotRecordingEngine {
 
     // MARK: - Helpers
 
-    private static func stopAndDetach(stream: SCStream, output: SCStreamOutput?) async {
+    private static func stopAndDetach(stream: SCStream, output: (any SCStreamOutput)?) async {
         try? await stream.stopCapture()
         guard let output else { return }
         for type: SCStreamOutputType in [.screen, .audio, .microphone] {
@@ -401,7 +406,7 @@ final class ShotRecordingEngine {
 private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let writerQueue = DispatchQueue(label: "dev.softlive.shot.recording.writer", qos: .userInitiated)
 
-    private let onStreamError: @Sendable (Error) -> Void
+    private let onStreamError: @Sendable (any Error) -> Void
     private let outputURL: URL
     private let pixelSize: CGSize
     private let scaleFactor: CGFloat
@@ -416,7 +421,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
     private var sessionStarted = false
     private var isStopped = false
     private var reportedStreamError = false
-    private var terminalError: Error?
+    private var terminalError: (any Error)?
     private var frameCount = 0
     private var lastPixelBuffer: CVPixelBuffer?
     private var lastVideoHostTime: CMTime?
@@ -430,7 +435,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
         scaleFactor: CGFloat,
         captureSystemAudio: Bool,
         microphoneChannelCount: Int?,
-        onStreamError: @escaping @Sendable (Error) -> Void
+        onStreamError: @escaping @Sendable (any Error) -> Void
     ) throws {
         self.outputURL = outputURL
         self.pixelSize = CGSize(width: width, height: height)
@@ -554,11 +559,9 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
         try await withCheckedThrowingContinuation { continuation in
             writerQueue.async {
                 let abortWithWriterError = {
-                    self.lastPixelBuffer = nil
-                    self.lastVideoHostTime = nil
+                    self.resetBufferedFrame()
                     try? FileManager.default.removeItem(at: self.outputURL)
-                    let detail = self.writer.error?.localizedDescription ?? "Writer failed"
-                    continuation.resume(throwing: ShotRecordingError.writerSetupFailed(detail))
+                    continuation.resume(throwing: self.makeWriterFailure())
                 }
 
                 guard !self.isStopped else {
@@ -569,8 +572,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
                 self.isStopped = true
 
                 guard self.sessionStarted, self.frameCount > 0 else {
-                    self.lastPixelBuffer = nil
-                    self.lastVideoHostTime = nil
+                    self.resetBufferedFrame()
                     if self.writer.status == .writing { self.writer.cancelWriting() }
                     try? FileManager.default.removeItem(at: self.outputURL)
                     continuation.resume(throwing: ShotRecordingError.noFramesCaptured)
@@ -580,8 +582,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
                 // Guard against AVAssetWriter ObjC exception when writer failed mid-session or on tail append.
                 guard self.writer.status == .writing else { abortWithWriterError(); return }
                 self.appendTailFrame(at: hostTime)
-                self.lastPixelBuffer = nil
-                self.lastVideoHostTime = nil
+                self.resetBufferedFrame()
                 guard self.writer.status == .writing else { abortWithWriterError(); return }
 
                 self.videoInput.markAsFinished()
@@ -610,8 +611,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
                         }
                     } else {
                         try? FileManager.default.removeItem(at: outputURL)
-                        let detail = self.writer.error?.localizedDescription ?? "Writer failed"
-                        continuation.resume(throwing: ShotRecordingError.writerSetupFailed(detail))
+                        continuation.resume(throwing: self.makeWriterFailure())
                     }
                 }
             }
@@ -622,8 +622,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
         writerQueue.async {
             guard !self.isStopped else { return }
             self.isStopped = true
-            self.lastPixelBuffer = nil
-            self.lastVideoHostTime = nil
+            self.resetBufferedFrame()
             if self.writer.status == .writing {
                 self.writer.cancelWriting()
             }
@@ -654,7 +653,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
 
     // MARK: - SCStreamDelegate
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
+    func stream(_ stream: SCStream, didStopWithError error: any Error) {
         writerQueue.async {
             guard !self.isStopped, !self.reportedStreamError else { return }
             self.reportedStreamError = true
@@ -737,13 +736,20 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
         guard !isStopped, writer.status == .failed else { return }
         isStopped = true
         reportedStreamError = true
-        lastPixelBuffer = nil
-        lastVideoHostTime = nil
+        resetBufferedFrame()
         try? FileManager.default.removeItem(at: outputURL)
-        let detail = writer.error?.localizedDescription ?? "Writer failed"
-        let failure = ShotRecordingError.writerSetupFailed(detail)
+        let failure = makeWriterFailure()
         terminalError = failure
         onStreamError(failure)
+    }
+
+    private func resetBufferedFrame() {
+        lastPixelBuffer = nil
+        lastVideoHostTime = nil
+    }
+
+    private func makeWriterFailure() -> ShotRecordingError {
+        ShotRecordingError.writerSetupFailed(writer.error?.localizedDescription ?? "Writer failed")
     }
 
     private static func retimedAudioSampleBuffer(

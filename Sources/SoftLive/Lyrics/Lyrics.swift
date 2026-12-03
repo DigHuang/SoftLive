@@ -48,8 +48,8 @@ struct LyricLine: Equatable, Sendable, Codable {
 }
 
 struct Lyrics: Equatable, Sendable, Codable {
-    static let minIntroDuration: TimeInterval = 5.0
-    static let minMidSongInterludeDuration: TimeInterval = 7.0
+    private static let minIntroDuration: TimeInterval = 5.0
+    private static let minMidSongInterludeDuration: TimeInterval = 7.0
     private static let postLineHold: TimeInterval = 1.5
     private static let creditDisplayDuration: TimeInterval = 2.5
     private static let defaultLRCLineDuration: TimeInterval = 8.0
@@ -66,12 +66,14 @@ struct Lyrics: Equatable, Sendable, Codable {
             .filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
             .sorted { $0.time < $1.time }
         guard !lines.isEmpty else { return nil }
-        for entry in LRCParser.timedLines(translation ?? "") where !entry.text.isEmpty {
-            guard let nearest = lines.indices.min(by: { abs(lines[$0].time - entry.time) < abs(lines[$1].time - entry.time) }),
-                  abs(lines[nearest].time - entry.time) <= tolerance,
-                  lines[nearest].translation == nil
-            else { continue }
-            lines[nearest].translation = entry.text
+        if let translation, !translation.isEmpty {
+            for entry in LRCParser.timedLines(translation) where !entry.text.isEmpty {
+                guard let nearest = lines.indices.min(by: { abs(lines[$0].time - entry.time) < abs(lines[$1].time - entry.time) }),
+                      abs(lines[nearest].time - entry.time) <= tolerance,
+                      lines[nearest].translation == nil
+                else { continue }
+                lines[nearest].translation = entry.text
+            }
         }
         self.lines = lines
     }
@@ -110,10 +112,7 @@ struct Lyrics: Equatable, Sendable, Codable {
         let nextLineTime = lines.indices.contains(nextLineIndex) ? lines[nextLineIndex].time : nil
         if let window = upcomingInterlude(at: time) {
             let interludeEvent = time < window.start ? window.start : window.end
-            if let nextLineTime {
-                return min(interludeEvent, nextLineTime)
-            }
-            return interludeEvent
+            return nextLineTime.map { min(interludeEvent, $0) } ?? interludeEvent
         }
         return nextLineTime
     }

@@ -7,13 +7,6 @@ SoftLive 的代码由 agent 编写和验证。每当有改动需要返工、结�
 - **毕业**：同一条出现满 3 次，就并入 [docs/code-standards.md](docs/code-standards.md)，并从这里删掉。
 - **清理**：已经被代码或规范彻底杜绝、不可能再犯的条目，直接删掉。
 
-## 分支与交付
-
-**独立任务使用独立分支；当前分支已有其他任务的工作或已合入时，从最新目标分支新建分支再提交 PR；切分支重新打包前核对本机运行版是否含未合入 `main` 的本地修复。**
-- 2026-11-06，舞台功能已通过 PR 合入 `main`，但本轮清理仍沿用 `feat/stage-mode`，并为对齐目标分支生成合并提交、处理重复引入的内容后创建 PR。用户明确指出应另开分支；改为从最新 `main` 新建清理分支，仅迁移本轮改动并替换 PR。创建 PR 前要核对任务归属与分支是否已合入，不能仅检查是否有打开的 PR。
-- 2026-11-08，状态栏二次点击收起修复（`35f9697`）此前仅提交在本地分支 `fix/monitor-popover-second-click` 并打包进 `build/SoftLive.app`，其教训已随 PR #13 合入 `main` 但代码提交本身未合入 `main`。从 `main` 切新分支并运行 `Scripts/build-app.sh --run` 后，把未合入 `main` 的状态栏修复覆盖回旧逻辑，导致状态栏点击收起失效。已将 `35f9697` 补入当前分支并验证测试。
-- 出现 2 次。
-
 ## 数据与判断
 
 **直接扫描二进制日志文件或调用内核 IOKit 结构体接口时，必须核对底层容器的分块边界与 C 结构体字节对齐。**
@@ -46,7 +39,7 @@ SoftLive 的代码由 agent 编写和验证。每当有改动需要返工、结�
 
 **对目录 URL 做路径前缀白名单校验、遍历含软链的目录树或过滤运行中应用缓存时，必须剥除路径末尾 `/`、使用 `fts_open(FTS_PHYSICAL)` 替代对叶子软链调用 `NSDirectoryEnumerator.skipDescendants()`，并在 Git 仓库根级判定 monorepo 活跃度。**
 - 2026-11-09 实现 `CleanRuleEngine` 时：① `URL.appending(path:directoryHint: .isDirectory).standardizedFileURL.path(percentEncoded: false)` 返回带末尾 `/` 的路径，直接拼接 `root + "/"` 变成双斜杠 `//` 导致 `canSafelyTrash` 误拒合法目录；② 本机运行中的飞书（`com.electron.lark`）在 `~/Library/Caches` 下使用产品词根派生名 `LarkShell`，仅按完整 Bundle ID 匹配会漏过；③ 在 `FileManager.default.enumerator` 遍历 `node_modules` 遇到 `.bin/*` 叶子符号链接时调用 `enumerator.skipDescendants()`，导致 `NSDirectoryEnumerator` 直接中止父目录 `node_modules` 的剩余遍历并返回 `0 MB`；④ 递归扫描 monorepo 子目录（如 `FastGPT-1/projects/*`）时未在顶层 `.git` 仓库根拦截活跃仓库，导致把昨天刚提交过的 monorepo 子包误判为闲置项目；⑤ `NSHostingView` 设 `sizingOptions = []` 时会在每次布局过程把宿主 `NSWindow` 的 `minSize` / `contentMinSize` 重置为 `(0, 0)`，导致用户可把窗口缩到最小尺寸以下产生上下裁切，必须在 `NSWindow` 子类中重写 `minSize` / `contentMinSize` 属性与 `windowWillResize`。统一改为 `canonicalPath`、产品词根前缀匹配、`fts_open(FTS_PHYSICAL | FTS_NOCHDIR)` 硬链去重统计、`.git` 根级活跃短路及重写窗口最小尺寸属性后全部修复。
-- 2026-12-01 实现 `ShotPaneView` 的默认保存目录展示时，对 `FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)` 直接执行 `dropFirst(home.count)` 拼接 `"~"`，因家目录路径自带末尾 `/` 导致实机截图中把 `~/Desktop` 显示成了 `~Desktop/`。已改为去末尾 `/` 的 `ShotPaneView.abbreviatedPath(_:homePath:)` 并补齐单元测试与实机截图复核。
+- 2026-12-01 实现 `ShotPaneView` 的默认保存目录展示时，对 `FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)` 直接执行 `dropFirst(home.count)` 拼接 `"~"`，因家目录路径自带末尾 `/` 导致实机截图中把 `~/Desktop` 显示成了 `~Desktop/`。已改为去末尾 `/` 的 [`PathUtilities.abbreviatedPath`](Sources/SoftLive/Support/PathUtilities.swift) 并补齐单元测试与实机截图复核。
 - 出现 2 次。
 
 **高频系统监控采样调用 `mach_host_self()` 时必须缓存或成对释放 Mach 端口，不能每拍重复调用而不调用 `mach_port_deallocate`。**
@@ -94,7 +87,7 @@ SoftLive 的代码由 agent 编写和验证。每当有改动需要返工、结�
 - 出现 1 次。
 
 **在 macOS 26 上桥接 SwiftUI 与 AppKit 时，`NSHostingView.sizingOptions = []` 会使 `fittingSize` 归零、`.onGeometryChange` 内不能同步调 `layoutSubtreeIfNeeded()`，且 `.disabled(true)` 不会自动禁用自定义 `NSViewRepresentable` 的追踪区域与辅助功能动作。**
-- 2026-12-02，重构与验证 `Shot` 界面时发现：① 对依赖 `fittingSize` 决定尺寸的 `NSHostingView`（如 `ShotPinnedWindow.controlsHost`、`ShotSelectionOverlay.toolbarHost`、[`ShotToastOverlay`](Sources/SoftLive/UI/Shot/ShotToastOverlay.swift)），在读取 `fittingSize` 前设 `sizingOptions = []` 会返回 `.zero`，必须在读取后再置空或传入 `[.intrinsicContentSize]`（[`ShotSharedControls`](Sources/SoftLive/UI/Shot/ShotSharedControls.swift)）；同时在 `.onGeometryChange` 回调内同步调用 `host.layoutSubtreeIfNeeded()`（[`ShotSelectionOverlay`](Sources/SoftLive/UI/Shot/ShotSelectionOverlay.swift)）会触发 AppKit `_NSDetectedLayoutRecursion`，需移除同步调用并交由状态与 `frame` 变更自然调度下一轮布局。② `ShotPaneView` 给「默认套壳背景」的 [`FrostDropdown`](Sources/SoftLive/UI/Theme/FrostDropdown.swift) 套用 `.disabled(true)` 后，底层 `DropdownTriggerNSView` 仍保留 `NSTrackingArea` 悬停高亮且 VoiceOver `accessibilityPerformPress()` 仍可弹出菜单；必须显式将 `context.environment.isEnabled` 接入底层 `NSView`，在禁用时通过 `updateTrackingAreas()` 移除追踪区域、拦截 `mouseDown`/`accessibilityPerformPress()` 并重写 `isAccessibilityEnabled()`。
+- 2026-12-02，重构与验证 `Shot` 界面时发现：① 对依赖 `fittingSize` 决定尺寸的 `NSHostingView`（如 `ShotPinnedWindow.controlsHost`、`ShotSelectionOverlay.toolbarHost`、[`ShotToastOverlay`](Sources/SoftLive/UI/Shot/ShotToastOverlay.swift)），在读取 `fittingSize` 前设 `sizingOptions = []` 会返回 `.zero`，必须在读取后再置空或传入 `[.intrinsicContentSize]`（[`FirstMouseHostingView`](Sources/SoftLive/UI/Theme/FirstMouseHostingView.swift)）；同时在 `.onGeometryChange` 回调内同步调用 `host.layoutSubtreeIfNeeded()`（[`ShotSelectionOverlay`](Sources/SoftLive/UI/Shot/ShotSelectionOverlay.swift)）会触发 AppKit `_NSDetectedLayoutRecursion`，需移除同步调用并交由状态与 `frame` 变更自然调度下一轮布局。② `ShotPaneView` 给「默认套壳背景」的 [`FrostDropdown`](Sources/SoftLive/UI/Theme/FrostDropdown.swift) 套用 `.disabled(true)` 后，底层 `DropdownTriggerNSView` 仍保留 `NSTrackingArea` 悬停高亮且 VoiceOver `accessibilityPerformPress()` 仍可弹出菜单；必须显式将 `context.environment.isEnabled` 接入底层 `NSView`，在禁用时通过 `updateTrackingAreas()` 移除追踪区域、拦截 `mouseDown`/`accessibilityPerformPress()` 并重写 `isAccessibilityEnabled()`。
 - 出现 1 次。
 
 **不透明 `.screenSaver` 层级全屏覆盖窗会压在 macOS TCC 授权弹窗与系统设置窗口之上；发起 `.notDetermined` 授权请求期间必须暂隐遮罩，跳转系统设置前必须先退出准备会话。**

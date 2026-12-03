@@ -63,8 +63,8 @@ struct PlaybackModelTests {
         let model = PlaybackModel(sources: [first, second], lyricsService: offlineLyricsService())
         model.start()
 
-        let trackA = Track(id: "a", title: "Song A", artist: "Artist", album: "", duration: 180, source: .appleMusic)
-        let trackB = Track(id: "b", title: "Song B", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let trackA = Track(id: "a", title: "Song A", artist: "Artist", duration: 180, source: .appleMusic)
+        let trackB = Track(id: "b", title: "Song B", artist: "Artist", duration: 180, source: .netEase)
         second.recentTrack = trackB
         #expect(model.recentTracks[.netEase] == trackB)
 
@@ -73,7 +73,11 @@ struct PlaybackModelTests {
 
         first.state = PlaybackState(track: trackA, isPlaying: true, position: 0)
         #expect(model.playback?.track == trackA)
+        model.offset += PlaybackModel.offsetStep
+        #expect(model.offset == 0.5)
+        #expect(model.formattedOffset == "+0.5s")
         model.offset = 1.5
+        #expect(model.formattedOffset == "+1.5s")
 
         // Second source starts playing and takes over; offset resets on track change.
         second.state = PlaybackState(track: trackB, isPlaying: true, position: 0)
@@ -118,8 +122,8 @@ struct PlaybackModelTests {
         let model = PlaybackModel(sources: [source], lyricsService: offlineLyricsService())
         model.start()
 
-        let trackA = Track(id: "a", title: "Song A", artist: "Artist", album: "", duration: 180, source: .netEase)
-        let trackB = Track(id: "b", title: "Song B", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let trackA = Track(id: "a", title: "Song A", artist: "Artist", duration: 180, source: .netEase)
+        let trackB = Track(id: "b", title: "Song B", artist: "Artist", duration: 180, source: .netEase)
 
         source.recentTrack = trackA
         source.state = PlaybackState(track: trackA, isPlaying: true, position: 0)
@@ -137,7 +141,7 @@ struct PlaybackModelTests {
     @Test func retriesArtworkOnPlaybackWhenInitialRecentArtworkReturnedNil() async {
         let source = MockSource(kind: .appleMusic)
         let image = NSImage(size: NSSize(width: 16, height: 16))
-        let track = Track(id: "a", title: "Song A", artist: "Artist", album: "", duration: 180, source: .appleMusic)
+        let track = Track(id: "a", title: "Song A", artist: "Artist", duration: 180, source: .appleMusic)
 
         let model = PlaybackModel(sources: [source], lyricsService: offlineLyricsService())
         model.start()
@@ -168,10 +172,10 @@ struct PlaybackModelTests {
         )
         model.start()
 
-        let track100Placeholder = Track(id: "100", title: "NetEase Music", artist: "", album: "", duration: 0, source: .netEase)
-        let track100Full = Track(id: "100", title: "Real Title", artist: "Artist", album: "Album", duration: 180, source: .netEase)
+        let track100Placeholder = Track(id: "100", title: "NetEase Music", artist: "", duration: 0, source: .netEase)
+        let track100Full = Track(id: "100", title: "Real Title", artist: "Artist", duration: 180, source: .netEase)
         let image100 = NSImage(size: NSSize(width: 12, height: 12))
-        let otherTrack = Track(id: "am1", title: "Apple Song", artist: "Artist", album: "", duration: 180, source: .appleMusic)
+        let otherTrack = Track(id: "am1", title: "Apple Song", artist: "Artist", duration: 180, source: .appleMusic)
 
         first.state = PlaybackState(track: track100Placeholder, isPlaying: true, position: 1)
         await Task.yield()
@@ -244,12 +248,11 @@ struct PlaybackModelTests {
         let model = PlaybackModel(sources: [source], lyricsService: suspendedService)
         model.start()
 
-        let placeholder = Track(id: "200", title: "NetEase Music", artist: "", album: "", duration: 0, source: .netEase)
+        let placeholder = Track(id: "200", title: "NetEase Music", artist: "", duration: 0, source: .netEase)
         let fullTrack = Track(
             id: "200",
             title: "Full Song",
             artist: "Singer",
-            album: "Album",
             duration: 180,
             source: .netEase,
             artworkURL: URL(string: "https://example.com/cover.jpg")
@@ -311,7 +314,7 @@ struct PlaybackModelTests {
 }
 
 struct PlaybackStateTests {
-    private let track = Track(id: "1", title: "t", artist: "a", album: "", duration: 100, source: .netEase)
+    private let track = Track(id: "1", title: "t", artist: "a", duration: 100, source: .netEase)
 
     @Test func extrapolatesWhilePlayingAndFreezesWhenPaused() {
         let start = Date(timeIntervalSince1970: 0)
@@ -331,7 +334,7 @@ struct NetEasePlayTests {
     private let t0 = Date(timeIntervalSince1970: 1_000_000)
 
     private func row(_ songID: Int, at offset: TimeInterval, duration: TimeInterval) -> NetEaseHistory.Entry {
-        let track = Track(id: String(songID), title: "", artist: "", album: "", duration: duration, source: .netEase)
+        let track = Track(id: String(songID), title: "", artist: "", duration: duration, source: .netEase)
         return NetEaseHistory.Entry(track: track, date: t0.addingTimeInterval(offset))
     }
 
@@ -561,11 +564,11 @@ struct NetEaseLastPlayingTests {
         try handle.seekToEnd()
         try handle.write(contentsOf: tailInfo)
         try handle.close()
-        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-1)], ofItemAtPath: oldLog.path)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-1)], ofItemAtPath: oldLog.path(percentEncoded: false))
 
         let rotatedChunk = logEntry(#"{"current":25,"resourceId":"1853884220"}"#)
         try rotatedChunk.write(to: newLog)
-        try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: newLog.path)
+        try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: newLog.path(percentEncoded: false))
 
         tracker.followNewestLog()
         #expect(tracker.latestTrack?.title == "旧文件末尾曲目")
@@ -616,8 +619,8 @@ struct NetEasePlayCacheTests {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let first = tempDir.appending(path: "1001-_-128-_-a.info")
         try Data().write(to: first)
-        try FileManager.default.setAttributes([.creationDate: t0], ofItemAtPath: first.path)
-        try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: tempDir.path)
+        try FileManager.default.setAttributes([.creationDate: t0], ofItemAtPath: first.path(percentEncoded: false))
+        try FileManager.default.setAttributes([.modificationDate: t0], ofItemAtPath: tempDir.path(percentEncoded: false))
 
         let firstStarts = cache.starts()
         #expect(firstStarts.keys.sorted() == [1001])
@@ -626,8 +629,8 @@ struct NetEasePlayCacheTests {
         let t1 = t0.addingTimeInterval(5)
         let second = tempDir.appending(path: "2002-_-128-_-b.info")
         try Data().write(to: second)
-        try FileManager.default.setAttributes([.creationDate: t1], ofItemAtPath: second.path)
-        try FileManager.default.setAttributes([.modificationDate: t1], ofItemAtPath: tempDir.path)
+        try FileManager.default.setAttributes([.creationDate: t1], ofItemAtPath: second.path(percentEncoded: false))
+        try FileManager.default.setAttributes([.modificationDate: t1], ofItemAtPath: tempDir.path(percentEncoded: false))
 
         let updatedStarts = cache.starts()
         #expect(updatedStarts.keys.sorted() == [1001, 2002])
@@ -648,5 +651,104 @@ struct NetEaseSongTests {
         let fromPlayingInfo = try JSONDecoder().decode(NetEaseSong.self, from: Data(playingInfo.utf8)).track
         #expect(fromPlayingInfo.id == fromHistory.id)
         #expect(fromPlayingInfo.artworkURL?.absoluteString == "https://p1.music.126.net/d.jpg?param=300y300")
+    }
+}
+
+struct FileWatcherTests {
+    @Test func coalescesRapidWritesAndRewatchesAtomicReplacements() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveFileWatcher-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let file = tempDir.appending(path: "watched.txt")
+        try Data("v0".utf8).write(to: file)
+
+        var callbacks = 0
+        var continuation: CheckedContinuation<Void, Never>?
+        let watcher = FileWatcher(url: file, debounce: 0.04) {
+            callbacks += 1
+            continuation?.resume()
+            continuation = nil
+        }
+        watcher.start()
+        defer { watcher.stop() }
+
+        // Burst of writes coalesces into one debounced callback.
+        let handle = try FileHandle(forWritingTo: file)
+        for chunk in ["a", "b", "c"] {
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(chunk.utf8))
+        }
+        try handle.close()
+
+        await withCheckedContinuation { continuation = $0 }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(callbacks == 1)
+
+        // Atomic write replaces the inode; FileWatcher must follow the new item at the same path.
+        try Data("replaced".utf8).write(to: file, options: .atomic)
+        await withCheckedContinuation { continuation = $0 }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(callbacks == 2)
+    }
+
+    @Test func stopCancelsPendingDebouncedCallback() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveFileWatcherStop-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let file = tempDir.appending(path: "watched.txt")
+        try Data("v0".utf8).write(to: file)
+
+        var callbacks = 0
+        let watcher = FileWatcher(url: file, debounce: 10) {
+            callbacks += 1
+        }
+        watcher.start()
+
+        try Data("v1".utf8).write(to: file)
+        try await Task.sleep(for: .milliseconds(30))
+        watcher.stop()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(callbacks == 0)
+    }
+
+    @Test func rewatchesAfterNonAtomicDeleteAndRecreate() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "SoftLiveFileWatcherNonAtomic-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let file = tempDir.appending(path: "watched.txt")
+        try Data("v0".utf8).write(to: file)
+
+        var callbacks = 0
+        var continuation: CheckedContinuation<Void, Never>?
+        let watcher = FileWatcher(url: file, debounce: 0.02) {
+            callbacks += 1
+            continuation?.resume()
+            continuation = nil
+        }
+        watcher.start()
+        defer { watcher.stop() }
+
+        // 1. Delete while missing and await the delete notification so `start()` fails and schedules reopen.
+        try FileManager.default.removeItem(at: file)
+        await withCheckedContinuation { continuation = $0 }
+        let countAfterDelete = callbacks
+        #expect(countAfterDelete == 1)
+
+        // 2. Recreate the file; reopen retry must re-attach and notify.
+        try Data("recreated".utf8).write(to: file)
+        await withCheckedContinuation { continuation = $0 }
+        let countAfterRecreate = callbacks
+        #expect(countAfterRecreate == 2)
+
+        // 3. Subsequent writes to the recreated file must continue triggering notifications.
+        try Data("updated-after-recreate".utf8).write(to: file)
+        await withCheckedContinuation { continuation = $0 }
+        #expect(callbacks == 3)
     }
 }

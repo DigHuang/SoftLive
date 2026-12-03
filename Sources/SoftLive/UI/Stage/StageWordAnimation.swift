@@ -67,7 +67,7 @@ enum StageWordAnimation {
             sampleTimes.append(finalTime)
         }
 
-        let keyTimes = sampleTimes.map { NSNumber(value: min(1, max(0, ($0 - nowTime) / remaining))) }
+        let keyTimes = normalizedKeyTimes(sampleTimes, from: nowTime, duration: remaining)
         let states = sampleTimes.map(stateAt)
 
         let posAnim = CAKeyframeAnimation(keyPath: "position")
@@ -80,21 +80,39 @@ enum StageWordAnimation {
         transformAnim.values = states.map { NSValue(caTransform3D: Self.makeTransform($0)) }
         transformAnim.duration = remaining
 
-        let opAnim = CAKeyframeAnimation(keyPath: "opacity")
-        opAnim.keyTimes = keyTimes
-        opAnim.values = states.map { NSNumber(value: $0.opacity) }
-        opAnim.duration = remaining
+        let opAnim = keyframeAnimation(keyPath: "opacity", keyTimes: keyTimes, values: states.map(\.opacity), duration: remaining)
+        wordLayer.add(animationGroup([posAnim, transformAnim, opAnim], duration: remaining), forKey: Self.key)
 
-        let group = CAAnimationGroup()
-        group.animations = [posAnim, transformAnim, opAnim]
-        group.duration = remaining
-        wordLayer.add(group, forKey: Self.key)
-
-        let glowAnim = CAKeyframeAnimation(keyPath: "opacity")
-        glowAnim.keyTimes = keyTimes
-        glowAnim.values = states.map { NSNumber(value: $0.glow) }
-        glowAnim.duration = remaining
+        let glowAnim = keyframeAnimation(keyPath: "opacity", keyTimes: keyTimes, values: states.map(\.glow), duration: remaining)
         glowLayer.add(glowAnim, forKey: Self.key)
+    }
+
+    static func normalizedKeyTimes(
+        _ times: [TimeInterval],
+        from nowTime: TimeInterval,
+        duration remaining: TimeInterval
+    ) -> [NSNumber] {
+        times.map { NSNumber(value: min(1, max(0, ($0 - nowTime) / remaining))) }
+    }
+
+    static func keyframeAnimation<T: BinaryFloatingPoint>(
+        keyPath: String,
+        keyTimes: [NSNumber],
+        values: [T],
+        duration: TimeInterval
+    ) -> CAKeyframeAnimation {
+        let animation = CAKeyframeAnimation(keyPath: keyPath)
+        animation.keyTimes = keyTimes
+        animation.values = values.map { NSNumber(value: Double($0)) }
+        animation.duration = duration
+        return animation
+    }
+
+    static func animationGroup(_ animations: [CAAnimation], duration: TimeInterval) -> CAAnimationGroup {
+        let group = CAAnimationGroup()
+        group.animations = animations
+        group.duration = duration
+        return group
     }
 
     private static func makeTransform(_ pose: Pose) -> CATransform3D {

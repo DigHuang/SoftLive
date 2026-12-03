@@ -94,9 +94,13 @@ enum ShotShortcuts {
 
     /// Opens macOS Keyboard Shortcuts settings so the user can uncheck native `⌘⇧4/5` before replacing them.
     static func openSystemScreenshotShortcutsSettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") else {
-            return
-        }
+        ShotSystemSettings.open("x-apple.systempreferences:com.apple.Keyboard-Settings.extension")
+    }
+}
+
+enum ShotSystemSettings {
+    static func open(_ urlString: String) {
+        guard let url = URL(string: urlString) else { return }
         NSWorkspace.shared.open(url)
     }
 }

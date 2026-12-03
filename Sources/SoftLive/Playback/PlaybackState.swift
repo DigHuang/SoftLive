@@ -23,7 +23,7 @@ enum PlayerKind: String, CaseIterable, Sendable {
     var icon: NSImage? {
         if let cached = Self.iconCache[self] { return cached }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-        let image = NSWorkspace.shared.icon(forFile: url.path)
+        let image = NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
         Self.iconCache[self] = image
         return image
     }
@@ -34,7 +34,6 @@ struct Track: Equatable, Sendable {
     let id: String
     let title: String
     let artist: String
-    let album: String
     /// Seconds; 0 when unknown.
     let duration: TimeInterval
     let source: PlayerKind

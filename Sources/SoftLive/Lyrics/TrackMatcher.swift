@@ -11,7 +11,7 @@ struct SongCandidate: Sendable {
 /// Picks the search result that really is the playing track.
 enum TrackMatcher {
     /// Results whose duration differs more than this are different recordings.
-    static let maxDurationDifference: TimeInterval = 8
+    private static let maxDurationDifference: TimeInterval = 8
 
     /// Keyword for provider searches: the cleaned title plus the artist.
     static func searchKeyword(for track: Track) -> String {

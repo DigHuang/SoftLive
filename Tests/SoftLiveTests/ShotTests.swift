@@ -7,6 +7,7 @@ import Foundation
 import ImageIO
 import KeyboardShortcuts
 import Testing
+import VisionKit
 @testable import SoftLive
 
 @Suite(.serialized)
@@ -135,6 +136,32 @@ struct ShotTests {
         #expect(ShotCoordinateMath.hitTestWindow(at: CGPoint(x: 300, y: 300), windows: filtered)?.windowID == 3)
         #expect(ShotCoordinateMath.hitTestWindow(at: CGPoint(x: 160, y: 160), windows: filtered)?.windowID == 4)
         #expect(ShotCoordinateMath.hitTestWindow(at: CGPoint(x: 10, y: 10), windows: filtered) == nil)
+
+        let boundsDict = CGRect(x: 100, y: 80, width: 400, height: 300).dictionaryRepresentation
+        let validInfo: [String: Any] = [
+            kCGWindowBounds as String: boundsDict,
+            kCGWindowIsOnscreen as String: true,
+            kCGWindowAlpha as String: 1.0,
+        ]
+        #expect(
+            ShotCoordinateMath.onScreenAppKitWindowRect(
+                fromWindowInfo: validInfo,
+                screenFrames: [display],
+                primaryScreenHeight: 900
+            ) == CGRect(x: 100, y: 520, width: 400, height: 300)
+        )
+
+        var offscreenInfo = validInfo
+        offscreenInfo[kCGWindowBounds as String] = CGRect(x: 2000, y: 80, width: 400, height: 300).dictionaryRepresentation
+        #expect(ShotCoordinateMath.onScreenAppKitWindowRect(fromWindowInfo: offscreenInfo, screenFrames: [display], primaryScreenHeight: 900) == nil)
+
+        var hiddenInfo = validInfo
+        hiddenInfo[kCGWindowIsOnscreen as String] = false
+        #expect(ShotCoordinateMath.onScreenAppKitWindowRect(fromWindowInfo: hiddenInfo, screenFrames: [display], primaryScreenHeight: 900) == nil)
+
+        var transparentInfo = validInfo
+        transparentInfo[kCGWindowAlpha as String] = 0.0
+        #expect(ShotCoordinateMath.onScreenAppKitWindowRect(fromWindowInfo: transparentInfo, screenFrames: [display], primaryScreenHeight: 900) == nil)
     }
 
     @Test func pixelSamplerReadsExactSRGBColorAndMagnifierPatchOrientation() throws {
@@ -338,6 +365,35 @@ struct ShotTests {
         )
         let cornerAlpha = try #require(ShotCoordinateMath.samplePixelColor(from: transparentBackdrop, x: 12, y: 12)).alpha
         #expect(cornerAlpha < 0.05)
+
+        // Narrow `ShotOverlayDrawing.drawPill` must clip/truncate overflowing text strictly within the pill bounds.
+        let narrowBounds = CGRect(x: 0, y: 0, width: 64, height: 48)
+        let pillContext = try #require(ShotCoordinateMath.makeRGBAContext(width: 64, height: 48))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: pillContext, flipped: false)
+        ShotOverlayDrawing.drawPill(
+            "Opacity 80%",
+            attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
+                .foregroundColor: NSColor.white,
+            ],
+            origin: { size in CGPoint(x: narrowBounds.midX - size.width / 2, y: 12) },
+            horizontalPadding: 9,
+            height: 24,
+            cornerRadius: 12,
+            hasBorder: false,
+            in: narrowBounds,
+            context: pillContext
+        )
+        NSGraphicsContext.restoreGraphicsState()
+        let pillImage = try #require(pillContext.makeImage())
+        // Pill spans x = 10..<54, y = 12..<36; pixels outside right margin (x = 58) must stay transparent.
+        for sampleY in stride(from: 14, through: 34, by: 4) {
+            let outsideRight = try #require(ShotCoordinateMath.samplePixelColor(from: pillImage, x: 58, y: sampleY))
+            #expect(outsideRight.alpha < 0.01)
+        }
+        let insidePill = try #require(ShotCoordinateMath.samplePixelColor(from: pillImage, x: 32, y: 24))
+        #expect(insidePill.alpha > 0.7)
     }
 
     @Test func writeImageAvoidsFilenameCollisions() throws {
@@ -352,8 +408,8 @@ struct ShotTests {
 
         #expect(first.lastPathComponent != second.lastPathComponent)
         #expect(second.lastPathComponent.contains("(2).png"))
-        #expect(FileManager.default.fileExists(atPath: first.path))
-        #expect(FileManager.default.fileExists(atPath: second.path))
+        #expect(FileManager.default.fileExists(atPath: first.path(percentEncoded: false)))
+        #expect(FileManager.default.fileExists(atPath: second.path(percentEncoded: false)))
     }
 
     // MARK: - Document Undo/Redo & Revision Tracking
@@ -797,9 +853,26 @@ struct ShotTests {
         #expect(clampedHighLow.shotBeautifyCornerRadius == 0)
         #expect(clampedHighLow.shotBeautifyShadowRadius == 48)
 
-        #expect(ShotPaneView.abbreviatedPath("/Users/alice/Desktop/", homePath: "/Users/alice/") == "~/Desktop")
-        #expect(ShotPaneView.abbreviatedPath("/Users/alice/", homePath: "/Users/alice/") == "~")
-        #expect(ShotPaneView.abbreviatedPath("/tmp/shots/", homePath: "/Users/alice/") == "/tmp/shots")
+        // String-stored numeric values (e.g. `defaults write ... 90` without `-int`/`-float`) still decode cleanly.
+        defaults.set("90", forKey: "monitorCPUAlertThreshold")
+        defaults.set("1", forKey: "monitorSampleInterval")
+        defaults.set("60", forKey: "shotRecordFPS")
+        defaults.set("24", forKey: "shotRecordGIFFPS")
+        let coerced = Preferences(defaults: defaults)
+        #expect(coerced.monitorCPUAlertThreshold == .high)
+        #expect(coerced.monitorSampleInterval == .fast)
+        #expect(coerced.shotRecordFPS == .fps60)
+        #expect(coerced.shotRecordGIFFPS == .fps24)
+
+        defaults.set("not-a-number", forKey: "monitorCPUAlertThreshold")
+        defaults.set("not-a-number", forKey: "monitorSampleInterval")
+        let fallbackOnInvalidString = Preferences(defaults: defaults)
+        #expect(fallbackOnInvalidString.monitorCPUAlertThreshold == .standard)
+        #expect(fallbackOnInvalidString.monitorSampleInterval == .standard)
+
+        #expect(PathUtilities.abbreviatedPath("/Users/alice/Desktop/", homePath: "/Users/alice/") == "~/Desktop")
+        #expect(PathUtilities.abbreviatedPath("/Users/alice/", homePath: "/Users/alice/") == "~")
+        #expect(PathUtilities.abbreviatedPath("/tmp/shots/", homePath: "/Users/alice/") == "/tmp/shots")
 
         try withRestoredShortcuts {
             ShotShortcuts.resetToDefaults()
@@ -1048,7 +1121,7 @@ struct ShotTests {
                 let cases: [(ShotRecordingState, String, String, NSControl.StateValue, Bool, Bool)] = [
                     (.idle, "屏幕录制", "Screen Recording", .off, true, true),
                     (.preparing, "取消录屏准备", "Cancel Recording Prep", .on, true, true),
-                    (.recording(startedAt: Date(), elapsedBeforePause: 1.5), "停止录制", "Stop Recording", .on, true, false),
+                    (.recording(startedAt: .now, elapsedBeforePause: 1.5), "停止录制", "Stop Recording", .on, true, false),
                     (.paused(elapsed: 4.2), "停止录制", "Stop Recording", .on, true, false),
                     (.finalizing, "正在处理录屏…", "Finalizing Recording…", .off, false, false),
                 ]
@@ -1171,6 +1244,31 @@ struct ShotTests {
         #expect(ShotRecordingFormatters.formatDuration(125.4, includeTenths: false) == "02:05")
         #expect(ShotRecordingFormatters.formatDuration(125.4, includeTenths: true) == "02:05.4")
         #expect(ShotRecordingFormatters.formatDuration(3661.0, includeTenths: false) == "61:01")
+    }
+
+    @Test func localizedErrorsExposeBilingualMessagesAndNonisolatedFallback() async {
+        let savedLanguage = L10n.language
+        defer { L10n.language = savedLanguage }
+
+        let captureErr = ShotCaptureError.permissionDenied
+        let recordErr = ShotRecordingError.exportFailed("disk full")
+
+        L10n.language = .zhHans
+        #expect(captureErr.localizedMessage == "需要「屏幕录制」权限才能截图")
+        #expect(captureErr.errorDescription == captureErr.localizedMessage)
+        #expect(recordErr.localizedMessage == "导出失败：disk full")
+        #expect(recordErr.errorDescription == recordErr.localizedMessage)
+
+        // Background-thread `errorDescription` uses the nonisolated English fallback without touching MainActor `L10n`.
+        let bgDescriptions = await Task.detached {
+            (captureErr.errorDescription, recordErr.errorDescription)
+        }.value
+        #expect(bgDescriptions.0 == "Screen Recording permission is required to capture.")
+        #expect(bgDescriptions.1 == "Export failed: disk full")
+
+        L10n.language = .en
+        #expect(captureErr.localizedMessage == "Screen Recording permission is required to capture.")
+        #expect(recordErr.localizedMessage == "Export failed: disk full")
     }
 
     @Test func recordingTimeMapperAndEngineHandleEdgeCases() throws {
@@ -1624,7 +1722,7 @@ struct ShotTests {
 
         // During active recording/paused/finalizing, `startCapture()` and `repeatLastCapture()` are blocked without emitting toast.
         for activeState: ShotRecordingState in [
-            .recording(startedAt: Date(), elapsedBeforePause: 0),
+            .recording(startedAt: .now, elapsedBeforePause: 0),
             .paused(elapsed: 2.0),
             .finalizing,
         ] {
@@ -1643,7 +1741,7 @@ struct ShotTests {
         #expect(freshController.activeToast != nil)
 
         // Pause/resume state transitions & cleanup.
-        freshController.setRecordingStateForTesting(.recording(startedAt: Date().addingTimeInterval(-1.0), elapsedBeforePause: 2.0))
+        freshController.setRecordingStateForTesting(.recording(startedAt: Date.now.addingTimeInterval(-1.0), elapsedBeforePause: 2.0))
         freshController.pauseRecording()
         #expect(freshController.recordingState.isPaused)
         #expect(freshController.recordingElapsed >= 2.9)
