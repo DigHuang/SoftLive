@@ -598,7 +598,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
 
     private let dockState: ShotRecordingPrepDockState
     private let dockHost: ShotAnchoredOverlayHost<ShotRecordingPrepDockView>
-    private var topBarHost: ShotFirstMouseHostingView<ShotRecordingPrepTopBarView>?
+    private var topBarHost: FirstMouseHostingView<ShotRecordingPrepTopBarView>?
 
     init(
         snapshot: ShotDisplaySnapshot,
@@ -1013,7 +1013,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
             onSelectLastArea: { [weak self] in self?.onSelectLastTarget?() },
             onCancel: { [weak self] in self?.onCancel?() }
         )
-        let host = ShotFirstMouseHostingView(rootView: view, sizingOptions: [.intrinsicContentSize])
+        let host = FirstMouseHostingView(rootView: view, sizingOptions: [.intrinsicContentSize])
         host.wantsLayer = true
         host.layer?.backgroundColor = NSColor.clear.cgColor
         host.layer?.masksToBounds = false

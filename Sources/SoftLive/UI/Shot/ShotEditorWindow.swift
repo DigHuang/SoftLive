@@ -122,7 +122,7 @@ private struct ShotEditorView: View {
                 .frame(height: 52)
                 .background(SoftLiveTheme.surface)
 
-            ShotHairlineDivider()
+            SoftLiveTheme.hairlineDivider()
 
             HStack(spacing: 0) {
                 ShotEditorCanvasRepresentable(
@@ -139,14 +139,14 @@ private struct ShotEditorView: View {
                 .background(SoftLiveTheme.windowBackdrop)
 
                 if showBeautifyInspector {
-                    ShotHairlineDivider(axis: .vertical)
+                    SoftLiveTheme.hairlineDivider(.vertical)
                     beautifyInspector
                         .frame(width: 248)
                         .background(SoftLiveTheme.surface)
                 }
             }
 
-            ShotHairlineDivider()
+            SoftLiveTheme.hairlineDivider()
 
             bottomBar(logicalSize: renderedSize)
                 .padding(.horizontal, 16)

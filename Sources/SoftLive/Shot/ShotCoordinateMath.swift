@@ -253,9 +253,52 @@ nonisolated enum ShotCoordinateMath {
         windows.first { $0.frame.contains(point) }
     }
 
+    /// Validates and converts a `CGWindowListCopyWindowInfo` dictionary into an on-screen AppKit rect.
+    static func onScreenAppKitWindowRect(
+        fromWindowInfo info: [String: Any],
+        screenFrames: [CGRect],
+        primaryScreenHeight: CGFloat
+    ) -> CGRect? {
+        guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+              let quartzRect = CGRect(dictionaryRepresentation: boundsDict),
+              quartzRect.width >= 2, quartzRect.height >= 2
+        else { return nil }
+
+        let isOnScreen = (info[kCGWindowIsOnscreen as String] as? Bool)
+            ?? ((info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false)
+        let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1.0
+        guard isOnScreen, alpha > 0.01 else { return nil }
+
+        let appKitRect = quartzToAppKit(rect: quartzRect, primaryScreenHeight: primaryScreenHeight)
+        guard screenFrames.contains(where: { $0.intersects(appKitRect) }) else { return nil }
+        return appKitRect
+    }
+
     /// Samples a single sRGB pixel at top-left coordinates `(x, y)` from any `CGImage` color space/layout.
+    /// Uses a zero-allocation direct read when `image` is already 8-bpc sRGB `premultipliedLast` RGBA.
     static func samplePixelColor(from image: CGImage, x: Int, y: Int) -> ShotColor? {
         guard x >= 0, y >= 0, x < image.width, y < image.height else { return nil }
+
+        if image.bitsPerComponent == 8,
+           image.bitsPerPixel == 32,
+           image.alphaInfo == .premultipliedLast,
+           !image.bitmapInfo.contains(.floatComponents),
+           image.byteOrderInfo == .orderDefault || image.byteOrderInfo == .order32Big,
+           image.colorSpace?.name == CGColorSpace.sRGB,
+           let data = image.dataProvider?.data,
+           let ptr = CFDataGetBytePtr(data)
+        {
+            let offset = y * image.bytesPerRow + x * 4
+            if offset >= 0, offset + 3 < CFDataGetLength(data) {
+                return decodePremultipliedRGBA(
+                    red: ptr[offset],
+                    green: ptr[offset + 1],
+                    blue: ptr[offset + 2],
+                    alpha: ptr[offset + 3]
+                )
+            }
+        }
+
         guard let cropped = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return nil }
 
         var pixel: [UInt8] = [0, 0, 0, 0]
@@ -271,14 +314,23 @@ nonisolated enum ShotCoordinateMath {
         else { return nil }
 
         context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let alpha = Double(pixel[3]) / 255.0
+        return decodePremultipliedRGBA(red: pixel[0], green: pixel[1], blue: pixel[2], alpha: pixel[3])
+    }
+
+    private static func decodePremultipliedRGBA(
+        red: UInt8,
+        green: UInt8,
+        blue: UInt8,
+        alpha rawAlpha: UInt8
+    ) -> ShotColor {
+        let alpha = Double(rawAlpha) / 255.0
         guard alpha > 0 else {
             return ShotColor(red: 0, green: 0, blue: 0, alpha: 0)
         }
         return ShotColor(
-            red: min(Double(pixel[0]) / 255.0 / alpha, 1.0),
-            green: min(Double(pixel[1]) / 255.0 / alpha, 1.0),
-            blue: min(Double(pixel[2]) / 255.0 / alpha, 1.0),
+            red: min(Double(red) / 255.0 / alpha, 1.0),
+            green: min(Double(green) / 255.0 / alpha, 1.0),
+            blue: min(Double(blue) / 255.0 / alpha, 1.0),
             alpha: alpha
         )
     }

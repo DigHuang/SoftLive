@@ -73,42 +73,14 @@ enum ControlCenterForm {
         label: @escaping (Option) -> String,
         icon: ((Option) -> NSImage?)? = nil
     ) -> some View {
-        let current = selection.wrappedValue
-        let currentLabel = label(current)
-        let currentIcon = icon?(current)
-        let entries: [FrostMenuEntry] = options.map { option in
-            .item(
-                title: label(option),
-                image: icon?(option),
-                isSelected: option == current
-            ) {
-                selection.wrappedValue = option
-            }
-        }
-
-        return row(title) {
-            FrostDropdown(
-                entries: entries,
-                chrome: .controlCenter,
-                alignment: .trailing,
-                indicator: .picker,
-                accessibilityLabel: title,
-                accessibilityValue: currentLabel
-            ) {
-                HStack(spacing: 6) {
-                    if let currentIcon {
-                        Image(nsImage: currentIcon)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 15, height: 15)
-                    }
-                    Text(currentLabel)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-            }
+        row(title) {
+            FrostPicker(
+                title: title,
+                options: options,
+                selection: selection,
+                label: label,
+                icon: icon
+            )
         }
     }
 

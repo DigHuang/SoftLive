@@ -195,3 +195,8 @@ struct VisualEffectBackground: NSViewRepresentable {
         }
     }
 }
+
+extension NSWindow.Level {
+    /// Placed immediately above Finder's desktop icons (`+1`) and below every normal application window.
+    static let desktopWidget = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+}

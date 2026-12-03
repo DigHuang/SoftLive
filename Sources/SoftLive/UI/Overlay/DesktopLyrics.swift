@@ -107,7 +107,6 @@ struct DesktopLyricsView: View {
     private static let cardHeight: CGFloat = 122
     static let margin: CGFloat = 12
     static let panelSize = NSSize(width: cardWidth + 2 * margin, height: cardHeight + 2 * margin)
-    private static let offsetStep: TimeInterval = 0.5
 
     let model: PlaybackModel
     let preferences: Preferences
@@ -260,11 +259,11 @@ struct DesktopLyricsView: View {
     private var offsetStepper: some View {
         HStack(spacing: 0) {
             stepperAdjustButton("-0.5s", help: L10n.tr("歌词延后 0.5 秒", "Delay lyrics by 0.5s")) {
-                model.offset -= Self.offsetStep
+                model.offset -= PlaybackModel.offsetStep
             }
 
             if model.offset != 0 {
-                Text(String(format: "%+.1fs", model.offset))
+                Text(model.formattedOffset)
                     .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: true, vertical: false)
@@ -283,7 +282,7 @@ struct DesktopLyricsView: View {
             }
 
             stepperAdjustButton("+0.5s", help: L10n.tr("歌词提前 0.5 秒", "Advance lyrics by 0.5s")) {
-                model.offset += Self.offsetStep
+                model.offset += PlaybackModel.offsetStep
             }
         }
         .padding(.horizontal, 3)

@@ -256,28 +256,7 @@ private final class ShotRecordingBorderPanel: NSPanel {
 
     private func refreshTrackedWindowFrame() {
         guard let trackedWindowID, !isTornDown else { return }
-        guard let infoList = CGWindowListCopyWindowInfo(.optionIncludingWindow, trackedWindowID) as? [[String: Any]],
-              let info = infoList.first,
-              let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
-              let quartzRect = CGRect(dictionaryRepresentation: boundsDict),
-              quartzRect.width >= 2, quartzRect.height >= 2
-        else {
-            hideBorderForUnavailableWindow()
-            return
-        }
-
-        let isOnScreen = (info[kCGWindowIsOnscreen as String] as? Bool)
-            ?? ((info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false)
-        let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1.0
-        guard isOnScreen, alpha > 0.01 else {
-            hideBorderForUnavailableWindow()
-            return
-        }
-
-        let screens = NSScreen.screens
-        let primaryHeight = ShotCoordinateMath.primaryScreenHeight(from: screens)
-        let appKitRect = ShotCoordinateMath.quartzToAppKit(rect: quartzRect, primaryScreenHeight: primaryHeight)
-        guard screens.contains(where: { $0.frame.intersects(appKitRect) }) else {
+        guard let appKitRect = ShotCaptureEngine.onScreenWindowFrame(windowID: trackedWindowID) else {
             hideBorderForUnavailableWindow()
             return
         }
@@ -362,7 +341,7 @@ private final class ShotRecordingControlBarPanel: NSPanel {
         controller: ShotController
     ) {
         let rootView = ShotRecordingControlBarObservedView(controller: controller)
-        let host = ShotFirstMouseHostingView(rootView: rootView, sizingOptions: [.intrinsicContentSize])
+        let host = FirstMouseHostingView(rootView: rootView, sizingOptions: [.intrinsicContentSize])
         host.layoutSubtreeIfNeeded()
         let fitting = host.fittingSize
         host.sizingOptions = []
@@ -889,7 +868,7 @@ private final class ShotDesktopIconsVeilWindow: NSWindow {
             defer: false
         )
 
-        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        level = .desktopWidget
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         isOpaque = true
         hasShadow = false

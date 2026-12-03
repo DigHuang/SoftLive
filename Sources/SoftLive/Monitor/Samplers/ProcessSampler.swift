@@ -148,7 +148,7 @@ final class ProcessSampler {
                     pid: item.pid,
                     name: meta.name,
                     bundlePath: meta.bundlePath,
-                    valueText: SystemMetrics.formatBytes(item.bytes),
+                    valueText: UnitFormatter.formatBytes(item.bytes),
                     fraction: min(max(Double(item.bytes) / (safeTotalMem * 0.4), 0), 1),
                     isTerminable: Self.canSignal(pid: item.pid)
                 )

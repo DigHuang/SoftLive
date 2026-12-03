@@ -153,7 +153,7 @@ final class ShotAnchoredOverlayHost<Content: View> {
     let placement = ShotAnchoredDockPlacement()
     private let fallbackMainRowSize: CGSize
 
-    private var host: ShotFirstMouseHostingView<Content>?
+    private var host: FirstMouseHostingView<Content>?
     private var cachedMainRowSize: CGSize = .zero
     private var cachedTotalSize: CGSize = .zero
     private var lockedMainRowFrame: CGRect?
@@ -192,7 +192,7 @@ final class ShotAnchoredOverlayHost<Content: View> {
                 { [weak self] in self?.updateMainRowSize($0) },
                 { [weak self] in self?.updateTotalSize($0) }
             )
-            let hostingView = ShotFirstMouseHostingView(
+            let hostingView = FirstMouseHostingView(
                 rootView: content,
                 sizingOptions: [.intrinsicContentSize]
             )

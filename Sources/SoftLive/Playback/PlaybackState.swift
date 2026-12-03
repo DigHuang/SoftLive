@@ -34,7 +34,6 @@ struct Track: Equatable, Sendable {
     let id: String
     let title: String
     let artist: String
-    let album: String
     /// Seconds; 0 when unknown.
     let duration: TimeInterval
     let source: PlayerKind

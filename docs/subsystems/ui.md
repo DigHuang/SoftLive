@@ -23,7 +23,7 @@
 
 ## 桌面面板
 
-[`OverlayPanel`](../../Sources/SoftLive/UI/Overlay/OverlayPanel.swift) 共用透明背景、跨桌面空间、原生拖动、首击、右键菜单与位置保存（恢复位置时钳制到当前已连接屏幕可见区域），并通过按值去重的 `Observations`（于 `isolated deinit` 取消）同步显示、鼠标穿透和紧凑态可点击高度。`OverlayHostingView` 将右键转给菜单；固定尺寸宿主设 `sizingOptions = []`。
+[`OverlayPanel`](../../Sources/SoftLive/UI/Overlay/OverlayPanel.swift) 共用透明背景、跨桌面空间、原生拖动、首击、右键菜单与位置保存（恢复位置时钳制到当前已连接屏幕可见区域），并通过按值去重的 `Observations`（于 `isolated deinit` 取消）同步显示、鼠标穿透和紧凑态可点击高度。[`FirstMouseHostingView`](../../Sources/SoftLive/UI/Theme/FirstMouseHostingView.swift) 将右键转给菜单；固定尺寸宿主设 `sizingOptions = []`。
 
 ### 桌面歌词
 

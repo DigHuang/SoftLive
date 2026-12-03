@@ -38,6 +38,20 @@ enum ShotCaptureEngine {
         ShotSystemSettings.open("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
     }
 
+    /// Returns the current on-screen AppKit frame for `windowID`, or `nil` if off-screen, hidden, or closed.
+    static func onScreenWindowFrame(windowID: CGWindowID) -> CGRect? {
+        guard let infoList = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]],
+              let info = infoList.first
+        else { return nil }
+
+        let screens = NSScreen.screens
+        return ShotCoordinateMath.onScreenAppKitWindowRect(
+            fromWindowInfo: info,
+            screenFrames: screens.map(\.frame),
+            primaryScreenHeight: ShotCoordinateMath.primaryScreenHeight(from: screens)
+        )
+    }
+
     /// Captures a frozen full-resolution snapshot of every connected display along with front-to-back window geometry.
     static func captureAllDisplays(excludeOwnWindows: Bool) async throws -> [ShotDisplaySnapshot] {
         guard hasPermission() else {

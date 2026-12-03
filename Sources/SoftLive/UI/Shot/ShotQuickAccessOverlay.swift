@@ -15,10 +15,10 @@ final class ShotQuickAccessPanel: NSPanel {
     fileprivate static let bottomShadowPadding: CGFloat = 22
     private static let screenMargin: CGFloat = 16
 
-    private let hostView: ShotFirstMouseHostingView<ShotQuickAccessStackView>
+    private let hostView: FirstMouseHostingView<ShotQuickAccessStackView>
 
     init(controller: ShotController) {
-        self.hostView = ShotFirstMouseHostingView(rootView: ShotQuickAccessStackView(controller: controller))
+        self.hostView = FirstMouseHostingView(rootView: ShotQuickAccessStackView(controller: controller))
         super.init(
             contentRect: NSRect(
                 x: 0,

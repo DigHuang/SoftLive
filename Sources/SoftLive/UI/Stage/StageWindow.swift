@@ -50,8 +50,13 @@ final class StageWindow: NSPanel {
             onToggleZoom: { [weak self] in self?.toggleScreenZoom() },
             onClose: onRequestClose
         )
-        let host = StageHostingView(rootView: rootView)
-        host.sizingOptions = []
+        let host = FirstMouseHostingView(
+            rootView: rootView,
+            sizingOptions: [],
+            isWindowMovableByDrag: true,
+            makesKeyWhenAppActive: true,
+            forwardsRightClickMenu: true
+        )
         host.menu = menu
         contentView = host
 
@@ -145,40 +150,6 @@ final class StageWindowState {
 
     func palette(for artwork: NSImage?) -> StagePalette {
         StagePalette.cached(for: artwork)
-    }
-}
-
-private final class StageHostingView<Content: View>: NSHostingView<Content> {
-    private var mouseDownPoint: NSPoint?
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        if NSApp.isActive {
-            window?.makeKey()
-        }
-        mouseDownPoint = event.locationInWindow
-        super.mouseDown(with: event)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        if let start = mouseDownPoint,
-           hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 4 {
-            mouseDownPoint = nil
-            window?.performDrag(with: event)
-            return
-        }
-        super.mouseDragged(with: event)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        mouseDownPoint = nil
-        super.mouseUp(with: event)
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard let menu else { return super.rightMouseDown(with: event) }
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 }
 

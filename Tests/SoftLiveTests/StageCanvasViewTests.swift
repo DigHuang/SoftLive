@@ -143,7 +143,7 @@ struct StageCanvasViewTests {
             LyricWord(start: 11.4, duration: 1.0, text: "山不说话"),
         ]
         let line = LyricLine(time: 10, endTime: 12.4, text: "我路过山山不说话", words: words)
-        let track = Track(id: "1", title: "山海不说话", artist: "歌手", album: "", duration: 180, source: .netEase)
+        let track = Track(id: "1", title: "山海不说话", artist: "歌手", duration: 180, source: .netEase)
         let playing = PlaybackState(track: track, isPlaying: true, position: 10.2, at: .now)
 
         let canvas = StageCanvasView(frame: NSRect(x: 0, y: 0, width: 920, height: 580))
@@ -242,7 +242,7 @@ struct StageCanvasViewTests {
     }
 
     @Test func avoidsSongTitleAfterimageAfterInterludeAndClampsMinWindowWordBounds() throws {
-        let track = Track(id: "t1", title: "Song Title", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let track = Track(id: "t1", title: "Song Title", artist: "Artist", duration: 180, source: .netEase)
         let playing = PlaybackState(track: track, isPlaying: true, position: 10, at: .now)
         let artwork = NSImage(size: NSSize(width: 24, height: 24))
         artwork.lockFocus()

@@ -5,6 +5,7 @@ import Observation
 @Observable
 final class PlaybackModel {
     enum LyricsStatus { case idle, loading, loaded, notFound }
+    static let offsetStep: TimeInterval = 0.5
 
     private(set) var playback: PlaybackState?
     private(set) var recentTracks: [PlayerKind: Track] = [:]
@@ -17,6 +18,10 @@ final class PlaybackModel {
     /// Manual correction for the current track, in seconds; positive shows lyrics earlier.
     var offset: TimeInterval = 0 {
         didSet { syncCurrentLine() }
+    }
+
+    var formattedOffset: String {
+        String(format: "%+.1fs", offset)
     }
 
     @ObservationIgnored private let sources: [any PlayerSource]

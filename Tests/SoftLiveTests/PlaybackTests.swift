@@ -63,8 +63,8 @@ struct PlaybackModelTests {
         let model = PlaybackModel(sources: [first, second], lyricsService: offlineLyricsService())
         model.start()
 
-        let trackA = Track(id: "a", title: "Song A", artist: "Artist", album: "", duration: 180, source: .appleMusic)
-        let trackB = Track(id: "b", title: "Song B", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let trackA = Track(id: "a", title: "Song A", artist: "Artist", duration: 180, source: .appleMusic)
+        let trackB = Track(id: "b", title: "Song B", artist: "Artist", duration: 180, source: .netEase)
         second.recentTrack = trackB
         #expect(model.recentTracks[.netEase] == trackB)
 
@@ -73,7 +73,11 @@ struct PlaybackModelTests {
 
         first.state = PlaybackState(track: trackA, isPlaying: true, position: 0)
         #expect(model.playback?.track == trackA)
+        model.offset += PlaybackModel.offsetStep
+        #expect(model.offset == 0.5)
+        #expect(model.formattedOffset == "+0.5s")
         model.offset = 1.5
+        #expect(model.formattedOffset == "+1.5s")
 
         // Second source starts playing and takes over; offset resets on track change.
         second.state = PlaybackState(track: trackB, isPlaying: true, position: 0)
@@ -118,8 +122,8 @@ struct PlaybackModelTests {
         let model = PlaybackModel(sources: [source], lyricsService: offlineLyricsService())
         model.start()
 
-        let trackA = Track(id: "a", title: "Song A", artist: "Artist", album: "", duration: 180, source: .netEase)
-        let trackB = Track(id: "b", title: "Song B", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let trackA = Track(id: "a", title: "Song A", artist: "Artist", duration: 180, source: .netEase)
+        let trackB = Track(id: "b", title: "Song B", artist: "Artist", duration: 180, source: .netEase)
 
         source.recentTrack = trackA
         source.state = PlaybackState(track: trackA, isPlaying: true, position: 0)
@@ -137,7 +141,7 @@ struct PlaybackModelTests {
     @Test func retriesArtworkOnPlaybackWhenInitialRecentArtworkReturnedNil() async {
         let source = MockSource(kind: .appleMusic)
         let image = NSImage(size: NSSize(width: 16, height: 16))
-        let track = Track(id: "a", title: "Song A", artist: "Artist", album: "", duration: 180, source: .appleMusic)
+        let track = Track(id: "a", title: "Song A", artist: "Artist", duration: 180, source: .appleMusic)
 
         let model = PlaybackModel(sources: [source], lyricsService: offlineLyricsService())
         model.start()
@@ -168,10 +172,10 @@ struct PlaybackModelTests {
         )
         model.start()
 
-        let track100Placeholder = Track(id: "100", title: "NetEase Music", artist: "", album: "", duration: 0, source: .netEase)
-        let track100Full = Track(id: "100", title: "Real Title", artist: "Artist", album: "Album", duration: 180, source: .netEase)
+        let track100Placeholder = Track(id: "100", title: "NetEase Music", artist: "", duration: 0, source: .netEase)
+        let track100Full = Track(id: "100", title: "Real Title", artist: "Artist", duration: 180, source: .netEase)
         let image100 = NSImage(size: NSSize(width: 12, height: 12))
-        let otherTrack = Track(id: "am1", title: "Apple Song", artist: "Artist", album: "", duration: 180, source: .appleMusic)
+        let otherTrack = Track(id: "am1", title: "Apple Song", artist: "Artist", duration: 180, source: .appleMusic)
 
         first.state = PlaybackState(track: track100Placeholder, isPlaying: true, position: 1)
         await Task.yield()
@@ -244,12 +248,11 @@ struct PlaybackModelTests {
         let model = PlaybackModel(sources: [source], lyricsService: suspendedService)
         model.start()
 
-        let placeholder = Track(id: "200", title: "NetEase Music", artist: "", album: "", duration: 0, source: .netEase)
+        let placeholder = Track(id: "200", title: "NetEase Music", artist: "", duration: 0, source: .netEase)
         let fullTrack = Track(
             id: "200",
             title: "Full Song",
             artist: "Singer",
-            album: "Album",
             duration: 180,
             source: .netEase,
             artworkURL: URL(string: "https://example.com/cover.jpg")
@@ -311,7 +314,7 @@ struct PlaybackModelTests {
 }
 
 struct PlaybackStateTests {
-    private let track = Track(id: "1", title: "t", artist: "a", album: "", duration: 100, source: .netEase)
+    private let track = Track(id: "1", title: "t", artist: "a", duration: 100, source: .netEase)
 
     @Test func extrapolatesWhilePlayingAndFreezesWhenPaused() {
         let start = Date(timeIntervalSince1970: 0)
@@ -331,7 +334,7 @@ struct NetEasePlayTests {
     private let t0 = Date(timeIntervalSince1970: 1_000_000)
 
     private func row(_ songID: Int, at offset: TimeInterval, duration: TimeInterval) -> NetEaseHistory.Entry {
-        let track = Track(id: String(songID), title: "", artist: "", album: "", duration: duration, source: .netEase)
+        let track = Track(id: String(songID), title: "", artist: "", duration: duration, source: .netEase)
         return NetEaseHistory.Entry(track: track, date: t0.addingTimeInterval(offset))
     }
 

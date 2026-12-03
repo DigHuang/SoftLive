@@ -149,9 +149,9 @@ struct MonitorPopoverView: View {
     private func tabSummary(for tab: MonitorTab) -> String {
         switch tab {
         case .cpu:
-            SystemMetrics.formatPercentage(metrics.cpuUsage)
+            UnitFormatter.formatPercentage(metrics.cpuUsage)
         case .ram:
-            SystemMetrics.formatPercentage(metrics.memoryUsage)
+            UnitFormatter.formatPercentage(metrics.memoryUsage)
         case .tmp:
             SystemMetrics.formatTemperature(metrics.temperatureCelsius)
         }
@@ -170,14 +170,14 @@ struct MonitorPopoverView: View {
                     foreground: .secondary,
                     background: SoftLiveTheme.insetWell
                 ),
-                valueText: SystemMetrics.formatPercentage(metrics.cpuUsage),
+                valueText: UnitFormatter.formatPercentage(metrics.cpuUsage),
                 accent: accent,
                 samples: metrics.cpuHistory,
                 minSpan: 0.15
             ) {
                 HStack(spacing: 8) {
-                    Text(L10n.tr("用户 \(SystemMetrics.formatPercentage(d.userUsage))", "User \(SystemMetrics.formatPercentage(d.userUsage))"))
-                    Text(L10n.tr("系统 \(SystemMetrics.formatPercentage(d.systemUsage))", "Sys \(SystemMetrics.formatPercentage(d.systemUsage))"))
+                    Text(L10n.tr("用户 \(UnitFormatter.formatPercentage(d.userUsage))", "User \(UnitFormatter.formatPercentage(d.userUsage))"))
+                    Text(L10n.tr("系统 \(UnitFormatter.formatPercentage(d.systemUsage))", "Sys \(UnitFormatter.formatPercentage(d.systemUsage))"))
                     Text(String(format: L10n.tr("负载 %.2f", "Load %.2f"), d.loadAverage1m))
                 }
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
@@ -244,7 +244,7 @@ struct MonitorPopoverView: View {
             RoundedRectangle(cornerRadius: 1, style: .continuous)
                 .fill(color)
                 .frame(width: 2, height: 8)
-            Text("\(label) \(SystemMetrics.formatPercentage(value))")
+            Text("\(label) \(UnitFormatter.formatPercentage(value))")
                 .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.secondary)
         }
@@ -298,14 +298,14 @@ struct MonitorPopoverView: View {
             metricHeroSection(
                 title: L10n.tr("物理内存", "Physical Memory"),
                 badge: (text: d.pressure.label, foreground: accent, background: accent.opacity(0.14)),
-                valueText: SystemMetrics.formatPercentage(metrics.memoryUsage),
+                valueText: UnitFormatter.formatPercentage(metrics.memoryUsage),
                 accent: accent,
                 samples: metrics.memoryHistory,
                 minSpan: 0.15
             ) {
                 Text(L10n.tr(
-                    "已用 \(SystemMetrics.formatBytes(d.usedBytes)) / \(SystemMetrics.formatBytes(d.totalBytes)) · 可用 \(SystemMetrics.formatBytes(d.freeBytes))",
-                    "Used \(SystemMetrics.formatBytes(d.usedBytes)) / \(SystemMetrics.formatBytes(d.totalBytes)) · Free \(SystemMetrics.formatBytes(d.freeBytes))"
+                    "已用 \(UnitFormatter.formatBytes(d.usedBytes)) / \(UnitFormatter.formatBytes(d.totalBytes)) · 可用 \(UnitFormatter.formatBytes(d.freeBytes))",
+                    "Used \(UnitFormatter.formatBytes(d.usedBytes)) / \(UnitFormatter.formatBytes(d.totalBytes)) · Free \(UnitFormatter.formatBytes(d.freeBytes))"
                 ))
                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(.secondary)

@@ -48,14 +48,9 @@ nonisolated enum ShotFileStorage {
         return candidate
     }
 
-    fileprivate static func canonicalPath(_ url: URL) -> String {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
-        return path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
-    }
-
     fileprivate static func isFile(_ url: URL, inside directory: URL) -> Bool {
-        let root = canonicalPath(directory)
-        let target = canonicalPath(url)
+        let root = PathUtilities.canonicalResolvedPath(directory)
+        let target = PathUtilities.canonicalResolvedPath(url)
         return target.hasPrefix(root + "/")
     }
 
@@ -73,13 +68,13 @@ nonisolated enum ShotFileStorage {
             options: [.skipsHiddenFiles]
         ) else { return }
 
-        let protectedPaths = Set(protectedURLs.map(canonicalPath))
+        let protectedPaths = Set(protectedURLs.map(PathUtilities.canonicalResolvedPath))
         let cutoff = now.addingTimeInterval(-maxAge)
         var protectedCount = 0
         var candidates: [(url: URL, modifiedAt: Date)] = []
 
         for entry in entries {
-            let path = canonicalPath(entry)
+            let path = PathUtilities.canonicalResolvedPath(entry)
             if protectedPaths.contains(path) {
                 protectedCount += 1
                 continue
@@ -181,7 +176,7 @@ nonisolated enum ShotMediaExporter {
                 end: CMTime(seconds: end, preferredTimescale: 600)
             )
 
-        let sameFile = ShotFileStorage.canonicalPath(sourceURL) == ShotFileStorage.canonicalPath(destinationURL)
+        let sameFile = PathUtilities.canonicalResolvedPath(sourceURL) == PathUtilities.canonicalResolvedPath(destinationURL)
         let sourceMatchesCodec = await videoTrackMatchesCodec(asset: asset, codec: codec)
         try Task.checkCancellation()
 

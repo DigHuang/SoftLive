@@ -312,9 +312,18 @@ final class Preferences {
         shotSaveDirectoryPath = defaults.string(forKey: Key.shotSaveDirectoryPath) ?? ""
         shotDefaultBeautify = defaults.bool(forKey: Key.shotDefaultBeautify)
         shotBeautifyPreset = defaults.decoded(Key.shotBeautifyPreset, default: .frost)
-        shotBeautifyPadding = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyPadding)), 0), 120)
-        shotBeautifyCornerRadius = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyCornerRadius)), 0), 32)
-        shotBeautifyShadowRadius = min(max(CGFloat(defaults.double(forKey: Key.shotBeautifyShadowRadius)), 0), 48)
+        shotBeautifyPadding = ShotBeautifyConfig.clamp(
+            CGFloat(defaults.double(forKey: Key.shotBeautifyPadding)),
+            to: ShotBeautifyConfig.paddingRange
+        )
+        shotBeautifyCornerRadius = ShotBeautifyConfig.clamp(
+            CGFloat(defaults.double(forKey: Key.shotBeautifyCornerRadius)),
+            to: ShotBeautifyConfig.cornerRadiusRange
+        )
+        shotBeautifyShadowRadius = ShotBeautifyConfig.clamp(
+            CGFloat(defaults.double(forKey: Key.shotBeautifyShadowRadius)),
+            to: ShotBeautifyConfig.shadowRadiusRange
+        )
         shotInterceptSystemShortcuts = defaults.bool(forKey: Key.shotInterceptSystemShortcuts)
         shotRecordFormat = defaults.decoded(Key.shotRecordFormat, default: .mp4)
         shotRecordCodec = defaults.decoded(Key.shotRecordCodec, default: .h264)

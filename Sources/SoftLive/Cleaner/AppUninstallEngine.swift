@@ -130,12 +130,12 @@ nonisolated enum AppUninstallEngine {
             return nil
         }
 
-        let resolvedPath = CleanRuleEngine.canonicalResolvedPath(stdURL)
+        let resolvedPath = PathUtilities.canonicalResolvedPath(stdURL)
         if isProtectedSystemOrTrashPath(resolvedPath, homeDirectory: libraryIndex.homeDirectory) {
             return nil
         }
 
-        if resolvedPath == CleanRuleEngine.canonicalResolvedPath(Bundle.main.bundleURL) {
+        if resolvedPath == PathUtilities.canonicalResolvedPath(Bundle.main.bundleURL) {
             return nil
         }
 
@@ -176,7 +176,7 @@ nonisolated enum AppUninstallEngine {
             url: stdURL,
             kind: .appBundle,
             title: stdURL.lastPathComponent,
-            subtitle: compactDisplayPath(stdURL, homeDirectory: libraryIndex.homeDirectory),
+            subtitle: PathUtilities.abbreviatedPath(stdURL, homeDirectory: libraryIndex.homeDirectory),
             sizeBytes: bundleMetrics.bytes,
             safetyTier: .safe
         )
@@ -212,8 +212,8 @@ nonisolated enum AppUninstallEngine {
         allowRunning: Bool = false
     ) -> Bool {
         let fm = FileManager.default
-        let targetPath = CleanRuleEngine.canonicalPath(item.url)
-        let resolvedTargetPath = CleanRuleEngine.canonicalResolvedPath(item.url)
+        let targetPath = PathUtilities.canonicalPath(item.url)
+        let resolvedTargetPath = PathUtilities.canonicalResolvedPath(item.url)
         guard fm.fileExists(atPath: targetPath),
               !CleanRuleEngine.isSymbolicLink(item.url) else {
             return false
@@ -228,7 +228,7 @@ nonisolated enum AppUninstallEngine {
         if isProtectedBundleID(lowerID) {
             return false
         }
-        if resolvedTargetPath == CleanRuleEngine.canonicalResolvedPath(Bundle.main.bundleURL) {
+        if resolvedTargetPath == PathUtilities.canonicalResolvedPath(Bundle.main.bundleURL) {
             return false
         }
 
@@ -237,7 +237,7 @@ nonisolated enum AppUninstallEngine {
         }
 
         if item.kind == .appBundle {
-            let resolvedAppBundlePath = CleanRuleEngine.canonicalResolvedPath(app.bundleURL)
+            let resolvedAppBundlePath = PathUtilities.canonicalResolvedPath(app.bundleURL)
             guard resolvedTargetPath == resolvedAppBundlePath && resolvedTargetPath.lowercased().hasSuffix(".app") else {
                 return false
             }
@@ -284,7 +284,7 @@ nonisolated enum AppUninstallEngine {
             || path == "/sbin" || path.hasPrefix("/sbin/") {
             return true
         }
-        let trashPath = CleanRuleEngine.canonicalResolvedPath(
+        let trashPath = PathUtilities.canonicalResolvedPath(
             homeDirectory.appending(path: ".Trash", directoryHint: .isDirectory)
         )
         return path == trashPath || path.hasPrefix(trashPath + "/")
@@ -310,7 +310,7 @@ nonisolated enum AppUninstallEngine {
             tier: CleanSafetyTier
         ) {
             guard cancelToken?.isCancelled != true else { return }
-            let path = CleanRuleEngine.canonicalPath(entry.url)
+            let path = PathUtilities.canonicalPath(entry.url)
             guard seenPaths.insert(path).inserted else { return }
             let metrics = CleanRuleEngine.directoryMetrics(at: entry.url, cancelToken: cancelToken)
             guard cancelToken?.isCancelled != true, metrics.bytes > 0 else { return }
@@ -319,7 +319,7 @@ nonisolated enum AppUninstallEngine {
                     url: entry.url,
                     kind: kind,
                     title: entry.name,
-                    subtitle: compactDisplayPath(entry.url, homeDirectory: libraryIndex.homeDirectory),
+                    subtitle: PathUtilities.abbreviatedPath(entry.url, homeDirectory: libraryIndex.homeDirectory),
                     sizeBytes: metrics.bytes,
                     safetyTier: tier
                 )
@@ -465,14 +465,5 @@ nonisolated enum AppUninstallEngine {
             }
         }
         return keys
-    }
-
-    private static func compactDisplayPath(_ url: URL, homeDirectory: URL) -> String {
-        let path = CleanRuleEngine.canonicalPath(url)
-        let homePath = CleanRuleEngine.canonicalPath(homeDirectory)
-        if path.hasPrefix(homePath + "/") {
-            return "~" + String(path.dropFirst(homePath.count))
-        }
-        return path
     }
 }

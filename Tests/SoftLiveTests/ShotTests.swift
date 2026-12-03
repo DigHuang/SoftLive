@@ -135,6 +135,32 @@ struct ShotTests {
         #expect(ShotCoordinateMath.hitTestWindow(at: CGPoint(x: 300, y: 300), windows: filtered)?.windowID == 3)
         #expect(ShotCoordinateMath.hitTestWindow(at: CGPoint(x: 160, y: 160), windows: filtered)?.windowID == 4)
         #expect(ShotCoordinateMath.hitTestWindow(at: CGPoint(x: 10, y: 10), windows: filtered) == nil)
+
+        let boundsDict = CGRect(x: 100, y: 80, width: 400, height: 300).dictionaryRepresentation
+        let validInfo: [String: Any] = [
+            kCGWindowBounds as String: boundsDict,
+            kCGWindowIsOnscreen as String: true,
+            kCGWindowAlpha as String: 1.0,
+        ]
+        #expect(
+            ShotCoordinateMath.onScreenAppKitWindowRect(
+                fromWindowInfo: validInfo,
+                screenFrames: [display],
+                primaryScreenHeight: 900
+            ) == CGRect(x: 100, y: 520, width: 400, height: 300)
+        )
+
+        var offscreenInfo = validInfo
+        offscreenInfo[kCGWindowBounds as String] = CGRect(x: 2000, y: 80, width: 400, height: 300).dictionaryRepresentation
+        #expect(ShotCoordinateMath.onScreenAppKitWindowRect(fromWindowInfo: offscreenInfo, screenFrames: [display], primaryScreenHeight: 900) == nil)
+
+        var hiddenInfo = validInfo
+        hiddenInfo[kCGWindowIsOnscreen as String] = false
+        #expect(ShotCoordinateMath.onScreenAppKitWindowRect(fromWindowInfo: hiddenInfo, screenFrames: [display], primaryScreenHeight: 900) == nil)
+
+        var transparentInfo = validInfo
+        transparentInfo[kCGWindowAlpha as String] = 0.0
+        #expect(ShotCoordinateMath.onScreenAppKitWindowRect(fromWindowInfo: transparentInfo, screenFrames: [display], primaryScreenHeight: 900) == nil)
     }
 
     @Test func pixelSamplerReadsExactSRGBColorAndMagnifierPatchOrientation() throws {
@@ -797,9 +823,9 @@ struct ShotTests {
         #expect(clampedHighLow.shotBeautifyCornerRadius == 0)
         #expect(clampedHighLow.shotBeautifyShadowRadius == 48)
 
-        #expect(ShotPaneView.abbreviatedPath("/Users/alice/Desktop/", homePath: "/Users/alice/") == "~/Desktop")
-        #expect(ShotPaneView.abbreviatedPath("/Users/alice/", homePath: "/Users/alice/") == "~")
-        #expect(ShotPaneView.abbreviatedPath("/tmp/shots/", homePath: "/Users/alice/") == "/tmp/shots")
+        #expect(PathUtilities.abbreviatedPath("/Users/alice/Desktop/", homePath: "/Users/alice/") == "~/Desktop")
+        #expect(PathUtilities.abbreviatedPath("/Users/alice/", homePath: "/Users/alice/") == "~")
+        #expect(PathUtilities.abbreviatedPath("/tmp/shots/", homePath: "/Users/alice/") == "/tmp/shots")
 
         try withRestoredShortcuts {
             ShotShortcuts.resetToDefaults()

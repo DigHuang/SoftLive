@@ -87,7 +87,7 @@ struct KaraokeLayerViewTests {
             LyricWord(start: 12, duration: 1, text: "世界"),
         ]
         let line = LyricLine(time: 10, text: "我的世界", words: words)
-        let track = Track(id: "1", title: "Song", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let track = Track(id: "1", title: "Song", artist: "Artist", duration: 180, source: .netEase)
         let playback = PlaybackState(track: track, isPlaying: true, position: 10, at: .now)
 
         let view = KaraokeLayerView(frame: NSRect(x: 0, y: 0, width: 300, height: 32))
@@ -173,7 +173,7 @@ struct KaraokeLayerViewTests {
     @Test func rendersThreeDotInterludeAndAdvancesAcrossThirds() throws {
         let interlude = Interlude(start: 10, end: 25)
         let interludeWords = KaraokeLayerView.interludeWords(for: interlude)
-        let track = Track(id: "1", title: "Song", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let track = Track(id: "1", title: "Song", artist: "Artist", duration: 180, source: .netEase)
         let playing = PlaybackState(track: track, isPlaying: true, position: 10, at: .now)
 
         let view = KaraokeLayerView(frame: NSRect(x: 0, y: 0, width: 300, height: 32))
@@ -410,7 +410,7 @@ struct KaraokeLayerViewTests {
             LyricWord(start: 10.4, duration: 0.8, text: String(longText.dropFirst(20))),
         ]
         let line = LyricLine(time: 10, text: longText, words: words)
-        let track = Track(id: "1", title: "Song", artist: "Artist", album: "", duration: 180, source: .netEase)
+        let track = Track(id: "1", title: "Song", artist: "Artist", duration: 180, source: .netEase)
         let playing = PlaybackState(track: track, isPlaying: true, position: 10, at: .now)
 
         let view = KaraokeLayerView(frame: NSRect(x: 0, y: 0, width: 300, height: 42))
@@ -510,7 +510,7 @@ struct KaraokeLayerViewTests {
         preferences.showsDesktopWidget = true
         preferences.showsDesktopLyrics = true
 
-        let track = Track(id: "preview-1", title: "测试曲目", artist: "歌手", album: "", duration: 215, source: .netEase)
+        let track = Track(id: "preview-1", title: "测试曲目", artist: "歌手", duration: 215, source: .netEase)
         let source = PreviewSource()
         source.state = PlaybackState(track: track, isPlaying: false, position: 42, at: .now)
         let lyrics = Lyrics(lines: [

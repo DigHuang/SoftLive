@@ -39,8 +39,11 @@ private final class MonitorPopoverPanel: NSPanel {
         view.onActiveHeightChange = { [weak self] activeHeight in
             self?.hostView?.activeTopHeight = activeHeight
         }
-        let host = FirstMouseHostingView(rootView: view)
-        host.sizingOptions = []
+        let host = FirstMouseHostingView(
+            rootView: view,
+            sizingOptions: [],
+            hitTestMargin: MonitorPopoverView.margin
+        )
         host.frame = NSRect(origin: .zero, size: size)
         contentView = host
         hostView = host
@@ -182,23 +185,6 @@ private final class MonitorPopoverPanel: NSPanel {
 
     isolated deinit {
         removeMonitors()
-    }
-}
-
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    var activeTopHeight: CGFloat?
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = convert(point, from: superview)
-        let fromTop = isFlipped ? local.y : bounds.height - local.y
-        let margin = MonitorPopoverView.margin
-        let maxTop = (activeTopHeight ?? bounds.height) - margin
-        if local.x < margin || local.x > bounds.width - margin || fromTop < margin || fromTop > maxTop {
-            return nil
-        }
-        return super.hitTest(point)
     }
 }
 
@@ -434,8 +420,8 @@ final class MonitorStatusBar: NSObject {
     }
 
     static func tooltipText(for metrics: SystemMetrics) -> String {
-        let cpu = "CPU \(SystemMetrics.formatPercentage(metrics.cpuUsage))"
-        let ram = "RAM \(SystemMetrics.formatPercentage(metrics.memoryUsage))"
+        let cpu = "CPU \(UnitFormatter.formatPercentage(metrics.cpuUsage))"
+        let ram = "RAM \(UnitFormatter.formatPercentage(metrics.memoryUsage))"
         let temp = "\(L10n.tr("温度", "Temp")) \(SystemMetrics.formatTemperatureDetail(metrics.temperatureCelsius))"
         let net = "↑ \(SystemMetrics.formatRate(metrics.uploadBytesPerSec)) ↓ \(SystemMetrics.formatRate(metrics.downloadBytesPerSec))"
         return "\(cpu) · \(ram) · \(temp) · \(net)"

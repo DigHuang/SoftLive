@@ -2,26 +2,6 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 
-/// Non-activating `NSHostingView` subclass allowing first-click controls inside Shot floating panels.
-/// Defaults `sizingOptions = []` so explicitly sized panels never fight AppKit window constraints;
-/// pass `sizingOptions: [.intrinsicContentSize]` for child subviews positioned from `fittingSize`.
-final class ShotFirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    required init(rootView: Content) {
-        super.init(rootView: rootView)
-        self.sizingOptions = []
-    }
-
-    convenience init(rootView: Content, sizingOptions: NSHostingSizingOptions) {
-        self.init(rootView: rootView)
-        self.sizingOptions = sizingOptions
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
 /// GPU-backed static backdrop view hosting a frozen display `CGImage` once without per-frame CPU blitting.
 final class ShotBackdropView: NSView {
     private let image: CGImage
@@ -75,20 +55,6 @@ struct ShotDarkFrostDivider: View {
             .fill(ShotSharedPalette.darkFrostDivider)
             .frame(width: 1, height: height)
             .padding(.horizontal, horizontalPadding)
-    }
-}
-
-/// Crisp `0.5 pt` hairline separator shared across Shot Studio and Trim window chrome.
-struct ShotHairlineDivider: View {
-    var axis: Axis = .horizontal
-
-    var body: some View {
-        Rectangle()
-            .fill(SoftLiveTheme.hairline)
-            .frame(
-                width: axis == .vertical ? 0.5 : nil,
-                height: axis == .horizontal ? 0.5 : nil
-            )
     }
 }
 
@@ -672,17 +638,17 @@ struct ShotBeautifyControls: View {
             sliderRow(
                 title: L10n.tr("边距", "Padding"),
                 value: metricBinding(for: \.padding),
-                range: 0...120
+                range: ShotBeautifyConfig.paddingRange
             )
             sliderRow(
                 title: L10n.tr("圆角", "Corners"),
                 value: metricBinding(for: \.cornerRadius),
-                range: 0...32
+                range: ShotBeautifyConfig.cornerRadiusRange
             )
             sliderRow(
                 title: L10n.tr("阴影", "Shadow"),
                 value: metricBinding(for: \.shadowRadius),
-                range: 0...48
+                range: ShotBeautifyConfig.shadowRadiusRange
             )
         }
     }

@@ -6,10 +6,10 @@ import Testing
 
 @Suite struct SystemMetricsTests {
     @Test func formatsPercentagesRatesBytesAndThermalProgress() {
-        #expect(SystemMetrics.formatPercentage(0) == "0%")
-        #expect(SystemMetrics.formatPercentage(0.184) == "18%")
-        #expect(SystemMetrics.formatPercentage(0.836) == "84%")
-        #expect(SystemMetrics.formatPercentage(1.2) == "100%")
+        #expect(UnitFormatter.formatPercentage(0) == "0%")
+        #expect(UnitFormatter.formatPercentage(0.184) == "18%")
+        #expect(UnitFormatter.formatPercentage(0.836) == "84%")
+        #expect(UnitFormatter.formatPercentage(1.2) == "100%")
 
         #expect(SystemMetrics.formatTemperature(nil) == "--°")
         #expect(SystemMetrics.formatTemperature(41.2) == "41°")
@@ -37,9 +37,9 @@ import Testing
         #expect(SystemMetrics.thermalProgress(100) == 1)
         #expect(SystemMetrics.thermalProgress(120) == 1)
 
-        #expect(SystemMetrics.formatBytes(0) == "0 MB")
-        #expect(SystemMetrics.formatBytes(512 * 1_048_576) == "512 MB")
-        #expect(SystemMetrics.formatBytes(20 * 1_073_741_824) == "20.0 GB")
+        #expect(UnitFormatter.formatBytes(0) == "0 MB")
+        #expect(UnitFormatter.formatBytes(512 * 1_048_576) == "512 MB")
+        #expect(UnitFormatter.formatBytes(20 * 1_073_741_824) == "20.0 GB")
         #expect(SystemMetrics.formatCompactBytes(512 * 1_048_576) == "512M")
         #expect(SystemMetrics.formatCompactBytes(2 * 1_073_741_824) == "2.0G")
 

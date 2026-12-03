@@ -61,7 +61,7 @@ struct AppResidualItem: Identifiable, Equatable, Sendable {
         safetyTier: CleanSafetyTier
     ) {
         let std = url.standardizedFileURL
-        self.id = CleanRuleEngine.canonicalPath(std)
+        self.id = PathUtilities.canonicalPath(std)
         self.url = std
         self.kind = kind
         self.title = title
@@ -90,7 +90,7 @@ struct InstalledAppTarget: Identifiable, Equatable, Sendable {
         residuals: [AppResidualItem]
     ) {
         let std = bundleURL.standardizedFileURL
-        self.id = CleanRuleEngine.canonicalPath(std)
+        self.id = PathUtilities.canonicalPath(std)
         self.bundleURL = std
         self.bundleID = bundleID
         self.displayName = displayName
@@ -230,7 +230,7 @@ struct CleanCandidate: Identifiable, Equatable, Sendable {
         lastModified: Date? = nil
     ) {
         let std = url.standardizedFileURL
-        self.id = CleanRuleEngine.canonicalPath(std)
+        self.id = PathUtilities.canonicalPath(std)
         self.url = std
         self.category = category
         self.title = title
@@ -288,26 +288,6 @@ struct CleanSummaryReport: Equatable, Sendable {
 }
 
 extension CleanCandidate {
-    /// Formats byte counts across KB, MB, and GB so sub-megabyte caches never display as "0 MB".
-    static func formatBytes(_ bytes: UInt64) -> String {
-        if bytes == 0 {
-            return "0 KB"
-        }
-        let kb = Double(bytes) / 1024.0
-        if kb < 1024.0 {
-            return "\(max(Int(kb.rounded()), 1)) KB"
-        }
-        let mb = kb / 1024.0
-        if mb < 10.0 {
-            return String(format: "%.1f MB", mb)
-        }
-        if mb < 1024.0 {
-            return "\(Int(mb.rounded())) MB"
-        }
-        let gb = mb / 1024.0
-        return String(format: "%.1f GB", gb)
-    }
-
     /// Formats a relative age label (e.g. "12 天前" / "12d ago") for display in candidate rows.
     func formattedAge(now: Date = .now) -> String? {
         guard let lastModified else { return nil }

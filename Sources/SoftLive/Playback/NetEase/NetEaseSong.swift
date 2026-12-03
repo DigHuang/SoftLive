@@ -20,7 +20,6 @@ struct NetEaseSong: Decodable {
 
     private struct Named: Decodable { let name: String }
     private struct Album: Decodable {
-        let name: String
         let picUrl: String?
         let cover: String?
         let blurPicUrl: String?
@@ -44,7 +43,6 @@ struct NetEaseSong: Decodable {
             id: String(id.value),
             title: name,
             artist: artistNames.joined(separator: " / "),
-            album: album?.name ?? "",
             duration: duration / 1000,
             source: .netEase,
             artworkURL: album?.imageURL.flatMap(Self.artworkURL)

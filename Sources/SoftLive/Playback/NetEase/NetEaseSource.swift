@@ -348,6 +348,6 @@ enum NetEaseClient {
 private extension Track {
     /// Stand-in when the song details cannot be fetched (offline); lyrics are still looked up by ID.
     static func unknownNetEaseSong(_ songID: Int) -> Track {
-        Track(id: String(songID), title: PlayerKind.netEase.displayName, artist: "", album: "", duration: 0, source: .netEase)
+        Track(id: String(songID), title: PlayerKind.netEase.displayName, artist: "", duration: 0, source: .netEase)
     }
 }

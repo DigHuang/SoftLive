@@ -270,8 +270,8 @@ struct CleanerPaneView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(
                         L10n.tr(
-                            "\(SystemMetrics.formatBytes(cleaner.diskSpace.availableBytes)) 可用",
-                            "\(SystemMetrics.formatBytes(cleaner.diskSpace.availableBytes)) Free"
+                            "\(UnitFormatter.formatBytes(cleaner.diskSpace.availableBytes)) 可用",
+                            "\(UnitFormatter.formatBytes(cleaner.diskSpace.availableBytes)) Free"
                         )
                     )
                     .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
@@ -279,8 +279,8 @@ struct CleanerPaneView: View {
 
                     Text(
                         L10n.tr(
-                            "/ \(SystemMetrics.formatBytes(cleaner.diskSpace.totalBytes))（已用 \(SystemMetrics.formatPercentage(cleaner.diskSpace.usedFraction))）",
-                            "/ \(SystemMetrics.formatBytes(cleaner.diskSpace.totalBytes)) (\(SystemMetrics.formatPercentage(cleaner.diskSpace.usedFraction)) used)"
+                            "/ \(UnitFormatter.formatBytes(cleaner.diskSpace.totalBytes))（已用 \(UnitFormatter.formatPercentage(cleaner.diskSpace.usedFraction))）",
+                            "/ \(UnitFormatter.formatBytes(cleaner.diskSpace.totalBytes)) (\(UnitFormatter.formatPercentage(cleaner.diskSpace.usedFraction)) used)"
                         )
                     )
                     .font(.system(size: 11.5, weight: .regular).monospacedDigit())
@@ -377,7 +377,7 @@ struct CleanerPaneView: View {
                 let label: String = if cleaner.lastScanDate == nil {
                     category.shortTitle
                 } else {
-                    "\(category.shortTitle) · \(CleanCandidate.formatBytes(cleaner.categoryBytes(category)))"
+                    "\(category.shortTitle) · \(UnitFormatter.formatBytes(cleaner.categoryBytes(category), style: .fileSizes))"
                 }
                 scopeTabButton(title: label, category: category)
             }
@@ -586,9 +586,9 @@ struct CleanerPaneView: View {
                                 confirmingTrash = false
                                 cleaner.toggleCandidate(item.id)
                             },
-                            onReveal: { cleaner.revealInFinder(item.url) },
-                            onCopyPath: { cleaner.copyPath(item.url) },
-                            onOpenTrash: { cleaner.openTrashInFinder() }
+                            onReveal: { Self.revealInFinder(item.url) },
+                            onCopyPath: { Self.copyPath(item.url) },
+                            onOpenTrash: { Self.openTrashInFinder() }
                         )
                     }
                 }
@@ -673,8 +673,8 @@ struct CleanerPaneView: View {
                 Text(
                     cleaner.selectedCount > 0
                         ? L10n.tr(
-                            "已选 \(cleaner.selectedCount) 项 · \(CleanCandidate.formatBytes(cleaner.selectedBytes)) · 正在检查文稿与下载目录…",
-                            "\(cleaner.selectedCount) selected · \(CleanCandidate.formatBytes(cleaner.selectedBytes)) · Checking Documents & Downloads…"
+                            "已选 \(cleaner.selectedCount) 项 · \(UnitFormatter.formatBytes(cleaner.selectedBytes, style: .fileSizes)) · 正在检查文稿与下载目录…",
+                            "\(cleaner.selectedCount) selected · \(UnitFormatter.formatBytes(cleaner.selectedBytes, style: .fileSizes)) · Checking Documents & Downloads…"
                         )
                         : L10n.tr("正在检查文稿与下载目录…", "Checking Documents & Downloads…")
                 )
@@ -686,8 +686,8 @@ struct CleanerPaneView: View {
         } else if cleaner.selectedCount > 0 {
             Text(
                 L10n.tr(
-                    "已选 \(cleaner.selectedCount) 项 · \(CleanCandidate.formatBytes(cleaner.selectedBytes))",
-                    "\(cleaner.selectedCount) selected · \(CleanCandidate.formatBytes(cleaner.selectedBytes))"
+                    "已选 \(cleaner.selectedCount) 项 · \(UnitFormatter.formatBytes(cleaner.selectedBytes, style: .fileSizes))",
+                    "\(cleaner.selectedCount) selected · \(UnitFormatter.formatBytes(cleaner.selectedBytes, style: .fileSizes))"
                 )
             )
             .font(.system(size: 11.5, weight: .medium).monospacedDigit())
@@ -808,8 +808,8 @@ struct CleanerPaneView: View {
             HStack(spacing: 6) {
                 Text(
                     L10n.tr(
-                        "\(cleaner.installedApps.count) 款 · \(CleanCandidate.formatBytes(cleaner.totalInstalledAppsBytes))",
-                        "\(cleaner.installedApps.count) apps · \(CleanCandidate.formatBytes(cleaner.totalInstalledAppsBytes))"
+                        "\(cleaner.installedApps.count) 款 · \(UnitFormatter.formatBytes(cleaner.totalInstalledAppsBytes, style: .fileSizes))",
+                        "\(cleaner.installedApps.count) apps · \(UnitFormatter.formatBytes(cleaner.totalInstalledAppsBytes, style: .fileSizes))"
                     )
                 )
                 .font(.system(size: 10.5, weight: .regular).monospacedDigit())
@@ -915,8 +915,8 @@ struct CleanerPaneView: View {
                 HStack(spacing: 8) {
                     Text(
                         L10n.tr(
-                            "本体 \(CleanCandidate.formatBytes(app.bundleSizeBytes)) · 关联 \(CleanCandidate.formatBytes(app.residualSizeBytes))",
-                            "App \(CleanCandidate.formatBytes(app.bundleSizeBytes)) · Data \(CleanCandidate.formatBytes(app.residualSizeBytes))"
+                            "本体 \(UnitFormatter.formatBytes(app.bundleSizeBytes, style: .fileSizes)) · 关联 \(UnitFormatter.formatBytes(app.residualSizeBytes, style: .fileSizes))",
+                            "App \(UnitFormatter.formatBytes(app.bundleSizeBytes, style: .fileSizes)) · Data \(UnitFormatter.formatBytes(app.residualSizeBytes, style: .fileSizes))"
                         )
                     )
                     .font(.system(size: 10.5, weight: .regular).monospacedDigit())
@@ -926,7 +926,7 @@ struct CleanerPaneView: View {
                     Spacer(minLength: 4)
 
                     Button {
-                        cleaner.revealInFinder(app.bundleURL)
+                        Self.revealInFinder(app.bundleURL)
                     } label: {
                         Text(L10n.tr("在访达中显示", "Reveal in Finder"))
                             .font(.system(size: 10.5, weight: .medium))
@@ -1038,9 +1038,9 @@ struct CleanerPaneView: View {
                                 confirmingAppTrash = false
                                 cleaner.toggleResidual(item.id)
                             },
-                            onReveal: { cleaner.revealInFinder(item.url) },
-                            onCopyPath: { cleaner.copyPath(item.url) },
-                            onOpenTrash: { cleaner.openTrashInFinder() }
+                            onReveal: { Self.revealInFinder(item.url) },
+                            onCopyPath: { Self.copyPath(item.url) },
+                            onOpenTrash: { Self.openTrashInFinder() }
                         )
                         SoftLiveTheme.hairlineDivider()
                     }
@@ -1104,8 +1104,8 @@ struct CleanerPaneView: View {
         } else if cleaner.selectedAppItemCount > 0 {
             Text(
                 L10n.tr(
-                    "已选 \(cleaner.selectedAppItemCount) 项 · \(CleanCandidate.formatBytes(cleaner.selectedAppBytes))",
-                    "\(cleaner.selectedAppItemCount) selected · \(CleanCandidate.formatBytes(cleaner.selectedAppBytes))"
+                    "已选 \(cleaner.selectedAppItemCount) 项 · \(UnitFormatter.formatBytes(cleaner.selectedAppBytes, style: .fileSizes))",
+                    "\(cleaner.selectedAppItemCount) selected · \(UnitFormatter.formatBytes(cleaner.selectedAppBytes, style: .fileSizes))"
                 )
             )
             .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -1273,8 +1273,8 @@ struct CleanerPaneView: View {
                     .foregroundStyle(SoftLiveTheme.warning)
                 Text(
                     L10n.tr(
-                        "已移入 \(report.trashedCount) 项（\(CleanCandidate.formatBytes(report.freedBytes))），\(report.skippedCount) 项跳过",
-                        "Moved \(report.trashedCount) (\(CleanCandidate.formatBytes(report.freedBytes))); \(report.skippedCount) skipped"
+                        "已移入 \(report.trashedCount) 项（\(UnitFormatter.formatBytes(report.freedBytes, style: .fileSizes))），\(report.skippedCount) 项跳过",
+                        "Moved \(report.trashedCount) (\(UnitFormatter.formatBytes(report.freedBytes, style: .fileSizes))); \(report.skippedCount) skipped"
                     )
                 )
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -1287,8 +1287,8 @@ struct CleanerPaneView: View {
             HStack(spacing: 6) {
                 Text(
                     L10n.tr(
-                        "已移入 \(report.trashedCount) 项（\(CleanCandidate.formatBytes(report.freedBytes))）",
-                        "Moved \(report.trashedCount) (\(CleanCandidate.formatBytes(report.freedBytes))) to Trash"
+                        "已移入 \(report.trashedCount) 项（\(UnitFormatter.formatBytes(report.freedBytes, style: .fileSizes))）",
+                        "Moved \(report.trashedCount) (\(UnitFormatter.formatBytes(report.freedBytes, style: .fileSizes))) to Trash"
                     )
                 )
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -1312,7 +1312,7 @@ struct CleanerPaneView: View {
 
     private var openTrashLink: some View {
         Button {
-            cleaner.openTrashInFinder()
+            Self.openTrashInFinder()
         } label: {
             Text(L10n.tr("打开废纸篓", "Open Trash"))
                 .font(.system(size: 11, weight: .medium))
@@ -1602,7 +1602,7 @@ private struct CleanerCheckableRow: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
 
-                Text(CleanCandidate.formatBytes(sizeBytes))
+                Text(UnitFormatter.formatBytes(sizeBytes, style: .fileSizes))
                     .font(.system(size: style.sizeFontSize, weight: .medium).monospacedDigit())
                     .foregroundStyle(isSelected ? .primary : .secondary)
                     .frame(minWidth: style.sizeMinWidth, alignment: .trailing)
@@ -1656,8 +1656,8 @@ private struct CleanerInstalledAppRow: View {
                 Text(
                     app.residualSizeBytes > 0
                         ? L10n.tr(
-                            "关联 \(CleanCandidate.formatBytes(app.residualSizeBytes))",
-                            "Data \(CleanCandidate.formatBytes(app.residualSizeBytes))"
+                            "关联 \(UnitFormatter.formatBytes(app.residualSizeBytes, style: .fileSizes))",
+                            "Data \(UnitFormatter.formatBytes(app.residualSizeBytes, style: .fileSizes))"
                         )
                         : L10n.tr("仅应用本体", "Bundle only")
                 )
@@ -1667,7 +1667,7 @@ private struct CleanerInstalledAppRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(CleanCandidate.formatBytes(app.totalSizeBytes))
+            Text(UnitFormatter.formatBytes(app.totalSizeBytes, style: .fileSizes))
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .fixedSize(horizontal: true, vertical: false)
@@ -1688,5 +1688,23 @@ private struct CleanerInstalledAppRow: View {
             }
         }
         .onTapGesture(perform: onSelect)
+    }
+}
+
+private extension CleanerPaneView {
+    static func revealInFinder(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    static func openTrashInFinder() {
+        let trashURL = FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: ".Trash", directoryHint: .isDirectory)
+        NSWorkspace.shared.open(trashURL)
+    }
+
+    static func copyPath(_ url: URL) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(url.path(percentEncoded: false), forType: .string)
     }
 }

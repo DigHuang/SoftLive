@@ -201,7 +201,7 @@ private final class ShotPinnedCanvasView: NSView {
     private var renderedImage: NSImage
     private var trackingArea: NSTrackingArea?
     private var pendingWindowDragEvent: NSEvent?
-    private var controlsHost: ShotFirstMouseHostingView<ShotPinnedControlsBar>?
+    private var controlsHost: FirstMouseHostingView<ShotPinnedControlsBar>?
     private var isHovered = false {
         didSet {
             if isHovered != oldValue {
@@ -234,7 +234,7 @@ private final class ShotPinnedCanvasView: NSView {
             onEdit: { [weak self] in self?.owner?.openEditor() },
             onClose: { [weak self] in self?.owner?.closePin() }
         )
-        let host = ShotFirstMouseHostingView(rootView: controlsView, sizingOptions: [.intrinsicContentSize])
+        let host = FirstMouseHostingView(rootView: controlsView, sizingOptions: [.intrinsicContentSize])
         host.isHidden = true
         addSubview(host)
         self.controlsHost = host
@@ -318,42 +318,42 @@ private final class ShotPinnedCanvasView: NSView {
     override func mouseUp(with event: NSEvent) { pendingWindowDragEvent = nil }
 
     override func rightMouseDown(with event: NSEvent) {
-        let menu = NSMenu()
-        menu.addItem(makeMenuItem(L10n.tr("复制图片", "Copy Image")) { [weak self] in self?.owner?.copyImage() })
-        menu.addItem(makeMenuItem(L10n.tr("保存图片", "Save Image")) { [weak self] in self?.owner?.saveImage() })
-        if liveTextOverlay.hasRecognizedText {
-            menu.addItem(makeMenuItem(L10n.tr("复制全部文字", "Copy All Text")) { [weak self] in _ = self?.liveTextOverlay.copyAll() })
-        }
-        menu.addItem(makeMenuItem(L10n.tr("标注与美化套壳…", "Annotate & Beautify…")) { [weak self] in self?.owner?.openEditor() })
-        menu.addItem(.separator())
-        menu.addItem(makeMenuItem(L10n.tr("还原 100% 大小", "Reset Zoom (100%)")) { [weak self] in self?.owner?.setZoom(1.0) })
-
         let currentOpacity = owner?.currentOpacityPercent ?? 100
-        let opacityMenu = NSMenu()
-        for value in [100, 80, 60, 40] {
-            opacityMenu.addItem(makeMenuItem("\(value)%", isSelected: currentOpacity == value) { [weak self] in
-                self?.owner?.setPinnedOpacity(CGFloat(value) / 100.0)
-            })
+        var entries: [FrostMenuEntry] = [
+            .item(title: L10n.tr("复制图片", "Copy Image")) { [weak self] in self?.owner?.copyImage() },
+            .item(title: L10n.tr("保存图片", "Save Image")) { [weak self] in self?.owner?.saveImage() },
+        ]
+        if liveTextOverlay.hasRecognizedText {
+            entries.append(
+                .item(title: L10n.tr("复制全部文字", "Copy All Text")) { [weak self] in
+                    _ = self?.liveTextOverlay.copyAll()
+                }
+            )
         }
-        let opacityParent = NSMenuItem(title: L10n.tr("透明度", "Opacity"), action: nil, keyEquivalent: "")
-        opacityParent.submenu = opacityMenu
-        menu.addItem(opacityParent)
+        entries.append(contentsOf: [
+            .item(title: L10n.tr("标注与美化套壳…", "Annotate & Beautify…")) { [weak self] in
+                self?.owner?.openEditor()
+            },
+            .separator,
+            .item(title: L10n.tr("还原 100% 大小", "Reset Zoom (100%)")) { [weak self] in
+                self?.owner?.setZoom(1.0)
+            },
+            .submenu(
+                title: L10n.tr("透明度", "Opacity"),
+                entries: [100, 80, 60, 40].map { value in
+                    .item(title: "\(value)%", isSelected: currentOpacity == value) { [weak self] in
+                        self?.owner?.setPinnedOpacity(CGFloat(value) / 100.0)
+                    }
+                }
+            ),
+            .separator,
+            .item(title: L10n.tr("关闭贴图", "Close Pin")) { [weak self] in
+                self?.owner?.closePin()
+            },
+        ])
 
-        menu.addItem(.separator())
-        menu.addItem(makeMenuItem(L10n.tr("关闭贴图", "Close Pin")) { [weak self] in self?.owner?.closePin() })
+        let menu = FrostDropdownLayout.buildMenu(entries: entries, font: nil)
         NSMenu.popUpContextMenu(menu, with: event, for: self)
-    }
-
-    private func makeMenuItem(_ title: String, isSelected: Bool = false, action: @escaping () -> Void) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: #selector(performMenuAction(_:)), keyEquivalent: "")
-        item.target = self
-        item.state = isSelected ? .on : .off
-        item.representedObject = FrostMenuActionBox(handler: action)
-        return item
-    }
-
-    @objc private func performMenuAction(_ sender: NSMenuItem) {
-        (sender.representedObject as? FrostMenuActionBox)?.handler()
     }
 
     override func draw(_ dirtyRect: NSRect) {

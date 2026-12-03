@@ -323,10 +323,10 @@ final class DiskCleaner {
     func mergeProtectedScanResults(_ additions: [CleanCandidate]) {
         guard !additions.isEmpty else { return }
         var existingIDs = Set(candidates.map(\.id))
-        var existingResolvedPaths = Set(candidates.map { CleanRuleEngine.canonicalResolvedPath($0.url) })
+        var existingResolvedPaths = Set(candidates.map { PathUtilities.canonicalResolvedPath($0.url) })
         var newlyAdded: [CleanCandidate] = []
         for item in additions {
-            let resolved = CleanRuleEngine.canonicalResolvedPath(item.url)
+            let resolved = PathUtilities.canonicalResolvedPath(item.url)
             guard existingIDs.insert(item.id).inserted,
                   existingResolvedPaths.insert(resolved).inserted else {
                 continue
@@ -816,21 +816,5 @@ final class DiskCleaner {
             dropInspectTask = nil
             isInspectingDrop = false
         }
-    }
-
-    func revealInFinder(_ url: URL) {
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
-
-    func openTrashInFinder() {
-        let trashURL = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: ".Trash", directoryHint: .isDirectory)
-        NSWorkspace.shared.open(trashURL)
-    }
-
-    func copyPath(_ url: URL) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(url.path(percentEncoded: false), forType: .string)
     }
 }

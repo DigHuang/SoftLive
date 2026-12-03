@@ -127,15 +127,15 @@ nonisolated struct CleanEnvironment: Sendable {
         let lexicalExcluded: Set<String>
         if let excludedPaths {
             lexicalExcluded = Set(
-                excludedPaths.map { CleanRuleEngine.canonicalPath(URL(fileURLWithPath: $0)) }
+                excludedPaths.map { PathUtilities.canonicalPath(URL(fileURLWithPath: $0)) }
             )
         } else {
-            let cwd = CleanRuleEngine.canonicalPath(URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+            let cwd = PathUtilities.canonicalPath(URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
             lexicalExcluded = [cwd]
         }
         self.excludedPaths = lexicalExcluded
         self.resolvedExcludedPaths = Set(
-            lexicalExcluded.map { CleanRuleEngine.canonicalResolvedPath(URL(fileURLWithPath: $0)) }
+            lexicalExcluded.map { PathUtilities.canonicalResolvedPath(URL(fileURLWithPath: $0)) }
         )
 
         self.staleDays = max(staleDays, 1)
@@ -273,26 +273,14 @@ nonisolated enum CleanRuleEngine {
         ".build", "node_modules", "target", "dist", ".next", ".turbo"
     ]
 
-    static func canonicalPath(_ url: URL) -> String {
-        let raw = url.standardizedFileURL.path(percentEncoded: false)
-        if raw.count > 1 && raw.hasSuffix("/") {
-            return String(raw.dropLast())
-        }
-        return raw
-    }
-
-    static func canonicalResolvedPath(_ url: URL) -> String {
-        canonicalPath(url.resolvingSymlinksInPath())
-    }
-
     /// Returns `true` only when `url` is not a symlink and both its lexical and symlink-resolved paths sit strictly inside one of `roots`.
     static func isStrictDescendant(_ url: URL, ofAnyRoot roots: [URL]) -> Bool {
         guard !isSymbolicLink(url) else { return false }
-        let lexicalTarget = canonicalPath(url)
-        let resolvedTarget = canonicalResolvedPath(url)
+        let lexicalTarget = PathUtilities.canonicalPath(url)
+        let resolvedTarget = PathUtilities.canonicalResolvedPath(url)
         return roots.contains { root in
-            let lexicalRoot = canonicalPath(root)
-            let resolvedRoot = canonicalResolvedPath(root)
+            let lexicalRoot = PathUtilities.canonicalPath(root)
+            let resolvedRoot = PathUtilities.canonicalResolvedPath(root)
             return lexicalTarget != lexicalRoot
                 && lexicalTarget.hasPrefix(lexicalRoot + "/")
                 && resolvedTarget != resolvedRoot
@@ -315,7 +303,7 @@ nonisolated enum CleanRuleEngine {
         ]
 
         func appendIfNewApp(_ candidate: URL) {
-            let path = canonicalPath(candidate)
+            let path = PathUtilities.canonicalPath(candidate)
             if seen.insert(path).inserted {
                 urls.append(candidate.standardizedFileURL)
             }
@@ -452,8 +440,8 @@ nonisolated enum CleanRuleEngine {
     static func canSafelyTrash(_ candidate: CleanCandidate, environment: CleanEnvironment) -> Bool {
         let fm = FileManager.default
         let targetURL = candidate.url.standardizedFileURL
-        let targetPath = canonicalPath(targetURL)
-        let resolvedTargetPath = canonicalResolvedPath(targetURL)
+        let targetPath = PathUtilities.canonicalPath(targetURL)
+        let resolvedTargetPath = PathUtilities.canonicalResolvedPath(targetURL)
 
         guard fm.fileExists(atPath: targetPath) else { return false }
         guard !isSymbolicLink(targetURL) else { return false }
@@ -473,7 +461,7 @@ nonisolated enum CleanRuleEngine {
                 return false
             }
         case .devCaches:
-            let resolvedCaches = canonicalResolvedPath(
+            let resolvedCaches = PathUtilities.canonicalResolvedPath(
                 environment.homeDirectory.appending(path: "Library/Caches", directoryHint: .isDirectory)
             )
             if resolvedTargetPath.hasPrefix(resolvedCaches + "/") {
@@ -491,7 +479,7 @@ nonisolated enum CleanRuleEngine {
         case .staleArtifacts:
             break
         case .leftoversAndInstallers:
-            let resolvedDownloads = canonicalResolvedPath(
+            let resolvedDownloads = PathUtilities.canonicalResolvedPath(
                 environment.homeDirectory.appending(path: "Downloads", directoryHint: .isDirectory)
             )
             if !resolvedTargetPath.hasPrefix(resolvedDownloads + "/") {
@@ -685,13 +673,13 @@ nonisolated enum CleanRuleEngine {
             (".cache/huggingface/hub", "Hugging Face 模型", "Hugging Face Models", .checkFirst)
         ]
 
-        let resolvedHome = canonicalResolvedPath(home)
+        let resolvedHome = PathUtilities.canonicalResolvedPath(home)
         for spec in pkgSpecs {
             guard cancelToken?.isCancelled != true else { return [] }
             let targetURL = home.appending(path: spec.relPath, directoryHint: .isDirectory)
             guard FileManager.default.fileExists(atPath: targetURL.path(percentEncoded: false)),
                   !isSymbolicLink(targetURL),
-                  canonicalResolvedPath(targetURL).hasPrefix(resolvedHome + "/") else {
+                  PathUtilities.canonicalResolvedPath(targetURL).hasPrefix(resolvedHome + "/") else {
                 continue
             }
             let metrics = directoryMetrics(at: targetURL, cancelToken: cancelToken)
@@ -761,8 +749,8 @@ nonisolated enum CleanRuleEngine {
             inheritedRepoDate: Date?
         ) {
             guard depth <= 3, cancelToken?.isCancelled != true else { return }
-            let stdPath = canonicalPath(dir)
-            let resolvedPath = canonicalResolvedPath(dir)
+            let stdPath = PathUtilities.canonicalPath(dir)
+            let resolvedPath = PathUtilities.canonicalResolvedPath(dir)
             guard !environment.isPathExcluded(lexical: stdPath, resolved: resolvedPath) else {
                 return
             }
@@ -1113,7 +1101,7 @@ nonisolated enum CleanRuleEngine {
     private static func resolvedGitDirectory(in repoRoot: URL) -> URL {
         let dotGit = repoRoot.appending(path: ".git")
         var st = stat()
-        if lstat(canonicalPath(dotGit), &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+        if lstat(PathUtilities.canonicalPath(dotGit), &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
            let content = try? String(contentsOf: dotGit, encoding: .utf8) {
             let line = content.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
             if line.lowercased().hasPrefix("gitdir:") {
@@ -1205,7 +1193,7 @@ nonisolated enum CleanRuleEngine {
         if cancelToken?.isCancelled == true {
             return (0, nil)
         }
-        let path = canonicalPath(rootURL)
+        let path = PathUtilities.canonicalPath(rootURL)
         var rootStat = stat()
         guard lstat(path, &rootStat) == 0 else { return (0, nil) }
         let mode = rootStat.st_mode & S_IFMT

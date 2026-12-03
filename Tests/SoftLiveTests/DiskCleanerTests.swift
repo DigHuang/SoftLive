@@ -578,7 +578,7 @@ import Testing
         #expect(cleaner.selectedApp?.displayName == "Dropped Tool")
 
         cleaner.performSynchronousAppScan(homeDirectory: tempHome, applicationDirectories: [tempApps])
-        #expect(cleaner.installedApps.contains { $0.id == CleanRuleEngine.canonicalPath(droppedApp) })
+        #expect(cleaner.installedApps.contains { $0.id == PathUtilities.canonicalPath(droppedApp) })
         #expect(cleaner.selectedApp?.displayName == "Dropped Tool")
     }
 
@@ -920,11 +920,11 @@ import Testing
         state.isOpen = true
         state.selectedSection = .cleaner
 
-        #expect(CleanCandidate.formatBytes(0) == "0 KB")
-        #expect(CleanCandidate.formatBytes(512 * 1024) == "512 KB")
-        #expect(CleanCandidate.formatBytes(UInt64(2.5 * 1_048_576)) == "2.5 MB")
-        #expect(CleanCandidate.formatBytes(12 * 1_048_576) == "12 MB")
-        #expect(CleanCandidate.formatBytes(2 * 1_073_741_824) == "2.0 GB")
+        #expect(UnitFormatter.formatBytes(0, style: .fileSizes) == "0 KB")
+        #expect(UnitFormatter.formatBytes(512 * 1024, style: .fileSizes) == "512 KB")
+        #expect(UnitFormatter.formatBytes(UInt64(2.5 * 1_048_576), style: .fileSizes) == "2.5 MB")
+        #expect(UnitFormatter.formatBytes(12 * 1_048_576, style: .fileSizes) == "12 MB")
+        #expect(UnitFormatter.formatBytes(2 * 1_073_741_824, style: .fileSizes) == "2.0 GB")
 
         let nowRef = Date(timeIntervalSince1970: 1_760_000_000)
         let todayCandidate = CleanCandidate(

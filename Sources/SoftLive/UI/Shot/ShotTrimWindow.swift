@@ -307,13 +307,13 @@ private struct ShotTrimView: View {
                 .frame(height: 52)
                 .background(SoftLiveTheme.surface)
 
-            ShotHairlineDivider()
+            SoftLiveTheme.hairlineDivider()
 
             videoStage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(SoftLiveTheme.windowBackdrop)
 
-            ShotHairlineDivider()
+            SoftLiveTheme.hairlineDivider()
 
             ShotTrimTimelineView(state: state)
                 .frame(height: 54)
@@ -321,7 +321,7 @@ private struct ShotTrimView: View {
                 .padding(.vertical, 12)
                 .background(SoftLiveTheme.surface)
 
-            ShotHairlineDivider()
+            SoftLiveTheme.hairlineDivider()
 
             exportBar
                 .padding(.horizontal, 16)
@@ -458,19 +458,23 @@ private struct ShotTrimView: View {
             .disabled(isExporting)
 
             if state.format == .gif {
-                gifDropdown(
+                FrostPicker(
                     title: L10n.tr("帧率", "FPS"),
                     options: ShotGIFFPS.allCases,
                     selection: $state.gifFPS,
+                    alignment: .leading,
+                    fontSize: 12,
                     label: { $0.displayName }
                 )
                 .disabled(isExporting)
                 .opacity(isExporting ? 0.48 : 1.0)
 
-                gifDropdown(
+                FrostPicker(
                     title: L10n.tr("尺寸", "Size"),
                     options: ShotGIFScale.allCases,
                     selection: $state.gifScale,
+                    alignment: .leading,
+                    fontSize: 12,
                     label: { $0.displayName }
                 )
                 .disabled(isExporting)
@@ -519,33 +523,6 @@ private struct ShotTrimView: View {
             .controlSize(.small)
             .disabled(isExporting)
             .fixedSize(horizontal: true, vertical: false)
-        }
-    }
-
-    private func gifDropdown<Option: Hashable>(
-        title: String,
-        options: [Option],
-        selection: Binding<Option>,
-        label: @escaping (Option) -> String
-    ) -> some View {
-        let current = selection.wrappedValue
-        let entries: [FrostMenuEntry] = options.map { option in
-            .item(title: label(option), isSelected: option == current) {
-                selection.wrappedValue = option
-            }
-        }
-        return FrostDropdown(
-            entries: entries,
-            chrome: .controlCenter,
-            alignment: .leading,
-            indicator: .picker,
-            accessibilityLabel: title,
-            accessibilityValue: label(current)
-        ) {
-            Text(label(current))
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
         }
     }
 }

@@ -179,7 +179,7 @@ struct YRCParserTests {
 
 struct LyricsServiceTests {
     private let appleTrack = Track(
-        id: "am-1", title: "Hello", artist: "Adele", album: "", duration: 295, source: .appleMusic
+        id: "am-1", title: "Hello", artist: "Adele", duration: 295, source: .appleMusic
     )
 
     @Test func fallsBackToLRCLibWhenNetEaseSearchErrors() async throws {

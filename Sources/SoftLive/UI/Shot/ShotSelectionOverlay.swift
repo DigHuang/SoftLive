@@ -1372,7 +1372,7 @@ private final class ShotSelectionCanvasView: NSView {
             imageSize: CGSize(width: snapshot.image.width, height: snapshot.image.height)
         ),
               let patch = ShotCoordinateMath.samplePixelPatch(from: snapshot.image, centerX: pixel.x, centerY: pixel.y, radius: 5),
-              let centerColor = Self.centerPixelColor(from: patch)
+              let centerColor = ShotCoordinateMath.samplePixelColor(from: patch, x: patch.width / 2, y: patch.height / 2)
                 ?? ShotCoordinateMath.samplePixelColor(from: snapshot.image, x: pixel.x, y: pixel.y)
         else { return }
 
@@ -1577,30 +1577,6 @@ private final class ShotSelectionCanvasView: NSView {
               )
         else { return nil }
         return ShotCoordinateMath.samplePixelColor(from: snapshot.image, x: pixel.x, y: pixel.y)
-    }
-
-    /// Reads the center pixel directly from an 8-bpc sRGB `premultipliedLast` magnifier patch,
-    /// avoiding a second `CGContext` allocation on every mouse move.
-    private static func centerPixelColor(from patch: CGImage) -> ShotColor? {
-        let cx = patch.width / 2
-        let cy = patch.height / 2
-        guard patch.bitsPerComponent == 8,
-              patch.bitsPerPixel == 32,
-              let data = patch.dataProvider?.data,
-              let ptr = CFDataGetBytePtr(data)
-        else { return nil }
-        let offset = cy * patch.bytesPerRow + cx * 4
-        guard offset + 3 < CFDataGetLength(data) else { return nil }
-        let alpha = Double(ptr[offset + 3]) / 255.0
-        guard alpha > 0 else {
-            return ShotColor(red: 0, green: 0, blue: 0, alpha: 0)
-        }
-        return ShotColor(
-            red: min(Double(ptr[offset]) / 255.0 / alpha, 1.0),
-            green: min(Double(ptr[offset + 1]) / 255.0 / alpha, 1.0),
-            blue: min(Double(ptr[offset + 2]) / 255.0 / alpha, 1.0),
-            alpha: alpha
-        )
     }
 
     private func baseSelectionSlice(for selection: CGRect) -> CGImage? {

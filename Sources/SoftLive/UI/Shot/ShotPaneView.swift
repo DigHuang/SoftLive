@@ -366,22 +366,7 @@ struct ShotPaneView: View {
     }
 
     private var displaySavePath: String {
-        Self.abbreviatedPath(
-            shot.defaultSaveDirectory().path(percentEncoded: false),
-            homePath: FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
-        )
-    }
-
-    nonisolated static func abbreviatedPath(_ path: String, homePath: String) -> String {
-        let cleanPath = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
-        let cleanHome = homePath.hasSuffix("/") && homePath.count > 1 ? String(homePath.dropLast()) : homePath
-        if cleanPath == cleanHome {
-            return "~"
-        }
-        if cleanPath.hasPrefix(cleanHome + "/") {
-            return "~" + cleanPath.dropFirst(cleanHome.count)
-        }
-        return cleanPath
+        PathUtilities.abbreviatedPath(shot.defaultSaveDirectory())
     }
 
     private func chooseSaveFolder() {

@@ -10,7 +10,6 @@ import Observation
 /// Compact quick-action menu shown from status items and by right-clicking desktop panels,
 /// plus the application's standard `NSApp.mainMenu` for global keyboard shortcuts (`⌘Q`, `⌘W`, `⌘M`, `⌘,`, Edit responder actions).
 final class AppMenu: NSObject, NSMenuDelegate {
-    private static let offsetStep: TimeInterval = 0.5
     private static let maxTrackTitleLength = 22
 
     let menu = NSMenu()
@@ -194,13 +193,13 @@ final class AppMenu: NSObject, NSMenuDelegate {
         let offsetSubmenu = NSMenu()
         offsetSubmenu.autoenablesItems = false
         offsetSubmenu.addItem(item(L10n.tr("提前 0.5 秒", "Earlier +0.5s"), isEnabled: hasLyrics) { [model] in
-            model.offset += Self.offsetStep
+            model.offset += PlaybackModel.offsetStep
         })
         offsetSubmenu.addItem(item(L10n.tr("延后 0.5 秒", "Later -0.5s"), isEnabled: hasLyrics) { [model] in
-            model.offset -= Self.offsetStep
+            model.offset -= PlaybackModel.offsetStep
         })
         offsetSubmenu.addItem(.separator())
-        let offsetText = String(format: "%+.1fs", model.offset)
+        let offsetText = model.formattedOffset
         offsetSubmenu.addItem(item(L10n.tr("重置偏移（\(offsetText)）", "Reset (\(offsetText))"), isEnabled: model.offset != 0) { [model] in
             model.offset = 0
         })

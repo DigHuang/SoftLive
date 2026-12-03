@@ -141,6 +141,31 @@ struct FrostDropdownTests {
         #expect(trigger.trackingAreas.isEmpty)
     }
 
+    @Test func buildMenuSubmenuAndDefaultDispatcherWorkCleanly() throws {
+        var selectedValue: Int?
+        let menu = FrostDropdownLayout.buildMenu(entries: [
+            .submenu(
+                title: "Opacity",
+                entries: [
+                    .item(title: "100%", isSelected: true) { selectedValue = 100 },
+                    .item(title: "60%") { selectedValue = 60 },
+                ]
+            ),
+        ])
+
+        #expect(menu.items.count == 1)
+        let submenuItem = menu.items[0]
+        #expect(submenuItem.title == "Opacity")
+        let submenu = try #require(submenuItem.submenu)
+        #expect(submenu.items.count == 2)
+        #expect(submenu.items[0].state == .on)
+
+        let second = submenu.items[1]
+        let selector = try #require(second.action)
+        _ = (second.target as? NSObject)?.perform(selector, with: second)
+        #expect(selectedValue == 60)
+    }
+
     private func findSubview<T: NSView>(ofType type: T.Type, in root: NSView) -> T? {
         if let match = root as? T {
             return match
