@@ -8,15 +8,34 @@
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-03
+
 ### Added
 
-- **轻量白名单空间清理与应用卸载子系统（`Cleaner`）及可缩放配置中心**：新增与 `Playback`、`Lyrics`、`Monitor` 平级的独立 `Cleaner` 子系统（`CleanModels`、`CleanRuleEngine`、`AppUninstallEngine`、`DiskCleaner`）及配置中心「清理」双模式工作台（`CleanerPaneView`），并将配置中心升级为支持用户自由拖拽缩放的窗口（默认 `780 × 680 pt`，最小 `740 × 640 pt`，支持 `⌘1–⌘4` 切换分页）：
+- **轻量白名单空间清理与应用卸载子系统（`Cleaner`）及可缩放配置中心**：新增与 `Playback`、`Lyrics`、`Monitor` 平级的独立 `Cleaner` 子系统（`CleanModels`、`CleanRuleEngine`、`AppUninstallEngine`、`DiskCleaner`）及配置中心「清理」双模式工作台（`CleanerPaneView`），并将配置中心升级为支持用户自由拖拽缩放的窗口（默认 `780 × 680 pt`，最小 `740 × 640 pt`，支持 `⌘1–⌘5` 切换分页）：([#21], [#24])
   - **缓存与残留模式**：无需完全磁盘访问权限或特权守护进程，基于 POSIX `fts_open(FTS_PHYSICAL)` 与硬链接 inode 去重并发扫描四大白名单分类（应用缓存与日志、开发工具与包缓存、支持 monorepo `.git` 活跃感知的闲置项目构建产物、已卸载应用残留与安装包）。
   - **应用卸载与重置模式**：主从双栏展示 `/Applications` 与 `~/Applications` 已安装应用（支持直接从访达拖入 `.app` 自动解析），自动关联 `Application Support`、`Caches`、`Containers`、`Preferences` 等 8 类 `~/Library` 残留文件，支持一键切换「完整卸载」与保留 `.app` 本体的「仅清数据」，二次确认后统一移入系统废纸篓。
+- **Shot 截图套件与静默自动 Live Text（`Shot` 子系统）**：新增基于 `ScreenCaptureKit` 的按需截图子系统（`ShotCaptureEngine`、`ShotRenderer`、`ShotOCRService`、`ShotController`），闲置时零窗口、零流、零定时器且不新增状态栏图标：([#24])
+  - **统一静帧截图与标注**：支持区域框选与脱离桌面的透明圆角窗口抠图、像素放大镜取色（`C` / `⇧C`）、10 类防漂移矢量与隐私标注（含三档马赛克/模糊强度）、1:1 所见即所得美化套壳（自由调节 `边距 / 圆角 / 阴影`）、桌面贴图、工作室再编辑与支持直接拖出的悬浮预览卡片。
+  - **静默自动 `VisionKit` Live Text 与标准编辑菜单**：在截图选区、桌面贴图与工作室中自动启用零按钮划词选字（`zh-Hans` / `zh-Hant` / `en-US`），并为应用主菜单补齐本地化「编辑」菜单（`⌘Z / ⇧⌘Z / ⌘X / ⌘C / ⌘V / ⌘A`）。
+  - **全局快捷键与可选系统截屏拦截**：基于 MIT 许可的 `KeyboardShortcuts` 提供三档快捷键预设与自定义录制（默认 `⌘⇧1` 区域/窗口截图、`⌘⇧2` 屏幕录制、`⌘⇧6` 复用上次选区），支持可选的运行期 `CGEventTap` 拦截 macOS 系统 `⌘⇧3/4/5`（默认关闭，不改写系统 plist），并在右键菜单与配置中心新增 `Shot` 入口。
+- **原生屏幕录制、MP4/GIF 导出与裁剪工作室**：新增基于 `ScreenCaptureKit` 与 `AVAssetWriter` 的按需录屏能力（`ShotRecordingEngine`、`ShotMediaExporter`、`ShotRecordingPrepOverlay`、`ShotRecordingHUD`、`ShotTrimWindow`），支持区域、窗口跟随、全屏与上次区域录制硬件加速 H.264/HEVC MP4（30/60 fps），内置无缝暂停/继续时间轴映射、可选系统声音与按需鉴权麦克风、录制画面自动排除的悬浮控制栏、可选点击波纹、辅助功能门控按键提示及零 Finder 改动的隐藏桌面图标遮罩；录后进入统一悬浮预览卡片（静音内联预览、拖出文件、一键 MP4 ↔ GIF 互转）与支持自由缩放的胶片条裁剪工作室（最小 `760 × 540 pt`），采用原生 `ImageIO` 流式导出逐帧独立色表动画 GIF。([#25])
+
+### Changed
+
+- **Frost Instrument 视觉焕新与统一控件规范**：通过 `SoftLiveTheme` 统一界面材质、描边与状态令牌，全面采用系统原生强调色（`NSColor.controlAccentColor`）；以基于 AppKit `NSMenu.popUp` 的 `FrostDropdown`（下移 `6 pt` 右对齐）替代错位的 SwiftUI 弹出菜单，并通过共享 `FrostControls` 原语（表单 `.regular` 28 pt / 工具栏 `.compact` 26 pt）统一配置中心按钮、文字链接、下拉框（`138 pt` 基准宽）与共心等宽分段控制器。([#23], [#27])
+- **监控、清理与配置中心细节打磨**：重构 `CleanerPaneView` 为紧凑双色容量条与内联范围栏；精简 `MonitorStatusBar` 去掉上下行箭头，将 `MonitorPopover` 进程行结束按钮改为悬停原地切换 `结束` / `确认`，并在配置中心底栏与产品说明页展示全彩 `BrandAssets.appIcon`。([#23])
+- **Swift 6.2 现代化与打包改进**：在 `.defaultIsolation(MainActor.self)` 基础上启用 `ExistentialAny`、`NonisolatedNonsendingByDefault` 与 `MemberImportVisibility`，抽离共享的 `Support` / `UI/Theme` / `Shot` 基础设施并迁移至现代 `URL(filePath:)` 与 `@concurrent` 并发写法；`Scripts/build-app.sh` 支持打包 SwiftPM 资源包，并在本机存在 `"SoftLive Local Sign"` 证书时自动选用以在重打包后保留系统 TCC 授权。([#24], [#26])
 
 ### Removed
 
-- **独立舞台模式（`UI/Stage`）**：完整移除演示舞台窗口、律动排版渲染器（「流光」/「描金」）、星火特效、黑胶间奏以及相关偏好项、右键菜单入口与配置中心分组；将桌面组件使用的封面取色缓存收敛为 `UI/Overlay/ArtworkPalette.swift`。
+- **独立舞台模式（`UI/Stage`）**：完整移除演示舞台窗口、律动排版渲染器（「流光」/「描金」）、星火特效、黑胶间奏以及相关偏好项、右键菜单入口与配置中心分组；将桌面组件使用的封面取色缓存收敛为 `UI/Overlay/ArtworkPalette.swift`。([#28])
+
+### Fixed
+
+- **两阶段 TCC 磁盘扫描与清理安全性加固**：将受 macOS TCC 保护的 `~/Documents/GitHub` 与 `~/Downloads` 拆分为独立的第二阶段异步扫描，避免权限弹窗阻塞零授权分类，补齐本地化目录访问说明文案，加固白名单/符号链接/TOCTOU 校验，并修复超长 `bundleID` 截断、根目录 `"/"` 排除判定与 `.app` 拖入中途取消状态残留问题。([#22], [#26])
+- **播放、歌词、监控与悬浮窗全量审计修复**：修复网易云 `lastPlaying` / `online_play_cache` 解析与曲目匹配边界、元数据升级时的封面/歌词竞态、`FileWatcher` 非原子删建后的退避重连、监控采样器 Mach 端口与受保护进程终止安全校验、悬浮窗命中穿透持久化以及 `KaraokeLayerView` 文本与动画边界问题。([#22], [#26])
+- **录屏、导出与 Swift 6.2 隔离修复**：消除 `AVAssetWriter` 失败状态下的 ObjC 异常风险，将 GIF 导出改为 `autoreleasepool` 内的 O(1) 内存逐帧流式写入，为 `ShotMediaExporter` 异步方法显式标注 `@concurrent`，在录屏准备层触发 TCC 弹窗或跳转系统设置前自动避让全屏遮罩，恢复 `UserDefaults.decoded` 数值字符串兼容，并解耦 `FirstMouseHostingView` 的焦点与拖动行为。([#25], [#26])
 
 ## [0.0.2] - 2026-11-08
 
@@ -67,7 +86,8 @@ SoftLive 首个版本：提供 macOS 状态栏、桌面悬浮窗、桌面组件�
 - **YRC 词间空格与游标对齐**：归并 YRC 词间独立空白分词并保持整行文本与分词 UTF-16 长度一致，修复含行首空格或英文分词时的逐字高亮偏移。([#8], [#9])
 - **系统采样边界修复**：补齐 `AppleSMC` `SMCKeyData_t` 80 字节结构体对齐填充，通过 `KERN_PROCARGS2` 与工作目录区分通用宿主进程（如 `node` / `next-server`），并过滤 `utun*` 虚拟网卡重复流量与 `tcal` 固定校准温度项。([#5], [#7], [#8])
 
-[Unreleased]: https://github.com/DigHuang/SoftLive/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/DigHuang/SoftLive/compare/v0.0.3...HEAD
+[0.0.3]: https://github.com/DigHuang/SoftLive/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/DigHuang/SoftLive/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/DigHuang/SoftLive/releases/tag/v0.0.1
 [#1]: https://github.com/DigHuang/SoftLive/pull/1
@@ -84,3 +104,11 @@ SoftLive 首个版本：提供 macOS 状态栏、桌面悬浮窗、桌面组件�
 [#17]: https://github.com/DigHuang/SoftLive/pull/17
 [#18]: https://github.com/DigHuang/SoftLive/pull/18
 [#19]: https://github.com/DigHuang/SoftLive/pull/19
+[#21]: https://github.com/DigHuang/SoftLive/pull/21
+[#22]: https://github.com/DigHuang/SoftLive/pull/22
+[#23]: https://github.com/DigHuang/SoftLive/pull/23
+[#24]: https://github.com/DigHuang/SoftLive/pull/24
+[#25]: https://github.com/DigHuang/SoftLive/pull/25
+[#26]: https://github.com/DigHuang/SoftLive/pull/26
+[#27]: https://github.com/DigHuang/SoftLive/pull/27
+[#28]: https://github.com/DigHuang/SoftLive/pull/28
