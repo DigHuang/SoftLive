@@ -215,7 +215,8 @@ final class AppMenu: NSObject, NSMenuDelegate {
             shotSubmenu.autoenablesItems = false
 
             let recordingState = shotController.recordingState
-            let canStartScreenshot = !recordingState.isActiveSession
+            let scrollState = shotController.scrollState
+            let canStartScreenshot = !recordingState.isActiveSession && !scrollState.isActiveSession
 
             let areaItem = item(
                 L10n.tr("区域 / 窗口截图", "Area / Window Capture"),
@@ -226,13 +227,48 @@ final class AppMenu: NSObject, NSMenuDelegate {
             areaItem.setShortcut(for: .shotCaptureArea)
             shotSubmenu.addItem(areaItem)
 
+            let scrollItem: NSMenuItem = switch scrollState {
+            case .idle:
+                item(
+                    L10n.tr("滚动长截图", "Scrolling Capture"),
+                    isOn: false,
+                    isEnabled: !recordingState.isActiveSession
+                ) { [shotController] in
+                    shotController.startScrollCapture()
+                }
+            case .selecting:
+                item(
+                    L10n.tr("取消长截图选择", "Cancel Scroll Selection"),
+                    isOn: true,
+                    isEnabled: !recordingState.isActiveSession
+                ) { [shotController] in
+                    shotController.cancelScrollCapture()
+                }
+            case .capturing:
+                item(L10n.tr("完成长截图", "Finish Scrolling Capture"), isOn: true) { [shotController] in
+                    shotController.finishScrollCapture()
+                }
+            case .finalizing:
+                item(L10n.tr("正在合成长图…", "Compositing Long Shot…"), isOn: false, isEnabled: false) {}
+            }
+            scrollItem.setShortcut(for: .shotScrollCapture)
+            shotSubmenu.addItem(scrollItem)
+
             let recordItem: NSMenuItem = switch recordingState {
             case .idle:
-                item(L10n.tr("屏幕录制", "Screen Recording"), isOn: false) { [shotController] in
+                item(
+                    L10n.tr("屏幕录制", "Screen Recording"),
+                    isOn: false,
+                    isEnabled: !scrollState.isActiveSession
+                ) { [shotController] in
                     shotController.startRecordingPreparation()
                 }
             case .preparing:
-                item(L10n.tr("取消录屏准备", "Cancel Recording Prep"), isOn: true) { [shotController] in
+                item(
+                    L10n.tr("取消录屏准备", "Cancel Recording Prep"),
+                    isOn: true,
+                    isEnabled: !scrollState.isActiveSession
+                ) { [shotController] in
                     shotController.cancelRecordingPreparation()
                 }
             case .recording, .paused:

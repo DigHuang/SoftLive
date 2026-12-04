@@ -49,13 +49,20 @@ final class ShotController {
     private(set) var recordingElapsed: TimeInterval = 0
     private(set) var trimmingDocument: ShotRecordingDocument?
 
+    // Scrolling capture state
+    private(set) var scrollState: ShotScrollState = .idle
+    private(set) var activeScrollTarget: ShotScrollTarget?
+    private(set) var scrollProgress: ShotScrollProgress?
+
     /// Presenters bound by the UI layer (`ShotCoordinator`) so `Shot/` never imports `UI/`.
-    @ObservationIgnored var onPresentSelectionOverlay: (([ShotDisplaySnapshot]) -> Void)?
+    @ObservationIgnored var onPresentSelectionOverlay: (([ShotDisplaySnapshot], ShotCaptureIntent) -> Void)?
     @ObservationIgnored var onDismissSelectionOverlay: (() -> Void)?
     @ObservationIgnored var onPresentRecordingPrep: (([ShotDisplaySnapshot]) -> Void)?
     @ObservationIgnored var onDismissRecordingPrep: (() -> Void)?
     @ObservationIgnored var onWillStartRecording: ((ShotRecordingTarget, ShotRecordingOptions) -> Void)?
     @ObservationIgnored var onRecordingHUDWindowNumbers: (() -> (excluded: Set<CGWindowID>, included: Set<CGWindowID>))?
+    @ObservationIgnored var onWillStartScrollCapture: ((ShotScrollTarget) -> Void)?
+    @ObservationIgnored var onScrollHUDWindowNumbers: (() -> Set<CGWindowID>)?
 
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private var isCapturing = false
@@ -64,7 +71,9 @@ final class ShotController {
     @ObservationIgnored private var recordingElapsedTimer: Timer?
     @ObservationIgnored private var captureSlot = TaskSlot()
     @ObservationIgnored private var recordingSlot = TaskSlot()
+    @ObservationIgnored private var scrollSlot = TaskSlot()
     @ObservationIgnored private var recordingEngine: ShotRecordingEngine?
+    @ObservationIgnored private var scrollEngine: ShotScrollEngine?
     @ObservationIgnored private var hotkeyInterceptor: ShotSystemHotkeyInterceptor?
     @ObservationIgnored private var interceptPreferenceTask: Task<Void, Never>?
     @ObservationIgnored private var lastHotkeyTriggerTime: ContinuousClock.Instant?
@@ -83,11 +92,14 @@ final class ShotController {
     isolated deinit {
         captureSlot.cancel()
         recordingSlot.cancel()
+        scrollSlot.cancel()
         interceptPreferenceTask?.cancel()
         toastTimer?.invalidate()
         recordingElapsedTimer?.invalidate()
         recordingEngine?.cancel()
         recordingEngine = nil
+        scrollEngine?.cancel()
+        scrollEngine = nil
         hotkeyInterceptor?.stop()
         hotkeyInterceptor = nil
         unregisterShortcuts()
@@ -110,6 +122,9 @@ final class ShotController {
         }
         KeyboardShortcuts.onKeyUp(for: .shotRecordScreen) { [weak self] in
             self?.triggerRecordFromHotkey()
+        }
+        KeyboardShortcuts.onKeyUp(for: .shotScrollCapture) { [weak self] in
+            self?.triggerScrollCaptureFromHotkey()
         }
         KeyboardShortcuts.onKeyUp(for: .shotRepeatLast) { [weak self] in
             self?.repeatLastCapture()
@@ -283,8 +298,11 @@ final class ShotController {
     // MARK: - Screenshot Entry Points
 
     func startCapture() {
-        guard !isLaunchingRecording, !recordingState.isActiveSession else { return }
+        guard !isLaunchingRecording, !recordingState.isActiveSession,
+              !isLaunchingScrollCapture, !scrollState.isActiveSession
+        else { return }
         if recordingState == .preparing { cancelRecordingPreparation() }
+        if scrollState == .selecting { cancelScrollCapture() }
         if isCapturing { cancelCapture(); return }
         guard ensureScreenCapturePermission() else { return }
 
@@ -295,15 +313,18 @@ final class ShotController {
                 "无法启动截图，请检查屏幕录制权限",
                 "Unable to start capture. Check Screen Recording permission."
             ),
-            onCaptured: { $0.onPresentSelectionOverlay?($1) },
+            onCaptured: { $0.onPresentSelectionOverlay?($1, .standard) },
             onFailure: { $0.isCapturing = false }
         )
     }
 
     func repeatLastCapture() {
-        guard !isLaunchingRecording, !recordingState.isActiveSession else { return }
+        guard !isLaunchingRecording, !recordingState.isActiveSession,
+              !isLaunchingScrollCapture, !scrollState.isActiveSession
+        else { return }
         if isCapturing { endCaptureSession() }
         if recordingState == .preparing { cancelRecordingPreparation() }
+        if scrollState == .selecting { cancelScrollCapture() }
 
         guard let selection = lastSelection else {
             showToast(
@@ -335,7 +356,192 @@ final class ShotController {
     }
 
     func cancelCapture() {
+        if scrollState == .selecting {
+            cancelScrollCapture()
+            return
+        }
         endCaptureSession()
+    }
+
+    // MARK: - Scrolling Long-Screenshot Lifecycle
+
+    private var isLaunchingScrollCapture: Bool {
+        !scrollState.isActiveSession && (scrollSlot.isActive || scrollEngine != nil || activeScrollTarget != nil)
+    }
+
+    func startScrollCapture() {
+        guard !isLaunchingRecording, !recordingState.isActiveSession else { return }
+        if isLaunchingScrollCapture { cancelScrollCapture(); return }
+        switch scrollState {
+        case .selecting: cancelScrollCapture(); return
+        case .capturing: finishScrollCapture(); return
+        case .finalizing: return
+        case .idle: break
+        }
+        if isCapturing { endCaptureSession() }
+        if recordingState == .preparing { cancelRecordingPreparation() }
+        guard ensureScreenCapturePermission() else { return }
+
+        scrollState = .selecting
+        launchDisplayCapture(
+            isStillValid: { $0.scrollState == .selecting },
+            fallbackErrorMessage: L10n.tr(
+                "无法启动滚动长截图，请检查屏幕录制权限",
+                "Unable to start Scrolling Capture. Check Screen Recording permission."
+            ),
+            onCaptured: { $0.onPresentSelectionOverlay?($1, .scrollCapture) },
+            onFailure: { $0.scrollState = .idle }
+        )
+    }
+
+    func beginScrollCapture(target: ShotScrollTarget) {
+        guard !isLaunchingRecording, !recordingState.isActiveSession,
+              !scrollState.isActiveSession, !scrollSlot.isActive, scrollEngine == nil
+        else { return }
+        guard ensureScreenCapturePermission() else {
+            cancelScrollCapture()
+            return
+        }
+
+        endCaptureSession()
+        refreshAccessibilityStatus()
+        activeScrollTarget = target
+        scrollProgress = nil
+
+        onWillStartScrollCapture?(target)
+        let hasHUDHooks = onWillStartScrollCapture != nil || onScrollHUDWindowNumbers != nil
+        let excludeOwn = preferences.shotExcludeSoftLiveWindows
+
+        replaceTask(\.scrollSlot) { [weak self] in
+            guard let self else { return }
+
+            if hasHUDHooks {
+                try? await Task.sleep(for: .milliseconds(30))
+                guard !Task.isCancelled else { return }
+            }
+
+            let excludedIDs = self.onScrollHUDWindowNumbers?() ?? []
+            let engine = ShotScrollEngine()
+            engine.onProgress = { [weak self] progress in
+                guard let self, self.scrollState == .capturing || self.isLaunchingScrollCapture else { return }
+                self.scrollProgress = progress
+            }
+            engine.onUnexpectedStop = { [weak self] error in
+                self?.handleUnexpectedScrollStop(error)
+            }
+            self.scrollEngine = engine
+            var started = false
+            defer {
+                if !started {
+                    engine.cancel()
+                    if self.scrollEngine === engine { self.scrollEngine = nil }
+                }
+            }
+
+            do {
+                try await engine.start(
+                    target: target,
+                    excludeSoftLiveWindows: excludeOwn,
+                    excludedWindowNumbers: excludedIDs
+                )
+                try Task.checkCancellation()
+                started = true
+                self.scrollState = .capturing
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.resetScrollRuntime()
+                self.showErrorToast(
+                    for: error,
+                    fallback: L10n.tr(
+                        "滚动长截图启动失败：\(error.localizedDescription)",
+                        "Scrolling Capture failed to start: \(error.localizedDescription)"
+                    )
+                )
+            }
+        }
+    }
+
+    func toggleScrollAutoScroll() {
+        guard scrollState == .capturing, let engine = scrollEngine else { return }
+        if engine.isAutoScrolling {
+            engine.setAutoScroll(false)
+            return
+        }
+
+        refreshAccessibilityStatus()
+        guard hasAccessibilityPermission else {
+            showToast(
+                symbol: "accessibility",
+                title: L10n.tr("自动滚动需要「辅助功能」权限", "Accessibility Needed for Auto-Scroll"),
+                subtitle: L10n.tr("手动滚动无需授权，可继续在框内滚动", "Manual scrolling works without permission")
+            )
+            _ = requestAccessibilityPermission()
+            return
+        }
+
+        engine.setAutoScroll(true)
+    }
+
+    func resetScrollCapture() {
+        guard scrollState == .capturing else { return }
+        scrollEngine?.reset()
+    }
+
+    func finishScrollCapture(immediateAction: ShotImmediateAction = .followPreference) {
+        finishActiveScrollCapture(unexpectedStop: false, immediateAction: immediateAction)
+    }
+
+    private func finishActiveScrollCapture(
+        unexpectedStop: Bool,
+        immediateAction: ShotImmediateAction = .followPreference
+    ) {
+        guard scrollState == .capturing,
+              let engine = scrollEngine,
+              let target = activeScrollTarget
+        else { return }
+
+        scrollState = .finalizing
+        scrollEngine = nil
+
+        replaceTask(\.scrollSlot) { [weak self] in
+            guard let self else { return }
+            do {
+                let output = try await engine.finish()
+                try Task.checkCancellation()
+
+                self.lastSelection = ShotSelection(rect: target.rect, displayID: target.displayID)
+                self.resetScrollRuntime()
+
+                let doc = ShotDocument(
+                    baseImage: output.image,
+                    scaleFactor: output.scaleFactor,
+                    beautify: target.beautify
+                )
+                self.deliverDocument(doc, immediateAction: immediateAction)
+
+                if unexpectedStop {
+                    self.showErrorToast(
+                        L10n.tr("滚动长截图意外中断，已保留已拼接内容", "Scrolling Capture Interrupted — Kept Stitched Result")
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.resetScrollRuntime()
+                self.showErrorToast(
+                    for: error,
+                    fallback: L10n.tr("长图拼接合成失败", "Unable to Finalize Scrolling Capture")
+                )
+            }
+        }
+    }
+
+    func cancelScrollCapture() {
+        endCaptureSession()
+        resetScrollRuntime(cancelTasks: true)
     }
 
     // MARK: - Screen Recording Lifecycle
@@ -345,6 +551,7 @@ final class ShotController {
     }
 
     func startRecordingPreparation() {
+        guard !isLaunchingScrollCapture, !scrollState.isActiveSession else { return }
         if isLaunchingRecording { cancelRecording(); return }
         switch recordingState {
         case .preparing: cancelRecordingPreparation(); return
@@ -353,6 +560,7 @@ final class ShotController {
         case .idle: break
         }
         if isCapturing { endCaptureSession() }
+        if scrollState == .selecting { cancelScrollCapture() }
         guard ensureScreenCapturePermission() else { return }
 
         _ = checkMicrophonePermission()
@@ -923,6 +1131,10 @@ final class ShotController {
         runDebouncedHotkey { startRecordingPreparation() }
     }
 
+    private func triggerScrollCaptureFromHotkey() {
+        runDebouncedHotkey { startScrollCapture() }
+    }
+
     private func runDebouncedHotkey(_ action: () -> Void) {
         let now = ContinuousClock.now
         if let last = lastHotkeyTriggerTime, now - last < Self.hotkeyDebounceInterval {
@@ -1026,6 +1238,33 @@ final class ShotController {
         )
     }
 
+    private func handleUnexpectedScrollStop(_ error: any Error) {
+        if scrollState == .capturing {
+            finishActiveScrollCapture(unexpectedStop: true)
+            return
+        }
+        guard isLaunchingScrollCapture else { return }
+        resetScrollRuntime(cancelTasks: true)
+        showErrorToast(
+            for: error,
+            fallback: L10n.tr(
+                "滚动长截图意外中断：\(error.localizedDescription)",
+                "Scrolling Capture stopped unexpectedly: \(error.localizedDescription)"
+            )
+        )
+    }
+
+    private func resetScrollRuntime(cancelTasks: Bool = false) {
+        if cancelTasks {
+            scrollSlot.cancel()
+            scrollEngine?.cancel()
+            scrollEngine = nil
+        }
+        scrollState = .idle
+        activeScrollTarget = nil
+        scrollProgress = nil
+    }
+
     private func isDocumentActiveInUI(_ id: UUID) -> Bool {
         trimmingDocument?.id == id || quickAccessItems.contains { $0.id == id }
     }
@@ -1112,6 +1351,10 @@ final class ShotController {
     #if DEBUG
     func setRecordingStateForTesting(_ state: ShotRecordingState) {
         recordingState = state
+    }
+
+    func setScrollStateForTesting(_ state: ShotScrollState) {
+        scrollState = state
     }
     #endif
 

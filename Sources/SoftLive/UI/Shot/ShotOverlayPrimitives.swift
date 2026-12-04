@@ -17,6 +17,18 @@ extension NSScreen {
     static var shotActiveVisibleFrame: NSRect {
         shotActiveScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
+
+    /// Returns the connected screen matching `displayID`, or `nil` if disconnected.
+    static func shotScreen(for displayID: CGDirectDisplayID) -> NSScreen? {
+        screens.first { ShotCoordinateMath.screenDisplayID(for: $0) == displayID }
+    }
+}
+
+extension NSWindow {
+    /// Positive `CGWindowID` backing this window when registered with WindowServer, or `nil`.
+    var shotWindowID: CGWindowID? {
+        windowNumber > 0 ? CGWindowID(windowNumber) : nil
+    }
 }
 
 extension NSPanel {

@@ -10,6 +10,7 @@ final class ShotSelectionOverlaySession {
 
     init(
         snapshots: [ShotDisplaySnapshot],
+        intent: ShotCaptureIntent = .standard,
         controller: ShotController
     ) {
         self.controller = controller
@@ -21,6 +22,7 @@ final class ShotSelectionOverlaySession {
         for snapshot in snapshots {
             let canvasView = ShotSelectionCanvasView(
                 snapshot: snapshot,
+                intent: intent,
                 initialBeautify: initialBeautify,
                 defaultIncludeWindowShadow: defaultIncludeShadow,
                 elementDetector: elementDetector
@@ -46,6 +48,9 @@ final class ShotSelectionOverlaySession {
                     beautify: beautify,
                     immediateAction: action
                 )
+            }
+            window.canvasView.onBeginScrollCapture = { [weak self] target in
+                self?.controller?.beginScrollCapture(target: target)
             }
             window.canvasView.onCopyRecognizedText = { [weak self] text in
                 self?.controller?.copyRecognizedText(text)
@@ -119,11 +124,13 @@ private final class ShotSelectionCanvasView: NSView {
     }
 
     let snapshot: ShotDisplaySnapshot
+    private let intent: ShotCaptureIntent
     private let defaultIncludeWindowShadow: Bool
 
     var onCancel: (() -> Void)?
     var onFetchWindowCapturePair: ((CGWindowID) async -> (withShadow: CGImage?, withoutShadow: CGImage?))?
     var onInteractiveCompleted: ((CGImage, CGFloat, ShotSelection, [ShotAnnotation], ShotBeautifyConfig, ShotImmediateAction) -> Void)?
+    var onBeginScrollCapture: ((ShotScrollTarget) -> Void)?
     var onCopyRecognizedText: ((String) -> Void)?
     var onColorCopied: ((ShotColor, Bool) -> Void)?
     var onRememberBeautifyStyle: ((ShotBeautifyConfig) -> Void)?
@@ -162,11 +169,13 @@ private final class ShotSelectionCanvasView: NSView {
 
     init(
         snapshot: ShotDisplaySnapshot,
+        intent: ShotCaptureIntent,
         initialBeautify: ShotBeautifyConfig,
         defaultIncludeWindowShadow: Bool,
         elementDetector: ShotElementDetector
     ) {
         self.snapshot = snapshot
+        self.intent = intent
         self.defaultIncludeWindowShadow = defaultIncludeWindowShadow
         self.hoverController = ShotHoverHierarchyController(snapshot: snapshot, detector: elementDetector)
         self.toolbarState = ShotInlineToolbarState(
@@ -174,7 +183,7 @@ private final class ShotSelectionCanvasView: NSView {
             includeWindowShadow: defaultIncludeWindowShadow,
             liveText: liveTextOverlay.state
         )
-        self.toolbarHost = ShotAnchoredOverlayHost(fallbackMainRowSize: CGSize(width: 580, height: 34))
+        self.toolbarHost = ShotAnchoredOverlayHost(fallbackMainRowSize: CGSize(width: 610, height: 34))
         super.init(frame: NSRect(origin: .zero, size: snapshot.frame.size))
         wantsLayer = true
 
@@ -531,8 +540,14 @@ private final class ShotSelectionCanvasView: NSView {
                 ShotCoordinateMath.normalizedRect(from: start, to: local),
                 within: bounds
             )
-            guard rect.width >= 4, rect.height >= 4 else {
+            let minEdge: CGFloat = intent == .scrollCapture ? 24 : 4
+            guard rect.width >= minEdge, rect.height >= minEdge else {
                 cancelPendingSelectionToHovering()
+                return
+            }
+
+            if intent == .scrollCapture {
+                beginScrollCapture(for: rect)
                 return
             }
 
@@ -746,6 +761,15 @@ private final class ShotSelectionCanvasView: NSView {
     // MARK: - Target Lock & Window Fetch
 
     private func selectHoveredTarget(_ target: ShotHoverTarget) {
+        if intent == .scrollCapture {
+            let clamped = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(target.frame), within: bounds)
+            guard clamped.width >= 24, clamped.height >= 24 else {
+                cancelPendingSelectionToHovering()
+                return
+            }
+            beginScrollCapture(for: clamped)
+            return
+        }
         switch target {
         case .window(let candidate):
             selectHoveredWindow(candidate)
@@ -1022,6 +1046,10 @@ private final class ShotSelectionCanvasView: NSView {
                 onToggleWindowShadow: { [weak self] in
                     self?.toggleWindowShadow()
                 },
+                onStartScrollCapture: { [weak self] in
+                    guard let self, let sel = self.selectionLocalRect else { return }
+                    self.beginScrollCapture(for: sel)
+                },
                 onCopySelectedText: { [weak self] in
                     self?.liveTextOverlay.copySelected()
                 },
@@ -1040,6 +1068,26 @@ private final class ShotSelectionCanvasView: NSView {
     }
 
     // MARK: - Commit & Delivery
+
+    private func beginScrollCapture(for selection: CGRect) {
+        guard !isFinishing, !isTornDown else { return }
+        textSession.commit(save: false)
+        liveTextDebounceTask?.cancel()
+        liveTextDebounceTask = nil
+        liveTextOverlay.deactivate()
+        isFinishing = true
+
+        let currentBeautify = toolbarState.beautify
+        if currentBeautify.isEnabled {
+            onRememberBeautifyStyle?(currentBeautify)
+        }
+        let target = ShotScrollTarget(
+            rect: snapshot.localRectToScreen(selection),
+            displayID: snapshot.displayID,
+            beautify: currentBeautify
+        )
+        onBeginScrollCapture?(target)
+    }
 
     private func finish(selection: CGRect, action: ShotImmediateAction) {
         guard !isFinishing, !isTornDown else { return }
@@ -1190,6 +1238,30 @@ private final class ShotSelectionCanvasView: NSView {
             default:
                 break
             }
+        }
+
+        // 5. Mode guidance pill when entered directly in Scrolling Capture selection intent.
+        if intent == .scrollCapture, case .hovering = phase {
+            let hint = L10n.tr(
+                "滚动长截图 · 单击可滚动区域或框选范围 · 滚轮调整层级 · Esc 取消",
+                "Scrolling Capture · Click scrollable area or drag · Scroll to resize · Esc to cancel"
+            )
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.95),
+            ]
+            ShotOverlayDrawing.drawPill(
+                hint,
+                attributes: attrs,
+                origin: { size in
+                    CGPoint(x: round((bounds.width - size.width) / 2), y: max(16, bounds.height - 64))
+                },
+                horizontalPadding: 14,
+                height: 30,
+                cornerRadius: 15,
+                in: bounds,
+                context: ctx
+            )
         }
     }
 

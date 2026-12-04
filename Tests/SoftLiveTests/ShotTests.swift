@@ -6,6 +6,7 @@ import CoreText
 import Foundation
 import ImageIO
 import KeyboardShortcuts
+import SwiftUI
 import Testing
 import VisionKit
 @testable import SoftLive
@@ -611,11 +612,11 @@ struct ShotTests {
 
     @Test func shortcutDefaultsPresetsAndSystemHotkeyMatcher() {
         withRestoredShortcuts {
-            // Initial defaults match the macOS-safe ⌘⇧1 / ⌘⇧2 / ⌘⇧6 bundle.
-            #expect(ShotShortcutPreset.macOSCompatible.bindings.count == 3)
-            #expect(ShotShortcutPreset.macOSCompatible.summary == "⌘⇧1 · ⌘⇧2 · ⌘⇧6")
-            #expect(ShotShortcutPreset.leftHand.summary == "⌥A · ⌥S · ⌥R")
-            #expect(ShotShortcutPreset.replaceSystem.summary == "⌘⇧4 · ⌘⇧5 · ⌘⇧6")
+            // Initial defaults match the macOS-safe ⌘⇧1 / ⌘⇧2 / ⌘⇧7 / ⌘⇧6 bundle.
+            #expect(ShotShortcutPreset.macOSCompatible.bindings.count == 4)
+            #expect(ShotShortcutPreset.macOSCompatible.summary == "⌘⇧1 · ⌘⇧2 · ⌘⇧7 · ⌘⇧6")
+            #expect(ShotShortcutPreset.leftHand.summary == "⌥A · ⌥S · ⌥D · ⌥R")
+            #expect(ShotShortcutPreset.replaceSystem.summary == "⌘⇧4 · ⌘⇧5 · ⌘⇧7 · ⌘⇧6")
             for (name, expected) in ShotShortcutPreset.macOSCompatible.bindings {
                 #expect(name.initialShortcut == expected)
             }
@@ -895,14 +896,17 @@ struct ShotTests {
             menu.menuNeedsUpdate(menu.menu)
             let shotParent = try #require(menu.menu.items.first { $0.title == "Shot" })
             let submenu = try #require(shotParent.submenu)
-            #expect(submenu.items.count == 3)
+            #expect(submenu.items.count == 4)
             #expect(submenu.items[0].keyEquivalent == "1")
             #expect(submenu.items[0].keyEquivalentModifierMask == [.command, .shift])
-            #expect(submenu.items[1].keyEquivalent == "2")
+            #expect(submenu.items[1].keyEquivalent == "7")
             #expect(submenu.items[1].keyEquivalentModifierMask == [.command, .shift])
             #expect(submenu.items[1].isEnabled)
-            #expect(submenu.items[2].keyEquivalent == "6")
-            #expect(!submenu.items[2].isEnabled) // Repeat last selection disabled until a capture completes.
+            #expect(submenu.items[2].keyEquivalent == "2")
+            #expect(submenu.items[2].keyEquivalentModifierMask == [.command, .shift])
+            #expect(submenu.items[2].isEnabled)
+            #expect(submenu.items[3].keyEquivalent == "6")
+            #expect(!submenu.items[3].isEnabled) // Repeat last selection disabled until a capture completes.
 
             // Main menu exposes a standard Edit menu so VisionKit Live Text & inline text fields support ⌘C / ⌘A.
             let mainMenu = menu.makeMainMenu()
@@ -1121,14 +1125,20 @@ struct ShotTests {
 
                 let menu = AppMenu(model: PlaybackModel(sources: []), preferences: prefs, shotController: shot)
 
-                let shotItems: (ShotRecordingState, AppLanguage) throws -> (area: NSMenuItem, record: NSMenuItem, repeatItem: NSMenuItem, submenu: NSMenu) = { state, language in
+                let shotItems: (ShotRecordingState, AppLanguage) throws -> (
+                    area: NSMenuItem,
+                    scroll: NSMenuItem,
+                    record: NSMenuItem,
+                    repeatItem: NSMenuItem,
+                    submenu: NSMenu
+                ) = { state, language in
                     prefs.language = language
                     shot.setRecordingStateForTesting(state)
                     menu.menuNeedsUpdate(menu.menu)
                     let shotParent = try #require(menu.menu.items.first { $0.title == "Shot" })
                     let submenu = try #require(shotParent.submenu)
-                    #expect(submenu.items.count == 3)
-                    return (submenu.items[0], submenu.items[1], submenu.items[2], submenu)
+                    #expect(submenu.items.count == 4)
+                    return (submenu.items[0], submenu.items[1], submenu.items[2], submenu.items[3], submenu)
                 }
 
                 let cases: [(ShotRecordingState, String, String, NSControl.StateValue, Bool, Bool)] = [
@@ -1147,6 +1157,7 @@ struct ShotTests {
                     #expect(zh.record.keyEquivalent == "2")
                     #expect(zh.record.keyEquivalentModifierMask == [.command, .shift])
                     #expect(zh.area.isEnabled == screenshotEnabled)
+                    #expect(zh.scroll.isEnabled == screenshotEnabled)
                     #expect(zh.repeatItem.isEnabled == screenshotEnabled)
 
                     let en = try shotItems(state, .en)
@@ -1154,6 +1165,7 @@ struct ShotTests {
                     #expect(en.record.state == expectedState)
                     #expect(en.record.isEnabled == recordEnabled)
                     #expect(en.area.isEnabled == screenshotEnabled)
+                    #expect(en.scroll.isEnabled == screenshotEnabled)
                     #expect(en.repeatItem.isEnabled == screenshotEnabled)
                 }
 
@@ -1161,7 +1173,7 @@ struct ShotTests {
                 var dismissedPrep = 0
                 shot.onDismissRecordingPrep = { dismissedPrep += 1 }
                 let prep = try shotItems(.preparing, .en)
-                prep.submenu.performActionForItem(at: 1)
+                prep.submenu.performActionForItem(at: 2)
                 #expect(shot.recordingState == .idle)
                 #expect(dismissedPrep == 1)
             }
@@ -2253,5 +2265,580 @@ struct ShotTests {
         input.markAsFinished()
         await writer.finishWriting()
         #expect(writer.status == .completed)
+    }
+
+    // MARK: - Scrolling Long-Screenshot Stitcher, HUD Layout & Menu / Controller Lifecycle
+
+    @Test func scrollStitcherAssemblesMultiStepScrollWithExactPixelContinuityAndPendingTail() throws {
+        // Synthesize a rich 1200 px tall page and capture 400 px viewports at mixed large & small scroll offsets.
+        let width = 320
+        let viewportHeight = 400
+        let fullPageHeight = 1200
+        let fullPage = try makeSyntheticScrollPage(width: width, height: fullPageHeight)
+
+        var stitcher = ShotScrollStitcher()
+        let offsets = [0, 30, 60, 180, 340, 365, 540, 720, 760, 800]
+
+        for (index, yOffset) in offsets.enumerated() {
+            let slice = try #require(fullPage.cropping(to: CGRect(x: 0, y: yOffset, width: width, height: viewportHeight)))
+            let frame = try #require(ShotScrollFrame(cgImage: slice, scaleFactor: 2.0))
+            let result = stitcher.append(frame)
+
+            if index == 0 {
+                #expect(result == .initial(totalHeight: viewportHeight))
+            } else {
+                switch result {
+                case .stitched(_, let totalHeight), .pendingAdvance(_, let totalHeight):
+                    #expect(totalHeight == viewportHeight + yOffset)
+                default:
+                    Issue.record("Unexpected stitch result \(result) at offset \(yOffset)")
+                }
+            }
+        }
+
+        let finalImage = try #require(stitcher.makeFinalImage())
+        #expect(finalImage.width == width)
+        #expect(finalImage.height == fullPageHeight)
+
+        // Verify pixel-exact top-to-bottom continuity across the full 1200 px stitched canvas.
+        for sampleY in stride(from: 4, to: fullPageHeight, by: 23) {
+            for sampleX in [24, 96, 160, 240] {
+                let expected = try #require(ShotCoordinateMath.samplePixelColor(from: fullPage, x: sampleX, y: sampleY))
+                let actual = try #require(ShotCoordinateMath.samplePixelColor(from: finalImage, x: sampleX, y: sampleY))
+                #expect(abs(expected.red - actual.red) < 0.02)
+                #expect(abs(expected.green - actual.green) < 0.02)
+                #expect(abs(expected.blue - actual.blue) < 0.02)
+            }
+        }
+
+        // Preview generation produces a compact downsampled CGImage without mutating state.
+        let preview = try #require(stitcher.makePreviewImage(maxWidth: 160))
+        #expect(preview.width == 160)
+        #expect(preview.height == 600)
+    }
+
+    @Test func scrollStitcherDeduplicatesStickyHeaderFooterAndIgnoresMovingScrollbar() throws {
+        let width = 360
+        let viewportHeight = 420
+        let headerHeight = 64
+        let footerHeight = 52
+        let movingHeight = viewportHeight - headerHeight - footerHeight
+        let bodyHeight = 900
+        let bodyPage = try makeSyntheticScrollPage(width: width, height: bodyHeight)
+
+        var stitcher = ShotScrollStitcher()
+        let offsets = [0, 120, 260, 410, 540]
+
+        for (stepIdx, yOffset) in offsets.enumerated() {
+            let viewport = try makeStickyViewportImage(
+                bodyPage: bodyPage,
+                bodyOffsetY: yOffset,
+                viewportHeight: viewportHeight,
+                headerHeight: headerHeight,
+                footerHeight: footerHeight,
+                scrollbarThumbY: headerHeight + stepIdx * 48
+            )
+            let frame = try #require(ShotScrollFrame(cgImage: viewport, scaleFactor: 2.0))
+            let result = stitcher.append(frame)
+
+            if stepIdx == 0 {
+                #expect(result == .initial(totalHeight: viewportHeight))
+            } else {
+                switch result {
+                case .stitched(_, let totalHeight), .pendingAdvance(_, let totalHeight):
+                    #expect(totalHeight == viewportHeight + yOffset)
+                default:
+                    Issue.record("Sticky viewport failed to stitch at offset \(yOffset): \(result)")
+                }
+            }
+        }
+
+        let finalImage = try #require(stitcher.makeFinalImage())
+        let expectedTotalHeight = headerHeight + movingHeight + 540 + footerHeight
+        #expect(finalImage.width == width)
+        #expect(finalImage.height == expectedTotalHeight)
+
+        // Header appears once at the top (distinct navy tint).
+        let topHeader = try #require(ShotCoordinateMath.samplePixelColor(from: finalImage, x: 100, y: 20))
+        #expect(topHeader.blue > topHeader.red + 0.15)
+
+        // Footer appears once at the very bottom (distinct deep purple tint).
+        let bottomFooter = try #require(ShotCoordinateMath.samplePixelColor(from: finalImage, x: 100, y: expectedTotalHeight - 20))
+        #expect(bottomFooter.red > 0.3 && bottomFooter.blue > 0.4)
+
+        // Mid-document body row (past the first viewport) matches original body content with zero duplicated header/footer.
+        let checkBodyY = 380
+        let expectedBody = try #require(ShotCoordinateMath.samplePixelColor(from: bodyPage, x: 120, y: checkBodyY))
+        let actualBody = try #require(ShotCoordinateMath.samplePixelColor(from: finalImage, x: 120, y: headerHeight + checkBodyY))
+        #expect(abs(expectedBody.red - actualBody.red) < 0.02)
+        #expect(abs(expectedBody.green - actualBody.green) < 0.02)
+        #expect(abs(expectedBody.blue - actualBody.blue) < 0.02)
+
+        // Translucent frosted sticky header (slightly changing color per scroll frame) is also deduplicated cleanly.
+        var glassStitcher = ShotScrollStitcher()
+        let glassHeaderH = 56
+        for (idx, yOffset) in [0, 120, 260].enumerated() {
+            let vp = try makeTranslucentHeaderViewportImage(
+                bodyPage: bodyPage,
+                bodyOffsetY: yOffset,
+                viewportHeight: viewportHeight,
+                headerHeight: glassHeaderH,
+                tintShift: CGFloat(idx) * 0.05
+            )
+            let frame = try #require(ShotScrollFrame(cgImage: vp, scaleFactor: 2.0))
+            let result = glassStitcher.append(frame)
+            if idx == 0 {
+                #expect(result == .initial(totalHeight: viewportHeight))
+            } else {
+                switch result {
+                case .stitched(_, let totalHeight), .pendingAdvance(_, let totalHeight):
+                    #expect(totalHeight == viewportHeight + yOffset)
+                default:
+                    Issue.record("Translucent sticky header failed at offset \(yOffset): \(result)")
+                }
+            }
+        }
+        let glassFinal = try #require(glassStitcher.makeFinalImage())
+        #expect(glassFinal.height == viewportHeight + 260)
+    }
+
+    @Test func scrollStitcherHandlesUnchangedBackwardOverscrollTooFastPromotionMaxHeightAndReset() throws {
+        let width = 280
+        let viewportHeight = 320
+        let fullPage = try makeSyntheticScrollPage(width: width, height: 1400)
+
+        func frameAt(_ y: Int) throws -> ShotScrollFrame {
+            let slice = try #require(fullPage.cropping(to: CGRect(x: 0, y: y, width: width, height: viewportHeight)))
+            return try #require(ShotScrollFrame(cgImage: slice, scaleFactor: 2.0))
+        }
+
+        var stitcher = ShotScrollStitcher(maxPixelHeight: 700)
+        #expect(stitcher.append(try frameAt(0)) == .initial(totalHeight: 320))
+
+        // Duplicate frame -> unchanged.
+        #expect(stitcher.append(try frameAt(0)) == .unchanged)
+
+        // Small pending advance (< commitStride) then duplicate -> unchanged.
+        let pending = stitcher.append(try frameAt(40))
+        #expect(pending == .pendingAdvance(deltaHeight: 40, totalHeight: 360))
+        #expect(stitcher.append(try frameAt(40)) == .unchanged)
+
+        // Rubber-band bounce back up to offset 15 -> scrolledBackward without shrinking total height.
+        let bounce = stitcher.append(try frameAt(15))
+        #expect(bounce == .scrolledBackward(shift: 25))
+        #expect(stitcher.totalPixelHeight == 360)
+
+        // Sudden large jump to offset 300: past liveAnchor(0) maxShift (281), but overlaps pendingTail(40) by 60 px!
+        // Stitcher should promote pendingTail and recover the jump seamlessly.
+        let recovered = stitcher.append(try frameAt(300))
+        switch recovered {
+        case .stitched(_, let totalHeight):
+            #expect(totalHeight == 620)
+        default:
+            Issue.record("Expected pendingTail promotion to recover fast jump, got \(recovered)")
+        }
+
+        // Completely disjoint jump with zero overlap -> mismatchTooFast without corrupting height.
+        #expect(stitcher.append(try frameAt(950)) == .mismatchTooFast)
+        #expect(stitcher.totalPixelHeight == 620)
+
+        // Scrolling past maxPixelHeight (700) caps cleanly at 700.
+        let capped = stitcher.append(try frameAt(460))
+        #expect(capped == .reachedMaxHeight(totalHeight: 700))
+        let cappedImg = try #require(stitcher.makeFinalImage())
+        #expect(cappedImg.height == 700)
+
+        // Reset clears everything cleanly and accepts a fresh initial frame.
+        stitcher.reset()
+        #expect(stitcher.frameCount == 0)
+        #expect(stitcher.totalPixelHeight == 0)
+        #expect(stitcher.append(try frameAt(100)) == .initial(totalHeight: 320))
+    }
+
+    @Test func scrollStitcherResistsAliasingOnSparseTextAndRepeatingRows() throws {
+        let width = 320
+        let viewportHeight = 360
+        let pageHeight = 840
+        // White page with sparse thin dark text bands + subtle repeating 30 px row stripes + unique colored markers.
+        let sparsePage = try makeSparseRepeatingPage(width: width, height: pageHeight)
+
+        var stitcher = ShotScrollStitcher()
+        for y in [0, 90, 210, 360, 480] {
+            let slice = try #require(sparsePage.cropping(to: CGRect(x: 0, y: y, width: width, height: viewportHeight)))
+            let frame = try #require(ShotScrollFrame(cgImage: slice, scaleFactor: 2.0))
+            let result = stitcher.append(frame)
+            if y == 0 {
+                #expect(result == .initial(totalHeight: viewportHeight))
+            } else {
+                switch result {
+                case .stitched(_, let totalHeight), .pendingAdvance(_, let totalHeight):
+                    #expect(totalHeight == viewportHeight + y)
+                default:
+                    Issue.record("Sparse repeating page failed at y=\(y): \(result)")
+                }
+            }
+        }
+        #expect(stitcher.totalPixelHeight == pageHeight)
+    }
+
+    @Test func scrollHUDLayoutModelsErrorsAppMenuAndControllerMutualExclusion() throws {
+        // HUD preview panel places right when room exists, falls back left near right edge, and clamps on full-width.
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let centered = ShotScrollHUDLayout.previewPanelFrame(
+            targetRect: CGRect(x: 300, y: 150, width: 500, height: 500),
+            visibleFrame: screen
+        )
+        #expect(centered.minX == 814)
+
+        let nearRightEdge = ShotScrollHUDLayout.previewPanelFrame(
+            targetRect: CGRect(x: 860, y: 150, width: 520, height: 500),
+            visibleFrame: screen
+        )
+        #expect(nearRightEdge.maxX == 846)
+
+        let fullWidth = ShotScrollHUDLayout.previewPanelFrame(
+            targetRect: CGRect(x: 10, y: 100, width: 1420, height: 600),
+            visibleFrame: screen
+        )
+        #expect(fullWidth.maxX <= screen.maxX)
+
+        // Control bar places below target when space allows, above when near bottom, and inside screen when full height.
+        let barSize = CGSize(width: 340, height: 106)
+        let barBelow = ShotScrollHUDLayout.controlBarOrigin(
+            size: barSize,
+            targetRect: CGRect(x: 400, y: 200, width: 500, height: 400),
+            visibleFrame: screen
+        )
+        #expect(barBelow.y < 200)
+
+        let barAbove = ShotScrollHUDLayout.controlBarOrigin(
+            size: barSize,
+            targetRect: CGRect(x: 400, y: 20, width: 500, height: 400),
+            visibleFrame: screen
+        )
+        #expect(barAbove.y > 400)
+
+        // ShotScrollState & ShotScrollError bilingual contracts.
+        #expect(!ShotScrollState.idle.isActiveSession && !ShotScrollState.selecting.isActiveSession)
+        #expect(ShotScrollState.capturing.isActiveSession && ShotScrollState.capturing.isCapturing)
+        #expect(ShotScrollState.finalizing.isActiveSession && !ShotScrollState.finalizing.isCapturing)
+
+        let previousLang = L10n.language
+        defer { L10n.language = previousLang }
+        L10n.language = .zhHans
+        #expect(ShotScrollError.permissionDenied.localizedDescription.contains("屏幕录制"))
+        L10n.language = .en
+        #expect(ShotScrollError.stitchFailed.localizedDescription.contains("composite"))
+
+        // AppMenu live ShotScrollState bilingual reflection & mutual exclusion with recording / screenshots.
+        let suite = "dev.softlive.ShotScrollMenuTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        try withRestoredShortcuts {
+            ShotShortcuts.resetToDefaults()
+            let prefs = Preferences(defaults: defaults)
+            let shot = ShotController(preferences: prefs)
+            defer { shot.cancelScrollCapture() }
+
+            let base = try makeQuadrantImage(width: 40, height: 40)
+            shot.completeInteractiveCapture(
+                image: base,
+                scaleFactor: 2.0,
+                selection: ShotSelection(rect: CGRect(x: 10, y: 10, width: 40, height: 40), displayID: 1),
+                beautify: ShotBeautifyConfig()
+            )
+            let menu = AppMenu(model: PlaybackModel(sources: []), preferences: prefs, shotController: shot)
+
+            let cases: [(ShotScrollState, String, String, NSControl.StateValue, Bool, Bool)] = [
+                (.idle, "滚动长截图", "Scrolling Capture", .off, true, true),
+                (.selecting, "取消长截图选择", "Cancel Scroll Selection", .on, true, true),
+                (.capturing, "完成长截图", "Finish Scrolling Capture", .on, true, false),
+                (.finalizing, "正在合成长图…", "Compositing Long Shot…", .off, false, false),
+            ]
+
+            for (state, zhTitle, enTitle, expectedMenuState, scrollEnabled, othersEnabled) in cases {
+                shot.setScrollStateForTesting(state)
+
+                prefs.language = .zhHans
+                menu.menuNeedsUpdate(menu.menu)
+                let zhSub = try #require(menu.menu.items.first { $0.title == "Shot" }?.submenu)
+                #expect(zhSub.items[1].title == zhTitle)
+                #expect(zhSub.items[1].state == expectedMenuState)
+                #expect(zhSub.items[1].isEnabled == scrollEnabled)
+                #expect(zhSub.items[1].keyEquivalent == "7")
+                #expect(zhSub.items[0].isEnabled == othersEnabled)
+                #expect(zhSub.items[2].isEnabled == othersEnabled)
+                #expect(zhSub.items[3].isEnabled == othersEnabled)
+
+                prefs.language = .en
+                menu.menuNeedsUpdate(menu.menu)
+                let enSub = try #require(menu.menu.items.first { $0.title == "Shot" }?.submenu)
+                #expect(enSub.items[1].title == enTitle)
+                #expect(enSub.items[1].state == expectedMenuState)
+                #expect(enSub.items[1].isEnabled == scrollEnabled)
+                #expect(enSub.items[0].isEnabled == othersEnabled)
+                #expect(enSub.items[2].isEnabled == othersEnabled)
+                #expect(enSub.items[3].isEnabled == othersEnabled)
+            }
+
+            // Active scroll capture blocks starting recording or regular area capture.
+            shot.setScrollStateForTesting(.capturing)
+            shot.startRecordingPreparation()
+            #expect(shot.recordingState == .idle)
+
+            // Active recording blocks starting scroll capture.
+            shot.setScrollStateForTesting(.idle)
+            shot.setRecordingStateForTesting(.recording(startedAt: .now, elapsedBeforePause: 0))
+            shot.startScrollCapture()
+            #expect(shot.scrollState == .idle)
+        }
+    }
+
+    @Test func rendersShotPaneAndScrollHUDViewsBilingually() throws {
+        let suite = "dev.softlive.ShotScrollViewTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let previousLang = L10n.language
+        defer { L10n.language = previousLang }
+
+        let dumpDir = ProcessInfo.processInfo.environment["SOFTLIVE_DUMP_SHOT_PREVIEW_DIR"]
+        func renderPNG<V: View>(_ view: V, size: NSSize, filename: String) throws {
+            let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+            host.frame = NSRect(origin: .zero, size: size)
+            host.appearance = NSAppearance(named: .aqua)
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let png = try #require(rep.representation(using: .png, properties: [:]))
+            #expect(png.count > 2_000)
+            if let dumpDir, !dumpDir.isEmpty {
+                let dirURL = URL(filePath: dumpDir, directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try png.write(to: dirURL.appending(path: filename))
+            }
+        }
+
+        let prefs = Preferences(defaults: defaults)
+        let shot = ShotController(preferences: prefs)
+        let samplePreview = try makeSyntheticScrollPage(width: 200, height: 600)
+        let scrollProgress = ShotScrollProgress(
+            pixelWidth: 1680,
+            pixelHeight: 4920,
+            scaleFactor: 2.0,
+            frameCount: 9,
+            feedback: .tooFast,
+            isAutoScrolling: false,
+            previewImage: samplePreview
+        )
+
+        for (lang, suffix) in [(AppLanguage.zhHans, "zh"), (AppLanguage.en, "en")] {
+            prefs.language = lang
+
+            let pane = ScrollView {
+                ShotPaneView(shot: shot, preferences: prefs)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 24)
+            }
+            .background(SoftLiveTheme.windowBackdrop)
+            try renderPNG(pane, size: NSSize(width: 560, height: 760), filename: "shot_pane_\(suffix).png")
+
+            let controlBar = ZStack {
+                Color(white: 0.25)
+                VStack(spacing: 18) {
+                    ShotScrollControlBarView(
+                        state: .capturing,
+                        targetSize: CGSize(width: 840, height: 600),
+                        progress: scrollProgress,
+                        onToggleAutoScroll: {},
+                        onReset: {},
+                        onAction: { _ in },
+                        onCancel: {}
+                    )
+                    ShotScrollControlBarView(
+                        state: .capturing,
+                        targetSize: CGSize(width: 840, height: 600),
+                        progress: ShotScrollProgress(
+                            pixelWidth: 1680,
+                            pixelHeight: 4920,
+                            scaleFactor: 2.0,
+                            frameCount: 9,
+                            feedback: .autoScrolling,
+                            isAutoScrolling: true,
+                            previewImage: samplePreview
+                        ),
+                        onToggleAutoScroll: {},
+                        onReset: {},
+                        onAction: { _ in },
+                        onCancel: {}
+                    )
+                    ShotScrollControlBarView(
+                        state: .finalizing,
+                        targetSize: CGSize(width: 840, height: 600),
+                        progress: nil,
+                        onToggleAutoScroll: {},
+                        onReset: {},
+                        onAction: { _ in },
+                        onCancel: {}
+                    )
+                }
+                .padding(24)
+            }
+            try renderPNG(controlBar, size: NSSize(width: 560, height: 340), filename: "scroll_bar_\(suffix).png")
+
+            let inlineToolbar = ZStack {
+                Color(white: 0.22)
+                ShotInlineToolbarView(
+                    state: ShotInlineToolbarState(includeWindowShadow: true),
+                    placement: ShotAnchoredDockPlacement(),
+                    onSelectTool: { _ in },
+                    onUndo: {},
+                    onRedo: {},
+                    onToggleBeautify: {},
+                    onBeautifyChanged: {},
+                    onBeautifyStyleCommitted: {},
+                    onToggleWindowShadow: {},
+                    onStartScrollCapture: {},
+                    onCopySelectedText: {},
+                    onCopyAllText: {},
+                    onAction: { _ in },
+                    onCancel: {},
+                    onMainRowSizeChanged: { _ in },
+                    onSizeChanged: { _ in }
+                )
+            }
+            try renderPNG(inlineToolbar, size: NSSize(width: 680, height: 84), filename: "inline_toolbar_\(suffix).png")
+        }
+    }
+
+    // MARK: - Synthetic Scroll Page Fixtures
+
+    private func makeSyntheticScrollPage(width: Int, height: Int) throws -> CGImage {
+        let ctx = try #require(ShotCoordinateMath.makeRGBAContext(width: width, height: height))
+        // Paint unique non-repeating multi-frequency color bands and geometric cards every 28 px.
+        ctx.setFillColor(CGColor(srgbRed: 0.96, green: 0.97, blue: 0.98, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+        let bandHeight = 28
+        let bandCount = (height + bandHeight - 1) / bandHeight
+        for i in 0..<bandCount {
+            // Convert top-down band index into CGContext bottom-left y.
+            let topY = i * bandHeight
+            let cgY = height - topY - bandHeight
+            let r = CGFloat((i * 53 + 29) % 210 + 30) / 255.0
+            let g = CGFloat((i * 97 + 71) % 210 + 30) / 255.0
+            let b = CGFloat((i * 139 + 113) % 210 + 30) / 255.0
+
+            ctx.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
+            let barX = CGFloat((i * 37) % max(1, width - 120)) + 16
+            let barW = CGFloat(64 + (i * 23) % 52)
+            ctx.fill(CGRect(x: barX, y: CGFloat(cgY + 4), width: min(barW, CGFloat(width) - barX - 8), height: 12))
+
+            // Secondary high-contrast glyph-like blocks at distinct horizontal positions per band.
+            ctx.setFillColor(CGColor(srgbRed: 1 - r * 0.6, green: 0.18, blue: 1 - b * 0.5, alpha: 1))
+            for k in 0..<4 {
+                let bx = CGFloat(14 + ((i * 19 + k * 67) % max(1, width - 40)))
+                ctx.fill(CGRect(x: bx, y: CGFloat(cgY + 18), width: 14, height: 6))
+            }
+        }
+        return try #require(ctx.makeImage())
+    }
+
+    private func makeStickyViewportImage(
+        bodyPage: CGImage,
+        bodyOffsetY: Int,
+        viewportHeight: Int,
+        headerHeight: Int,
+        footerHeight: Int,
+        scrollbarThumbY: Int
+    ) throws -> CGImage {
+        let width = bodyPage.width
+        let movingHeight = viewportHeight - headerHeight - footerHeight
+        let bodySlice = try #require(
+            bodyPage.cropping(to: CGRect(x: 0, y: bodyOffsetY, width: width, height: movingHeight))
+        )
+
+        let ctx = try #require(ShotCoordinateMath.makeRGBAContext(width: width, height: viewportHeight))
+        // Body in middle (CG bottom-left y = footerHeight ..< footerHeight + movingHeight).
+        ctx.draw(bodySlice, in: CGRect(x: 0, y: footerHeight, width: width, height: movingHeight))
+
+        // Fixed textured navy header at top (CG y = viewportHeight - headerHeight ..< viewportHeight).
+        let headerBottomY = viewportHeight - headerHeight
+        ctx.setFillColor(CGColor(srgbRed: 0.10, green: 0.18, blue: 0.42, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: headerBottomY, width: width, height: headerHeight))
+        ctx.setFillColor(CGColor(srgbRed: 0.94, green: 0.96, blue: 1.0, alpha: 1))
+        for col in stride(from: 20, to: width - 30, by: 46) {
+            ctx.fill(CGRect(x: col, y: headerBottomY + 20, width: 24, height: 20))
+        }
+
+        // Fixed textured deep-purple footer at bottom (CG y = 0 ..< footerHeight).
+        ctx.setFillColor(CGColor(srgbRed: 0.36, green: 0.18, blue: 0.46, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: footerHeight))
+        ctx.setFillColor(CGColor(srgbRed: 0.95, green: 0.85, blue: 0.98, alpha: 1))
+        ctx.fill(CGRect(x: 24, y: 14, width: width - 88, height: 24))
+
+        // Moving overlay scrollbar thumb inside rightmost 14 px gutter (moves in opposite direction of content).
+        let thumbTopDown = min(max(headerHeight, scrollbarThumbY), viewportHeight - footerHeight - 36)
+        let thumbCGY = viewportHeight - thumbTopDown - 36
+        ctx.setFillColor(CGColor(srgbRed: 0.15, green: 0.15, blue: 0.15, alpha: 0.9))
+        ctx.fill(CGRect(x: width - 12, y: thumbCGY, width: 8, height: 36))
+
+        return try #require(ctx.makeImage())
+    }
+
+    private func makeTranslucentHeaderViewportImage(
+        bodyPage: CGImage,
+        bodyOffsetY: Int,
+        viewportHeight: Int,
+        headerHeight: Int,
+        tintShift: CGFloat
+    ) throws -> CGImage {
+        let width = bodyPage.width
+        let bodySlice = try #require(
+            bodyPage.cropping(to: CGRect(x: 0, y: bodyOffsetY, width: width, height: viewportHeight))
+        )
+        let ctx = try #require(ShotCoordinateMath.makeRGBAContext(width: width, height: viewportHeight))
+        ctx.draw(bodySlice, in: CGRect(x: 0, y: 0, width: width, height: viewportHeight))
+
+        // Semi-transparent frosted header whose tint shifts slightly per frame as background scrolls behind it.
+        let headerBottomY = viewportHeight - headerHeight
+        ctx.setFillColor(CGColor(srgbRed: 0.14 + tintShift, green: 0.22 + tintShift * 0.5, blue: 0.36, alpha: 0.88))
+        ctx.fill(CGRect(x: 0, y: headerBottomY, width: width, height: headerHeight))
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92))
+        ctx.fill(CGRect(x: 20, y: headerBottomY + 18, width: 110, height: 18))
+        return try #require(ctx.makeImage())
+    }
+
+    private func makeSparseRepeatingPage(width: Int, height: Int) throws -> CGImage {
+        let ctx = try #require(ShotCoordinateMath.makeRGBAContext(width: width, height: height))
+        let rowHeight = 30
+        let rows = (height + rowHeight - 1) / rowHeight
+
+        for i in 0..<rows {
+            let topY = i * rowHeight
+            let cgY = height - topY - rowHeight
+            // Repeating zebra background.
+            let bg: CGFloat = i.isMultiple(of: 2) ? 1.0 : 0.96
+            ctx.setFillColor(CGColor(srgbRed: bg, green: bg, blue: bg, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: cgY, width: width, height: rowHeight))
+
+            // Sparse thin text-like strokes with unique per-row lengths & colored tags.
+            let tagR = CGFloat((i * 41 + 20) % 200) / 255.0
+            let tagG = CGFloat((i * 83 + 50) % 200) / 255.0
+            let tagB = CGFloat((i * 127 + 90) % 200) / 255.0
+            ctx.setFillColor(CGColor(srgbRed: tagR, green: tagG, blue: tagB, alpha: 1))
+            ctx.fill(CGRect(x: 24, y: cgY + 10, width: 12, height: 8))
+
+            ctx.setFillColor(CGColor(srgbRed: 0.12, green: 0.14, blue: 0.18, alpha: 1))
+            let word1W = 36 + (i * 17) % 60
+            let word2X = 48 + word1W + 10
+            let word2W = 24 + (i * 29) % 50
+            ctx.fill(CGRect(x: 44, y: cgY + 12, width: word1W, height: 4))
+            if word2X + word2W < width - 36 {
+                ctx.fill(CGRect(x: word2X, y: cgY + 12, width: word2W, height: 4))
+            }
+        }
+        return try #require(ctx.makeImage())
     }
 }

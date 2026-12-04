@@ -22,7 +22,7 @@ final class ShotRecordingHUDSession {
         options: ShotRecordingOptions,
         controller: ShotController
     ) {
-        let targetScreen = Self.screen(for: target.displayID) ?? NSScreen.main ?? NSScreen.screens.first
+        let targetScreen = NSScreen.shotScreen(for: target.displayID) ?? NSScreen.main ?? NSScreen.screens.first
         let isSingleWindowTarget: Bool = if case .window = target { true } else { false }
         let isRecording: () -> Bool = { [weak controller] in
             controller?.recordingState.isRecording == true
@@ -94,12 +94,12 @@ final class ShotRecordingHUDSession {
         var excluded: Set<CGWindowID> = []
         var included: Set<CGWindowID> = []
 
-        if let id = Self.windowID(for: borderPanel) { excluded.insert(id) }
-        if let id = Self.windowID(for: controlBarPanel) { excluded.insert(id) }
+        if let id = borderPanel?.shotWindowID { excluded.insert(id) }
+        if let id = controlBarPanel?.shotWindowID { excluded.insert(id) }
 
-        if let id = Self.windowID(for: clickRippleOverlay) { included.insert(id) }
-        if let id = Self.windowID(for: keystrokeOverlay) { included.insert(id) }
-        if let id = Self.windowID(for: desktopVeilWindow) { included.insert(id) }
+        if let id = clickRippleOverlay?.shotWindowID { included.insert(id) }
+        if let id = keystrokeOverlay?.shotWindowID { included.insert(id) }
+        if let id = desktopVeilWindow?.shotWindowID { included.insert(id) }
 
         return (excluded, included)
     }
@@ -138,15 +138,6 @@ final class ShotRecordingHUDSession {
             desktopVeilWindow = nil
             veil.tearDown()
         }
-    }
-
-    private static func windowID(for window: NSWindow?) -> CGWindowID? {
-        guard let num = window?.windowNumber, num > 0 else { return nil }
-        return CGWindowID(num)
-    }
-
-    private static func screen(for displayID: CGDirectDisplayID) -> NSScreen? {
-        NSScreen.screens.first { ShotCoordinateMath.screenDisplayID(for: $0) == displayID }
     }
 }
 

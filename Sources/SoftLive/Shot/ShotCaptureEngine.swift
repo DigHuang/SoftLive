@@ -248,6 +248,26 @@ enum ShotCaptureEngine {
         return image
     }
 
+    /// Builds a display `SCContentFilter` excluding SoftLive's own windows or specific HUD window IDs,
+    /// while optionally keeping explicitly included own overlay windows (e.g. click ripples or keystroke HUD).
+    static func makeDisplayFilter(
+        display: SCDisplay,
+        content: SCShareableContent,
+        ownPID: pid_t,
+        excludeSoftLiveWindows: Bool,
+        excludedWindowNumbers: Set<CGWindowID>,
+        includedOwnWindowNumbers: Set<CGWindowID> = []
+    ) -> SCContentFilter {
+        let effectiveIncluded = includedOwnWindowNumbers.subtracting(excludedWindowNumbers)
+        if excludeSoftLiveWindows {
+            let ownApps = content.applications.filter { $0.processID == ownPID }
+            let excepted = content.windows.filter { effectiveIncluded.contains($0.windowID) }
+            return SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: excepted)
+        }
+        let excluded = content.windows.filter { excludedWindowNumbers.contains($0.windowID) }
+        return SCContentFilter(display: display, excludingWindows: excluded)
+    }
+
     private static func excludedApplications(
         from content: SCShareableContent,
         ownPID: pid_t,
