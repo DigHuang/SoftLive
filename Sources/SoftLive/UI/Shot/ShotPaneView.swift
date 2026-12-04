@@ -14,10 +14,16 @@ struct ShotPaneView: View {
         VStack(alignment: .leading, spacing: ControlCenterForm.groupSpacing) {
             ControlCenterForm.group(title: L10n.tr("快速捕获", "Quick Capture")) {
                 let recordingState = shot.recordingState
-                let canStartScreenshot = !recordingState.isActiveSession
-                let recordAction = recordQuickAction(for: recordingState)
+                let scrollState = shot.scrollState
+                let canStartScreenshot = !recordingState.isActiveSession && !scrollState.isActiveSession
+                let recordAction = recordQuickAction(for: recordingState, isBlockedByScroll: scrollState.isActiveSession)
+                let scrollAction = scrollQuickAction(for: scrollState, isBlockedByRecording: recordingState.isActiveSession)
+                let gridColumns = [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8),
+                ]
 
-                HStack(spacing: 8) {
+                LazyVGrid(columns: gridColumns, spacing: 8) {
                     quickActionCard(
                         symbol: "viewfinder",
                         title: L10n.tr("区域 / 窗口截图", "Area / Window"),
@@ -25,6 +31,13 @@ struct ShotPaneView: View {
                     ) {
                         shot.startCapture()
                     }
+
+                    quickActionCard(
+                        symbol: scrollAction.symbol,
+                        title: scrollAction.title,
+                        isEnabled: scrollAction.isEnabled,
+                        action: scrollAction.action
+                    )
 
                     quickActionCard(
                         symbol: recordAction.symbol,
@@ -103,6 +116,13 @@ struct ShotPaneView: View {
                 shortcutRecorderRow(
                     L10n.tr("屏幕录制", "Screen Recording"),
                     name: .shotRecordScreen
+                )
+
+                ControlCenterForm.rowDivider
+
+                shortcutRecorderRow(
+                    L10n.tr("滚动长截图", "Scrolling Capture"),
+                    name: .shotScrollCapture
                 )
 
                 ControlCenterForm.rowDivider
@@ -386,17 +406,34 @@ struct ShotPaneView: View {
     // MARK: - Shot-Specific Controls
 
     private func recordQuickAction(
-        for state: ShotRecordingState
+        for state: ShotRecordingState,
+        isBlockedByScroll: Bool
     ) -> (symbol: String, title: String, isEnabled: Bool, action: () -> Void) {
         switch state {
         case .idle:
-            ("record.circle", L10n.tr("屏幕录制", "Record Screen"), true, { shot.startRecordingPreparation() })
+            ("record.circle", L10n.tr("屏幕录制", "Record Screen"), !isBlockedByScroll, { shot.startRecordingPreparation() })
         case .preparing:
-            ("xmark.circle", L10n.tr("取消准备", "Cancel Prep"), true, { shot.cancelRecordingPreparation() })
+            ("xmark.circle", L10n.tr("取消准备", "Cancel Prep"), !isBlockedByScroll, { shot.cancelRecordingPreparation() })
         case .recording, .paused:
             ("stop.circle", L10n.tr("停止录制", "Stop Recording"), true, { shot.stopRecording() })
         case .finalizing:
             ("record.circle", L10n.tr("正在处理…", "Finalizing…"), false, {})
+        }
+    }
+
+    private func scrollQuickAction(
+        for state: ShotScrollState,
+        isBlockedByRecording: Bool
+    ) -> (symbol: String, title: String, isEnabled: Bool, action: () -> Void) {
+        switch state {
+        case .idle:
+            ("rectangle.expand.vertical", L10n.tr("滚动长截图", "Scrolling Capture"), !isBlockedByRecording, { shot.startScrollCapture() })
+        case .selecting:
+            ("xmark.circle", L10n.tr("取消长截图", "Cancel Scroll"), !isBlockedByRecording, { shot.cancelScrollCapture() })
+        case .capturing:
+            ("checkmark.circle", L10n.tr("完成长截图", "Finish Scroll"), true, { shot.finishScrollCapture() })
+        case .finalizing:
+            ("rectangle.expand.vertical", L10n.tr("正在合成…", "Compositing…"), false, {})
         }
     }
 

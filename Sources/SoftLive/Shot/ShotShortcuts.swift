@@ -15,6 +15,12 @@ extension KeyboardShortcuts.Name {
         initial: .init(.two, modifiers: [.command, .shift])
     )
 
+    /// Start vertical scrolling long-screenshot capture (select scrollable region/element, then scroll to stitch).
+    static let shotScrollCapture = Self(
+        "shotScrollCapture",
+        initial: .init(.seven, modifiers: [.command, .shift])
+    )
+
     /// Re-capture the previous selection bounds without re-opening the overlay.
     static let shotRepeatLast = Self(
         "shotRepeatLast",
@@ -38,9 +44,9 @@ enum ShotShortcutPreset: String, CaseIterable, Sendable {
 
     var summary: String {
         switch self {
-        case .macOSCompatible: "⌘⇧1 · ⌘⇧2 · ⌘⇧6"
-        case .leftHand: "⌥A · ⌥S · ⌥R"
-        case .replaceSystem: "⌘⇧4 · ⌘⇧5 · ⌘⇧6"
+        case .macOSCompatible: "⌘⇧1 · ⌘⇧2 · ⌘⇧7 · ⌘⇧6"
+        case .leftHand: "⌥A · ⌥S · ⌥D · ⌥R"
+        case .replaceSystem: "⌘⇧4 · ⌘⇧5 · ⌘⇧7 · ⌘⇧6"
         }
     }
 
@@ -54,12 +60,14 @@ enum ShotShortcutPreset: String, CaseIterable, Sendable {
             [
                 (.shotCaptureArea, .init(.a, modifiers: [.option])),
                 (.shotRecordScreen, .init(.s, modifiers: [.option])),
+                (.shotScrollCapture, .init(.d, modifiers: [.option])),
                 (.shotRepeatLast, .init(.r, modifiers: [.option])),
             ]
         case .replaceSystem:
             [
                 (.shotCaptureArea, .init(.four, modifiers: [.command, .shift])),
                 (.shotRecordScreen, .init(.five, modifiers: [.command, .shift])),
+                (.shotScrollCapture, KeyboardShortcuts.Name.shotScrollCapture.initialShortcut ?? .init(.seven, modifiers: [.command, .shift])),
                 (.shotRepeatLast, KeyboardShortcuts.Name.shotRepeatLast.initialShortcut ?? .init(.six, modifiers: [.command, .shift])),
             ]
         }
@@ -71,6 +79,7 @@ enum ShotShortcuts {
     static let allNames: [KeyboardShortcuts.Name] = [
         .shotCaptureArea,
         .shotRecordScreen,
+        .shotScrollCapture,
         .shotRepeatLast,
     ]
 

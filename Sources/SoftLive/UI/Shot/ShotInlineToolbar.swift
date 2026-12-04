@@ -338,6 +338,7 @@ struct ShotInlineToolbarView: View {
     let onBeautifyChanged: () -> Void
     let onBeautifyStyleCommitted: () -> Void
     let onToggleWindowShadow: () -> Void
+    let onStartScrollCapture: () -> Void
     let onCopySelectedText: () -> Void
     let onCopyAllText: () -> Void
     let onAction: (ShotImmediateAction) -> Void
@@ -392,6 +393,13 @@ struct ShotInlineToolbarView: View {
             if state.isWindowLocked {
                 windowShadowChip
             }
+
+            actionIcon(
+                id: "scroll",
+                symbol: "rectangle.expand.vertical",
+                help: L10n.tr("滚动长截图", "Scrolling Capture"),
+                action: onStartScrollCapture
+            )
 
             ShotDarkFrostDivider()
 

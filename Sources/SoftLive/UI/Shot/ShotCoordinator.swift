@@ -8,6 +8,7 @@ final class ShotCoordinator {
     private var selectionSession: ShotSelectionOverlaySession?
     private var recordingPrepSession: ShotRecordingPrepSession?
     private var recordingHUDSession: ShotRecordingHUDSession?
+    private var scrollHUDSession: ShotScrollHUDSession?
     private var quickAccessPanel: ShotQuickAccessPanel?
     private var pinnedWindows: [UUID: ShotPinnedWindow] = [:]
     private var syncedPinnedRevisions: [UUID: Int] = [:]
@@ -19,8 +20,8 @@ final class ShotCoordinator {
     init(controller: ShotController) {
         self.controller = controller
 
-        controller.onPresentSelectionOverlay = { [weak self] snapshots in
-            self?.presentSelectionOverlay(snapshots: snapshots)
+        controller.onPresentSelectionOverlay = { [weak self] snapshots, intent in
+            self?.presentSelectionOverlay(snapshots: snapshots, intent: intent)
         }
         controller.onDismissSelectionOverlay = { [weak self] in
             self?.dismissSelectionOverlay()
@@ -36,6 +37,12 @@ final class ShotCoordinator {
         }
         controller.onRecordingHUDWindowNumbers = { [weak self] in
             self?.recordingHUDSession?.windowNumbers() ?? (excluded: [], included: [])
+        }
+        controller.onWillStartScrollCapture = { [weak self] target in
+            self?.presentScrollHUD(target: target)
+        }
+        controller.onScrollHUDWindowNumbers = { [weak self] in
+            self?.scrollHUDSession?.windowNumbers() ?? []
         }
 
         observationTasks.append(Task { [weak self] in
@@ -74,6 +81,13 @@ final class ShotCoordinator {
         })
 
         observationTasks.append(Task { [weak self] in
+            for await pair in Observations({ (controller.scrollState, controller.activeScrollTarget != nil) }) {
+                guard let self else { break }
+                self.syncScrollHUD(state: pair.0, hasTarget: pair.1)
+            }
+        })
+
+        observationTasks.append(Task { [weak self] in
             var lastToastID: UUID?
             for await toast in Observations({ controller.activeToast }) {
                 guard let self else { break }
@@ -94,9 +108,12 @@ final class ShotCoordinator {
         controller.onDismissRecordingPrep = nil
         controller.onWillStartRecording = nil
         controller.onRecordingHUDWindowNumbers = nil
+        controller.onWillStartScrollCapture = nil
+        controller.onScrollHUDWindowNumbers = nil
         dismissSelectionOverlay()
         dismissRecordingPrep()
         tearDownRecordingHUD()
+        tearDownScrollHUD()
         tearDown(quickAccessPanel)
         quickAccessPanel = nil
         for window in pinnedWindows.values {
@@ -111,10 +128,11 @@ final class ShotCoordinator {
         toastWindow = nil
     }
 
-    private func presentSelectionOverlay(snapshots: [ShotDisplaySnapshot]) {
+    private func presentSelectionOverlay(snapshots: [ShotDisplaySnapshot], intent: ShotCaptureIntent) {
         dismissSelectionOverlay()
         selectionSession = ShotSelectionOverlaySession(
             snapshots: snapshots,
+            intent: intent,
             controller: controller
         )
     }
@@ -162,6 +180,29 @@ final class ShotCoordinator {
     private func tearDownRecordingHUD() {
         recordingHUDSession?.tearDown()
         recordingHUDSession = nil
+    }
+
+    private func presentScrollHUD(target: ShotScrollTarget) {
+        tearDownScrollHUD()
+        scrollHUDSession = ShotScrollHUDSession(target: target, controller: controller)
+    }
+
+    private func syncScrollHUD(state: ShotScrollState, hasTarget: Bool) {
+        switch state {
+        case .finalizing:
+            scrollHUDSession?.enterFinalizingState()
+        case .idle, .selecting:
+            if !hasTarget {
+                tearDownScrollHUD()
+            }
+        case .capturing:
+            break
+        }
+    }
+
+    private func tearDownScrollHUD() {
+        scrollHUDSession?.tearDown()
+        scrollHUDSession = nil
     }
 
     private func tearDown(_ window: NSWindow?) {

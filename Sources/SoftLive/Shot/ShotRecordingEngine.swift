@@ -146,14 +146,7 @@ final class ShotRecordingEngine {
     /// Maps an AppKit global screen rectangle (bottom-left origin) into display-local top-left logical points
     /// expected by `SCStreamConfiguration.sourceRect`.
     nonisolated static func displayLocalSourceRect(screenRect: CGRect, displayFrame: CGRect) -> CGRect {
-        let clipped = ShotCoordinateMath.clampedRect(screenRect, within: displayFrame)
-        guard clipped.width > 0, clipped.height > 0 else { return .zero }
-        return CGRect(
-            x: clipped.minX - displayFrame.minX,
-            y: displayFrame.maxY - clipped.maxY,
-            width: clipped.width,
-            height: clipped.height
-        ).integral
+        ShotCoordinateMath.displayLocalSourceRect(screenRect: screenRect, displayFrame: displayFrame)
     }
 
     /// Computes even pixel dimensions bounded by VideoToolbox hardware encoder limits (4096 px H.264, 7680 px HEVC).
@@ -233,7 +226,7 @@ final class ShotRecordingEngine {
                 logicalSize = displayFrame.size
                 sourceRect = nil
             }
-            filter = makeDisplayFilter(
+            filter = ShotCaptureEngine.makeDisplayFilter(
                 display: display,
                 content: content,
                 ownPID: ownPID,
@@ -372,24 +365,6 @@ final class ShotRecordingEngine {
         for type: SCStreamOutputType in [.screen, .audio, .microphone] {
             try? stream.removeStreamOutput(output, type: type)
         }
-    }
-
-    private func makeDisplayFilter(
-        display: SCDisplay,
-        content: SCShareableContent,
-        ownPID: pid_t,
-        excludeSoftLiveWindows: Bool,
-        excludedWindowNumbers: Set<CGWindowID>,
-        includedOwnWindowNumbers: Set<CGWindowID>
-    ) -> SCContentFilter {
-        let effectiveIncluded = includedOwnWindowNumbers.subtracting(excludedWindowNumbers)
-        if excludeSoftLiveWindows {
-            let ownApps = content.applications.filter { $0.processID == ownPID }
-            let excepted = content.windows.filter { effectiveIncluded.contains($0.windowID) }
-            return SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: excepted)
-        }
-        let excluded = content.windows.filter { excludedWindowNumbers.contains($0.windowID) }
-        return SCContentFilter(display: display, excludingWindows: excluded)
     }
 
     private func defaultMicrophoneChannelCount() -> Int {

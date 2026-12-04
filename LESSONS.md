@@ -58,6 +58,10 @@ SoftLive 的代码由 agent 编写和验证。每当有改动需要返工、结�
 - 2026-12-02 审查 `Shot` 录屏与导出时发现：① [`ShotRecordingEngine`](Sources/SoftLive/Shot/ShotRecordingEngine.swift) 在磁盘空间不足或编码器异常导致 `writer.status == .failed` 后若继续执行 `finish(at:)` 的 `markAsFinished()` / `finishWriting`，会直接触发不可捕获的 ObjC 异常崩溃；必须在写入失败时立即置停、清理半成品并单次上报错误，同时在尾帧追加前后双重守卫 `writer.status == .writing`。② [`ShotMediaExporter`](Sources/SoftLive/Shot/ShotMediaExporter.swift) 此前先将整段 GIF 帧解码进 `[CGImage]` 数组造成 O(N) RGBA 内存峰值，改为在 `autoreleasepool` 中逐帧解码并流式写入 `CGImageDestination`；实测 macOS 26 ImageIO 在设置 `kCGImagePropertyGIFHasGlobalColorMap: false` 时仍会把第 0 帧色表写入文件头 GCT（导致 `CGImageSourceCopyProperties` 恒报 `HasGlobalColorMap = 1`），但会在第 `1..N` 帧 Image Descriptor 置位 Local Color Table（`0x80`），[`ShotTests`](Tests/SoftLiveTests/ShotTests.swift) 改为按 GIF89a 块结构直接校验逐帧 LCT。
 - 出现 1 次。
 
+**纵向图像拼接在 Retina 帧上做粗/细搜索与吸顶栏判定时，不能使用无低通滤波的跳行粗搜、偶数步长细采样或未截断的全局均值 MAD。**
+- 2026-12-04 实现 [`ShotScrollStitcher`](Sources/SoftLive/Shot/ShotScrollStitcher.swift) 时，像素级单元测试接连暴露三类隐蔽失配：① 未做纵向盒滤波直接按步长 `4` 粗搜会把 `4 px` 细文字笔画漏掉在采样缝隙里；② 细搜使用偶数行步长（`rowStep = 2`）在 2× Retina 偶像素对齐元素上会让奇数位移 `dy = 2k + 1` 与 `dy - 1` 误差同为 `0.0`，导致稳定少偏 1 像素；③ 宽输入框型吸底栏整行只有 2 条水平跳边（行均能量 `< 4.0`），而 macOS 26 半透明毛玻璃吸顶栏随底层内容微变会使未截断均值 MAD 从 `0` 飙到 `35+` 直接误判过快。改为 4× 纵向盒滤波金字塔粗搜、强制奇数步长细搜与 `±1 px` 邻域 RGB 校验、`rowMaxJump` + 边界对比度吸顶/吸底判定，以及逐行截断鲁棒误差 + 纹理内点率校验与接缝向下跳过毛玻璃栏后全部通过。
+- 出现 1 次。
+
 ## 边界与方案
 
 **提议方案之前，先判断它是否在绕过保护：看被绕开的是什么，而不是手段像不像破解。**

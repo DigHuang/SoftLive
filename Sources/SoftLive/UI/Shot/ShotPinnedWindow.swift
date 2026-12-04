@@ -180,11 +180,25 @@ final class ShotPinnedWindow: NSPanel {
     }
 
     private static func fittedBaseSize(for rawSize: CGSize, in visibleFrame: NSRect) -> NSSize {
+        let safeW = max(rawSize.width, 1)
+        let safeH = max(rawSize.height, 1)
         let fitScale = min(
             1.0,
-            min((visibleFrame.width * 0.55) / max(rawSize.width, 1), (visibleFrame.height * 0.55) / max(rawSize.height, 1))
+            min((visibleFrame.width * 0.55) / safeW, (visibleFrame.height * 0.55) / safeH)
         )
-        return NSSize(width: max(80, round(rawSize.width * fitScale)), height: max(60, round(rawSize.height * fitScale)))
+        let scaledW = safeW * fitScale
+        let scaledH = safeH * fitScale
+        if scaledW >= 80 && scaledH >= 60 {
+            return NSSize(width: round(scaledW), height: round(scaledH))
+        }
+        // Preserve aspect ratio when boosting tall or wide long screenshots to remain legible.
+        let neededBoost = max(80 / max(scaledW, 1), 60 / max(scaledH, 1))
+        let maxBoost = min((visibleFrame.width * 0.85) / max(scaledW, 1), (visibleFrame.height * 0.85) / max(scaledH, 1))
+        let boost = max(1.0, min(neededBoost, maxBoost))
+        return NSSize(
+            width: max(80, round(scaledW * boost)),
+            height: max(60, round(scaledH * boost))
+        )
     }
 }
 

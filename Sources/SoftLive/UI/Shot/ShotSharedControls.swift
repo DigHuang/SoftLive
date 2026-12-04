@@ -387,7 +387,7 @@ struct ShotSymbolIcon: View {
         case "doc.on.doc": 0.84
         case "pin", "stop.fill": 0.88
         case "sparkles": 0.92
-        case "square.and.arrow.down", "scissors", "mic", "mic.slash", "arrow.left.arrow.right": 0.94
+        case "square.and.arrow.down", "scissors", "mic", "mic.slash", "arrow.left.arrow.right", "rectangle.expand.vertical": 0.94
         case "sun.max", "crop", "arrow.counterclockwise", "gearshape", "speaker.wave.2", "speaker.slash", "record.circle": 0.95
         default: 1.0
         }

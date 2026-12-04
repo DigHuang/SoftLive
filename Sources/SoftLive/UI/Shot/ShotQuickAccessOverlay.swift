@@ -524,10 +524,25 @@ private final class ShotDraggableThumbnailView: ShotDraggablePreviewBaseView {
                 alpha: 0.85
             )
         }
-        guard let image else { return }
-        let target = ShotCoordinateMath.aspectFitRect(size: image.size, in: bounds.insetBy(dx: 6, dy: 6))
+        guard let image, image.size.width > 0, image.size.height > 0 else { return }
         NSGraphicsContext.current?.imageInterpolation = .high
-        image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1.0)
+        let aspectRatio = image.size.height / image.size.width
+        if aspectRatio > 2.0, bounds.width > 12, bounds.height > 12 {
+            // Long scrolling screenshots render as a crisp top-aligned aspect-fill preview rather than a thin vertical line.
+            let target = bounds
+            let scale = target.width / image.size.width
+            let visibleSrcHeight = min(image.size.height, target.height / scale)
+            let srcRect = NSRect(
+                x: 0,
+                y: max(0, image.size.height - visibleSrcHeight),
+                width: image.size.width,
+                height: visibleSrcHeight
+            )
+            image.draw(in: target, from: srcRect, operation: .sourceOver, fraction: 1.0)
+        } else {
+            let target = ShotCoordinateMath.aspectFitRect(size: image.size, in: bounds.insetBy(dx: 6, dy: 6))
+            image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1.0)
+        }
     }
 }
 

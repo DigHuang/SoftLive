@@ -99,6 +99,19 @@ nonisolated enum ShotCoordinateMath {
         return CGRect(x: x1, y: y1, width: max(0, x2 - x1), height: max(0, y2 - y1))
     }
 
+    /// Maps an AppKit global screen rectangle (bottom-left origin) into display-local top-left logical points
+    /// expected by `SCStreamConfiguration.sourceRect`.
+    static func displayLocalSourceRect(screenRect: CGRect, displayFrame: CGRect) -> CGRect {
+        let clipped = clampedRect(screenRect, within: displayFrame)
+        guard clipped.width > 0, clipped.height > 0 else { return .zero }
+        return CGRect(
+            x: clipped.minX - displayFrame.minX,
+            y: displayFrame.maxY - clipped.maxY,
+            width: clipped.width,
+            height: clipped.height
+        ).integral
+    }
+
     /// Maps an AppKit global screen rect (bottom-left origin) on `displayFrame`
     /// into top-left `CGImage` pixel coordinates (`0..<imageSize.width`, `0..<imageSize.height`).
     static func screenRectToImagePixelRect(
