@@ -313,6 +313,7 @@ final class ShotInlineToolbarState {
     var beautify: ShotBeautifyConfig
     var isWindowLocked = false
     var includeWindowShadow: Bool
+    var canStartScrollCapture = true
     let liveText: ShotLiveTextState
 
     init(
@@ -397,27 +398,22 @@ struct ShotInlineToolbarView: View {
             actionIcon(
                 id: "scroll",
                 symbol: "rectangle.expand.vertical",
-                help: L10n.tr("滚动长截图", "Scrolling Capture"),
+                help: state.canStartScrollCapture
+                    ? L10n.tr("滚动长截图", "Scrolling Capture")
+                    : L10n.tr("选区过小（需至少 24×24 pt）", "Selection too small (min 24×24 pt)"),
+                isEnabled: state.canStartScrollCapture,
                 action: onStartScrollCapture
             )
 
             ShotDarkFrostDivider()
 
-            actionIcon(id: "pin", symbol: "pin", help: L10n.tr("贴图置顶 (⌘P)", "Pin to Desktop (⌘P)")) {
-                onAction(.pin)
-            }
-            actionIcon(id: "save", symbol: "square.and.arrow.down", help: L10n.tr("保存 (⌘S)", "Save (⌘S)")) {
-                onAction(.save)
-            }
-            actionIcon(id: "copy", symbol: "doc.on.doc", help: L10n.tr("复制 (⌘C)", "Copy (⌘C)")) {
-                onAction(.copy)
-            }
-
-            ShotDarkFrostDivider()
-
-            confirmButton
-
-            actionIcon(id: "cancel", symbol: "xmark", help: L10n.tr("取消 (Esc)", "Cancel (Esc)"), action: onCancel)
+            ShotDarkFrostDeliveryActions(
+                hoveredID: $hoveredID,
+                diameter: 26,
+                idleOpacity: 0.86,
+                onAction: onAction,
+                onCancel: onCancel
+            )
         }
         .padding(4)
         .frame(height: 34)
@@ -533,18 +529,6 @@ struct ShotInlineToolbarView: View {
                 ? L10n.tr("美化套壳已开启，阴影由美化面板控制", "Shadow is controlled by Beautify while enabled")
                 : L10n.tr("切换窗口原生阴影", "Toggle Native Window Shadow")
         )
-    }
-
-    private var confirmButton: some View {
-        ShotSymbolIcon("checkmark", baseSize: 12.5, weight: .bold)
-            .foregroundStyle(Color.white)
-            .frame(width: 34, height: 26)
-            .background(SoftLiveTheme.accent, in: Capsule())
-            .contentShape(Capsule())
-            .onTapGesture {
-                onAction(.followPreference)
-            }
-            .help(L10n.tr("确认到悬浮卡片 (Return)", "Confirm to Quick Access (Return)"))
     }
 
     private func toolButton(_ tool: ShotAnnotationTool) -> some View {

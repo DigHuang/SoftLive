@@ -121,6 +121,85 @@ struct ShotDarkFrostIconButton: View {
     }
 }
 
+/// Shared delivery cluster (`Pin`, `Save`, `Copy` | `Confirm`, `Cancel`) used by both the inline screenshot
+/// toolbar and the live scrolling-capture control bar.
+struct ShotDarkFrostDeliveryActions: View {
+    @Binding var hoveredID: String?
+    var diameter: CGFloat = 26
+    var idleOpacity: Double = 0.86
+    var dividerPadding: CGFloat = 3
+    var confirmDimsOnHover: Bool = false
+    let onAction: (ShotImmediateAction) -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ShotDarkFrostIconButton(
+                id: "pin",
+                hoveredID: $hoveredID,
+                symbol: "pin",
+                diameter: diameter,
+                idleOpacity: idleOpacity,
+                help: L10n.tr("贴图置顶 (⌘P)", "Pin to Desktop (⌘P)")
+            ) {
+                onAction(.pin)
+            }
+
+            ShotDarkFrostIconButton(
+                id: "save",
+                hoveredID: $hoveredID,
+                symbol: "square.and.arrow.down",
+                diameter: diameter,
+                idleOpacity: idleOpacity,
+                help: L10n.tr("保存 (⌘S)", "Save (⌘S)")
+            ) {
+                onAction(.save)
+            }
+
+            ShotDarkFrostIconButton(
+                id: "copy",
+                hoveredID: $hoveredID,
+                symbol: "doc.on.doc",
+                diameter: diameter,
+                idleOpacity: idleOpacity,
+                help: L10n.tr("复制 (⌘C)", "Copy (⌘C)")
+            ) {
+                onAction(.copy)
+            }
+        }
+
+        ShotDarkFrostDivider(horizontalPadding: dividerPadding)
+
+        HStack(spacing: 2) {
+            confirmButton
+
+            ShotDarkFrostIconButton(
+                id: "cancel",
+                hoveredID: $hoveredID,
+                symbol: "xmark",
+                diameter: diameter,
+                idleOpacity: idleOpacity,
+                help: L10n.tr("取消 (Esc)", "Cancel (Esc)"),
+                action: onCancel
+            )
+        }
+    }
+
+    private var confirmButton: some View {
+        let hovered = confirmDimsOnHover && hoveredID == "confirm"
+        return ShotSymbolIcon("checkmark", baseSize: 12.5, weight: .bold)
+            .foregroundStyle(Color.white)
+            .frame(width: 34, height: diameter)
+            .background(SoftLiveTheme.accent.opacity(hovered ? 0.86 : 1.0), in: Capsule())
+            .contentShape(Capsule())
+            .shotTrackHover("confirm", in: $hoveredID, isEnabled: confirmDimsOnHover)
+            .onTapGesture {
+                onAction(.followPreference)
+            }
+            .help(L10n.tr("确认到悬浮卡片 (Return)", "Confirm to Quick Access (Return)"))
+    }
+}
+
 /// Shared resizable `.fullSizeContentView` window base enforcing minimum size across `NSHostingView`
 /// layout passes and unloading its SwiftUI subtree immediately on close.
 class ShotStudioWindow: NSWindow, NSWindowDelegate {

@@ -332,10 +332,8 @@ private final class ShotRecordingControlBarPanel: NSPanel {
         controller: ShotController
     ) {
         let rootView = ShotRecordingControlBarObservedView(controller: controller)
-        let host = FirstMouseHostingView(rootView: rootView, sizingOptions: [.intrinsicContentSize])
-        host.layoutSubtreeIfNeeded()
-        let fitting = host.fittingSize
-        host.sizingOptions = []
+        let host = FirstMouseHostingView(rootView: rootView)
+        let fitting = host.measureFittingSize()
 
         let size = NSSize(
             width: max(248, ceil(fitting.width) + 4),
@@ -359,29 +357,16 @@ private final class ShotRecordingControlBarPanel: NSPanel {
         host.autoresizingMask = [.width, .height]
         contentView = host
 
-        positionBar(size: size, target: target, visibleFrame: screenVisibleFrame)
-    }
-
-    private func positionBar(size: NSSize, target: ShotRecordingTarget, visibleFrame: NSRect) {
-        let pillHeight = size.height - Self.shadowInset * 2
-        let margin: CGFloat = 14
-        let rect = target.screenRect
-
-        let desiredX = rect.midX - size.width / 2
-        let clampedX = min(max(visibleFrame.minX + 8, desiredX), visibleFrame.maxX - size.width - 8)
-
-        let desiredY: CGFloat
-        if case .display = target {
-            desiredY = visibleFrame.minY + 18 - Self.shadowInset
-        } else if rect.minY - margin - pillHeight >= visibleFrame.minY + 8 {
-            desiredY = rect.minY - margin - pillHeight - Self.shadowInset
-        } else if rect.maxY + margin + pillHeight <= visibleFrame.maxY - 8 {
-            desiredY = rect.maxY + margin - Self.shadowInset
-        } else {
-            desiredY = visibleFrame.minY + 18 - Self.shadowInset
-        }
-        let clampedY = min(max(visibleFrame.minY - Self.shadowInset + 4, desiredY), visibleFrame.maxY - size.height + Self.shadowInset - 4)
-        setFrameOrigin(NSPoint(x: round(clampedX), y: round(clampedY)))
+        let isFullDisplay: Bool = if case .display = target { true } else { false }
+        let origin = ShotFloatingControlBarLayout.origin(
+            size: size,
+            targetRect: target.screenRect,
+            visibleFrame: screenVisibleFrame,
+            forceBottomDock: isFullDisplay,
+            shadowInset: Self.shadowInset,
+            margin: 14
+        )
+        setFrameOrigin(origin)
     }
 }
 

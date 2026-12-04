@@ -22,10 +22,6 @@ nonisolated enum ShotScrollState: Equatable, Sendable {
         case .idle, .selecting: false
         }
     }
-
-    var isCapturing: Bool {
-        self == .capturing
-    }
 }
 
 /// Real-time guidance shown on the scrolling-capture HUD border and control bar.
@@ -67,11 +63,10 @@ nonisolated struct ShotScrollTarget: Equatable, Sendable {
 }
 
 /// Periodic snapshot delivered from `ShotScrollEngine` to the scrolling-capture HUD.
-nonisolated struct ShotScrollProgress: @unchecked Sendable {
+nonisolated struct ShotScrollProgress: Sendable {
     let pixelWidth: Int
     let pixelHeight: Int
     let scaleFactor: CGFloat
-    let frameCount: Int
     let feedback: ShotScrollFeedback
     let isAutoScrolling: Bool
     let previewImage: CGImage?
@@ -85,7 +80,13 @@ nonisolated struct ShotScrollProgress: @unchecked Sendable {
     }
 }
 
-nonisolated struct ShotScrollOutput: @unchecked Sendable {
+/// Low-frequency preview snapshot so the side preview panel redraws only when image or displayed scale changes.
+nonisolated struct ShotScrollPreviewSnapshot: Sendable {
+    let image: CGImage?
+    let heightRatioTenths: Int
+}
+
+nonisolated struct ShotScrollOutput: Sendable {
     let image: CGImage
     let scaleFactor: CGFloat
 }

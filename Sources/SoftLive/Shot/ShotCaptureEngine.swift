@@ -1,5 +1,7 @@
 import AppKit
 import CoreGraphics
+import CoreMedia
+import CoreVideo
 import Foundation
 @preconcurrency import ScreenCaptureKit
 
@@ -203,12 +205,7 @@ enum ShotCaptureEngine {
         primaryHeight: CGFloat,
         excludedApps: [SCRunningApplication]
     ) async throws -> (image: CGImage, frame: CGRect, scaleFactor: CGFloat) {
-        let matchedScreen = screens.first { ShotCoordinateMath.screenDisplayID(for: $0) == display.displayID }
-        let displayFrame = matchedScreen?.frame ?? ShotCoordinateMath.quartzToAppKit(
-            rect: display.frame,
-            primaryScreenHeight: primaryHeight
-        )
-        let scaleFactor = matchedScreen?.backingScaleFactor ?? 2.0
+        let geometry = resolveDisplayGeometry(for: display, screens: screens, primaryHeight: primaryHeight)
 
         let filter = SCContentFilter(
             display: display,
@@ -216,12 +213,12 @@ enum ShotCaptureEngine {
             exceptingWindows: []
         )
         let config = makeBaseConfiguration(
-            width: Int((displayFrame.width * scaleFactor).rounded()),
-            height: Int((displayFrame.height * scaleFactor).rounded())
+            width: Int((geometry.frame.width * geometry.scaleFactor).rounded()),
+            height: Int((geometry.frame.height * geometry.scaleFactor).rounded())
         )
 
         let image = try await captureSDRImage(filter: filter, configuration: config)
-        return (image, displayFrame, scaleFactor)
+        return (image, geometry.frame, geometry.scaleFactor)
     }
 
     private static func captureWindowImage(
@@ -248,6 +245,70 @@ enum ShotCaptureEngine {
         return image
     }
 
+    /// Resolves the AppKit global frame and backing scale factor for an `SCDisplay`.
+    static func resolveDisplayGeometry(
+        for display: SCDisplay,
+        screens: [NSScreen],
+        primaryHeight: CGFloat
+    ) -> (frame: CGRect, scaleFactor: CGFloat) {
+        let matchedScreen = screens.first { ShotCoordinateMath.screenDisplayID(for: $0) == display.displayID }
+        let displayFrame = matchedScreen?.frame ?? ShotCoordinateMath.quartzToAppKit(
+            rect: display.frame,
+            primaryScreenHeight: primaryHeight
+        )
+        return (displayFrame, matchedScreen?.backingScaleFactor ?? 2.0)
+    }
+
+    /// Creates a shared SDR/32BGRA/sRGB `SCStreamConfiguration` for live screen recording and scrolling capture.
+    static func makeStreamConfiguration(
+        width: Int,
+        height: Int,
+        fps: Int,
+        sourceRect: CGRect?,
+        showsCursor: Bool,
+        queueDepth: Int
+    ) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        config.width = width
+        config.height = height
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.colorSpaceName = CGColorSpace.sRGB
+        config.captureDynamicRange = .SDR
+        config.captureResolution = .best
+        config.showsCursor = showsCursor
+        config.scalesToFit = true
+        config.preservesAspectRatio = true
+        config.queueDepth = queueDepth
+        if let sourceRect { config.sourceRect = sourceRect }
+        return config
+    }
+
+    /// Extracts the `CVPixelBuffer` from a `.complete` `SCStream` screen sample buffer, or `nil` for idle/incomplete frames.
+    nonisolated static func completeScreenPixelBuffer(from sampleBuffer: CMSampleBuffer) -> CVPixelBuffer? {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
+            as? [[SCStreamFrameInfo: Any]],
+              let statusRaw = attachments.first?[.status] as? Int,
+              let status = SCFrameStatus(rawValue: statusRaw),
+              status == .complete
+        else { return nil }
+        return CMSampleBufferGetImageBuffer(sampleBuffer)
+    }
+
+    /// Stops an active `SCStream` and detaches the specified output types off the main actor.
+    @concurrent
+    nonisolated static func stopAndDetach(
+        stream: SCStream,
+        output: (any SCStreamOutput & Sendable)?,
+        outputTypes: [SCStreamOutputType]
+    ) async {
+        try? await stream.stopCapture()
+        guard let output else { return }
+        for type in outputTypes {
+            try? stream.removeStreamOutput(output, type: type)
+        }
+    }
+
     /// Builds a display `SCContentFilter` excluding SoftLive's own windows or specific HUD window IDs,
     /// while optionally keeping explicitly included own overlay windows (e.g. click ripples or keystroke HUD).
     static func makeDisplayFilter(
@@ -261,7 +322,9 @@ enum ShotCaptureEngine {
         let effectiveIncluded = includedOwnWindowNumbers.subtracting(excludedWindowNumbers)
         if excludeSoftLiveWindows {
             let ownApps = content.applications.filter { $0.processID == ownPID }
-            let excepted = content.windows.filter { effectiveIncluded.contains($0.windowID) }
+            let excepted = effectiveIncluded.isEmpty
+                ? []
+                : content.windows.filter { effectiveIncluded.contains($0.windowID) }
             return SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: excepted)
         }
         let excluded = content.windows.filter { excludedWindowNumbers.contains($0.windowID) }

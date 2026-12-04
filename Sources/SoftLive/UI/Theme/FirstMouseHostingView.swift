@@ -42,6 +42,17 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content>, FirstM
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// Measures SwiftUI intrinsic `fittingSize` on macOS 26 (where `sizingOptions = []` reports `.zero`),
+    /// then clears `sizingOptions` back to `[]` so the host never resizes its owning `NSPanel`.
+    func measureFittingSize() -> CGSize {
+        sizingOptions = [.intrinsicContentSize]
+        invalidateIntrinsicContentSize()
+        layoutSubtreeIfNeeded()
+        let size = fittingSize
+        sizingOptions = []
+        return size
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
