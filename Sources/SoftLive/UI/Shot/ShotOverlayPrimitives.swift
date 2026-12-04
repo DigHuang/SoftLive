@@ -39,17 +39,12 @@ extension NSPanel {
 }
 
 extension NSView {
-    /// Updates hovered window under `localPoint`, focuses key window when inactive, and returns the hit window.
-    func updateShotHoverWindow(
-        at localPoint: CGPoint,
-        in snapshot: ShotDisplaySnapshot
-    ) -> ShotWindowCandidate? {
-        let global = snapshot.localToScreen(localPoint)
+    /// Ensures the full-screen overlay window becomes key and first responder while hovering across displays.
+    func focusShotOverlayIfNeeded() {
         if window?.isKeyWindow == false {
             window?.makeKey()
             window?.makeFirstResponder(self)
         }
-        return ShotCoordinateMath.hitTestWindow(at: global, windows: snapshot.windows)
     }
 
     /// Replaces any prior tracking area with a full-bounds active mouse/cursor tracking region.
@@ -68,12 +63,402 @@ extension NSView {
 }
 
 extension ShotDisplaySnapshot {
-    /// Computes the initial display-local pointer position and hovered window when the overlay opens.
-    func initialCursorHoverState() -> (localPoint: CGPoint, hoveredWindow: ShotWindowCandidate?)? {
+    /// Computes the initial display-local pointer position when the overlay opens on this display.
+    func initialCursorLocalPoint() -> CGPoint? {
         let mouse = NSEvent.mouseLocation
         guard frame.contains(mouse) else { return nil }
-        let local = CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY)
-        return (local, ShotCoordinateMath.hitTestWindow(at: mouse, windows: windows))
+        return CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY)
+    }
+}
+
+/// Animated display-local presentation state for the active hover highlight.
+struct ShotHoverHighlightPresentation: Equatable {
+    /// Smoothly interpolated rect in display-local coordinates for the scrim cutout, border, and pill anchor.
+    let animatedRect: CGRect
+    /// Exact target rect in display-local coordinates for stable dimension readout.
+    let targetRect: CGRect
+    /// Smoothly interpolated corner radius (`0 pt` local element <-> `windowCornerRadius` full window).
+    let cornerRadius: CGFloat
+    let target: ShotHoverTarget
+}
+
+/// Shared hover-state controller coordinating asynchronous local UI element probing,
+/// latest-wins cursor coalescing, scroll-wheel hierarchy expansion/contraction, and display-synced transitions.
+final class ShotHoverHierarchyController {
+    private static let minimumProbeMoveDistance: CGFloat = 3
+    private static let webAccessibilityRetryDelays: [Duration] = [
+        .milliseconds(50),
+        .milliseconds(100),
+        .milliseconds(180),
+    ]
+
+    /// Weak proxy breaking any retain cycle between `CADisplayLink` and `ShotHoverHierarchyController`.
+    private final class DisplayLinkProxy: NSObject {
+        weak var owner: ShotHoverHierarchyController?
+
+        init(owner: ShotHoverHierarchyController) {
+            self.owner = owner
+        }
+
+        @objc func tick(_ link: CADisplayLink) {
+            guard let owner else {
+                link.invalidate()
+                return
+            }
+            owner.handleDisplayLinkTick(link)
+        }
+    }
+
+    private let snapshot: ShotDisplaySnapshot
+    private let detector: ShotElementDetector
+    private weak var hostView: NSView?
+
+    private var hierarchy: ShotHoverHierarchy?
+    var onUpdate: (() -> Void)?
+
+    var activeTarget: ShotHoverTarget? { hierarchy?.activeTarget }
+
+    var presentation: ShotHoverHighlightPresentation? {
+        guard let target = hierarchy?.activeTarget,
+              let animatedRect = rectAnimator.currentRect,
+              let targetRect = rectAnimator.targetRect,
+              animatedRect.width >= 2,
+              animatedRect.height >= 2
+        else { return nil }
+        return ShotHoverHighlightPresentation(
+            animatedRect: animatedRect,
+            targetRect: targetRect,
+            cornerRadius: rectAnimator.currentCornerRadius,
+            target: target
+        )
+    }
+
+    private var scrollFilter = ShotHoverScrollFilter()
+    private var rectAnimator = ShotHoverRectAnimator()
+    private var displayLink: CADisplayLink?
+    private var lastDisplayLinkTimestamp: CFTimeInterval?
+    private var latestCursorLocalPoint: CGPoint?
+    private var pendingCursorLocalPoint: CGPoint?
+    private var lastProbedLocalPoint: CGPoint?
+    private var lastProbedWindowID: CGWindowID?
+    private var webRetryStageByWindow: [CGWindowID: Int] = [:]
+    private var probeTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var probeGeneration: UInt64 = 0
+    private var isSuspended = false
+
+    init(snapshot: ShotDisplaySnapshot, detector: ShotElementDetector) {
+        self.snapshot = snapshot
+        self.detector = detector
+    }
+
+    isolated deinit {
+        tearDown()
+    }
+
+    func attach(to view: NSView) {
+        hostView = view
+    }
+
+    func startInitialHoverIfCursorInside() -> CGPoint? {
+        guard let local = snapshot.initialCursorLocalPoint() else { return nil }
+        handleMouseMoved(to: local)
+        return local
+    }
+
+    func handleMouseMoved(to localPoint: CGPoint) {
+        isSuspended = false
+        latestCursorLocalPoint = localPoint
+
+        if hierarchy != nil, scrollFilter.shouldHoldScrollLock(at: localPoint) {
+            return
+        }
+
+        let screenPoint = snapshot.localToScreen(localPoint)
+        guard let window = ShotCoordinateMath.hitTestWindow(at: screenPoint, windows: snapshot.windows) else {
+            cancelProbes()
+            lastProbedLocalPoint = nil
+            lastProbedWindowID = nil
+            setHierarchy(nil)
+            return
+        }
+
+        // Only apply immediate window-only fallback when nothing is highlighted yet or AX is unavailable;
+        // when crossing between windows with AX active, let the fast async probe glide directly to the new element.
+        if !detector.isAccessibilityEnabled || hierarchy == nil {
+            if hierarchy?.activeTarget?.ownerWindow.windowID != window.windowID {
+                setHierarchy(.windowOnly(window))
+            }
+        }
+
+        guard detector.isAccessibilityEnabled else {
+            return
+        }
+
+        if lastProbedWindowID == window.windowID,
+           let lastPoint = lastProbedLocalPoint,
+           hypot(localPoint.x - lastPoint.x, localPoint.y - lastPoint.y) < Self.minimumProbeMoveDistance
+        {
+            return
+        }
+
+        if probeTask != nil {
+            pendingCursorLocalPoint = localPoint
+            return
+        }
+
+        launchProbe(at: localPoint, window: window)
+    }
+
+    func handleMouseExited() {
+        cancelProbes()
+        scrollFilter.reset()
+        latestCursorLocalPoint = nil
+        lastProbedLocalPoint = nil
+        lastProbedWindowID = nil
+        setHierarchy(nil)
+    }
+
+    @discardableResult
+    func handleScrollWheel(with event: NSEvent, at localPoint: CGPoint?) -> Bool {
+        let step = scrollFilter.consumeScroll(
+            scrollingDeltaY: event.scrollingDeltaY,
+            hasPreciseScrollingDeltas: event.hasPreciseScrollingDeltas,
+            isDirectionInvertedFromDevice: event.isDirectionInvertedFromDevice,
+            isMomentum: !event.momentumPhase.isEmpty,
+            isGestureEnded: event.phase == .ended || event.phase == .cancelled
+        )
+        guard step != 0, let current = hierarchy, current.levelCount > 1 else {
+            return false
+        }
+
+        cancelProbes()
+        lastProbedLocalPoint = nil
+        scrollFilter.lockAnchor(at: localPoint ?? latestCursorLocalPoint)
+
+        let next = current.stepping(by: step)
+        if next != current {
+            setHierarchy(next)
+        }
+        return true
+    }
+
+    /// Freezes the currently displayed hierarchy while distinguishing a click from a drag so
+    /// an in-flight async probe cannot swap the target between `mouseDown` and `mouseUp`.
+    func freezeForClickOrDrag(at localPoint: CGPoint) {
+        isSuspended = true
+        cancelProbes()
+        stopDisplayLink()
+
+        let screenPoint = snapshot.localToScreen(localPoint)
+        let windowAtCursor = ShotCoordinateMath.hitTestWindow(at: screenPoint, windows: snapshot.windows)
+        if let windowAtCursor,
+           hierarchy?.activeTarget?.ownerWindow.windowID != windowAtCursor.windowID
+        {
+            hierarchy = .windowOnly(windowAtCursor)
+        } else if windowAtCursor == nil {
+            hierarchy = nil
+        }
+    }
+
+    /// Cancels in-flight probes and clears hover state when leaving the `.hovering` phase.
+    func suspend() {
+        isSuspended = true
+        clearHoverTracking(resetHierarchy: true)
+    }
+
+    /// Resumes probing immediately upon returning to `.hovering` (e.g. after right-click reset).
+    func resume(at localPoint: CGPoint?) {
+        isSuspended = false
+        clearHoverTracking(resetHierarchy: false)
+        if let localPoint {
+            handleMouseMoved(to: localPoint)
+        }
+    }
+
+    func tearDown() {
+        isSuspended = true
+        clearHoverTracking(resetHierarchy: true)
+        webRetryStageByWindow.removeAll()
+        onUpdate = nil
+        hostView = nil
+    }
+
+    private func clearHoverTracking(resetHierarchy: Bool) {
+        cancelProbes()
+        stopDisplayLink()
+        scrollFilter.reset()
+        rectAnimator.reset()
+        lastProbedLocalPoint = nil
+        lastProbedWindowID = nil
+        if resetHierarchy {
+            hierarchy = nil
+        }
+    }
+
+    private func setHierarchy(_ next: ShotHoverHierarchy?) {
+        guard hierarchy != next else { return }
+        hierarchy = next
+
+        guard let target = next?.activeTarget else {
+            stopDisplayLink()
+            rectAnimator.reset()
+            onUpdate?()
+            return
+        }
+
+        let displayBounds = CGRect(origin: .zero, size: snapshot.frame.size)
+        let clamped = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(target.frame), within: displayBounds)
+        guard clamped.width >= 2, clamped.height >= 2 else {
+            stopDisplayLink()
+            rectAnimator.reset()
+            onUpdate?()
+            return
+        }
+
+        let targetRadius: CGFloat = target.isWindow ? ShotOverlayDrawing.windowCornerRadius : 0
+        rectAnimator.setTarget(rect: clamped, cornerRadius: targetRadius)
+
+        if rectAnimator.isAnimating, hostView != nil {
+            startDisplayLinkIfNeeded()
+        } else {
+            stopDisplayLink()
+        }
+        onUpdate?()
+    }
+
+    private func startDisplayLinkIfNeeded() {
+        guard displayLink == nil, let hostView else { return }
+        let proxy = DisplayLinkProxy(owner: self)
+        let link = hostView.displayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        lastDisplayLinkTimestamp = nil
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastDisplayLinkTimestamp = nil
+    }
+
+    private func handleDisplayLinkTick(_ link: CADisplayLink) {
+        let now = link.timestamp
+        let dt: TimeInterval
+        if let last = lastDisplayLinkTimestamp {
+            dt = now - last
+        } else {
+            let frameDuration = link.targetTimestamp - link.timestamp
+            dt = frameDuration > 0 ? frameDuration : (1.0 / 60.0)
+        }
+        lastDisplayLinkTimestamp = now
+
+        let keepGoing = rectAnimator.step(dt: dt)
+        if !keepGoing {
+            stopDisplayLink()
+        }
+        onUpdate?()
+    }
+
+    private func cancelProbes() {
+        probeGeneration &+= 1
+        probeTask?.cancel()
+        probeTask = nil
+        retryTask?.cancel()
+        retryTask = nil
+        pendingCursorLocalPoint = nil
+    }
+
+    private func launchProbe(at localPoint: CGPoint, window: ShotWindowCandidate) {
+        retryTask?.cancel()
+        retryTask = nil
+
+        let generation = probeGeneration
+        lastProbedLocalPoint = localPoint
+        lastProbedWindowID = window.windowID
+
+        let screenPoint = snapshot.localToScreen(localPoint)
+        let displayFrame = snapshot.frame
+        let primaryHeight = snapshot.primaryScreenHeight
+
+        probeTask = Task { [weak self] in
+            guard let self else { return }
+            let result = await self.detector.probe(
+                screenPoint: screenPoint,
+                window: window,
+                displayFrame: displayFrame,
+                primaryScreenHeight: primaryHeight
+            )
+            guard !Task.isCancelled,
+                  !self.isSuspended,
+                  self.probeGeneration == generation
+            else { return }
+
+            self.probeTask = nil
+
+            if result.hierarchy.levelCount > 1 {
+                self.webRetryStageByWindow.removeValue(forKey: window.windowID)
+            } else if result.didActivateWebAccessibility {
+                self.webRetryStageByWindow[window.windowID] = 0
+            }
+
+            if self.scrollFilter.scrollAnchorPoint == nil {
+                self.setHierarchy(result.hierarchy)
+            }
+
+            if let pending = self.pendingCursorLocalPoint {
+                self.pendingCursorLocalPoint = nil
+                self.handleMouseMoved(to: pending)
+                return
+            }
+
+            if result.hierarchy.levelCount <= 1,
+               self.scrollFilter.scrollAnchorPoint == nil,
+               let stage = self.webRetryStageByWindow[window.windowID]
+            {
+                if stage < Self.webAccessibilityRetryDelays.count {
+                    let delay = Self.webAccessibilityRetryDelays[stage]
+                    self.webRetryStageByWindow[window.windowID] = stage + 1
+                    self.scheduleWebAccessibilityRetry(
+                        expectedWindowID: window.windowID,
+                        generation: generation,
+                        delay: delay
+                    )
+                } else {
+                    self.webRetryStageByWindow.removeValue(forKey: window.windowID)
+                }
+            }
+        }
+    }
+
+    private func scheduleWebAccessibilityRetry(
+        expectedWindowID: CGWindowID,
+        generation: UInt64,
+        delay: Duration
+    ) {
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self,
+                  !Task.isCancelled,
+                  !self.isSuspended,
+                  self.probeGeneration == generation,
+                  self.scrollFilter.scrollAnchorPoint == nil,
+                  self.probeTask == nil,
+                  let localPoint = self.latestCursorLocalPoint
+            else { return }
+
+            self.retryTask = nil
+            let screenPoint = self.snapshot.localToScreen(localPoint)
+            guard let currentWindow = ShotCoordinateMath.hitTestWindow(
+                at: screenPoint,
+                windows: self.snapshot.windows
+            ),
+                  currentWindow.windowID == expectedWindowID
+            else { return }
+
+            self.launchProbe(at: localPoint, window: currentWindow)
+        }
     }
 }
 
@@ -474,34 +859,37 @@ enum ShotOverlayDrawing {
         )
     }
 
-    /// Draws the dimmed full-screen backdrop scrim and, when hovering a window with no active selection,
-    /// renders its rounded macOS hover highlight border and dimension pill.
+    /// Draws the dimmed full-screen backdrop scrim and, when hovering a target with no active selection,
+    /// renders its smoothly interpolated hover highlight border and concise dimension pill.
     static func drawOverlayBackdrop(
         in bounds: CGRect,
-        snapshot: ShotDisplaySnapshot,
         selectionCutout: CGRect?,
         isSelectionRoundedWindow: Bool,
-        hoveredWindow: ShotWindowCandidate?,
+        hoverPresentation: ShotHoverHighlightPresentation?,
         context ctx: CGContext
     ) {
         let activeCutout: CGRect?
         let cornerRadius: CGFloat
-        let isHoverHighlight: Bool
+        let activeHover: ShotHoverHighlightPresentation?
 
         if let selectionCutout, selectionCutout.width >= 2, selectionCutout.height >= 2 {
             activeCutout = selectionCutout
             cornerRadius = isSelectionRoundedWindow ? windowCornerRadius : 0
-            isHoverHighlight = false
-        } else if let hoveredWindow {
-            activeCutout = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(hoveredWindow.frame), within: bounds)
-            cornerRadius = windowCornerRadius
-            isHoverHighlight = true
+            activeHover = nil
+        } else if let hoverPresentation,
+                  hoverPresentation.animatedRect.width >= 2,
+                  hoverPresentation.animatedRect.height >= 2
+        {
+            activeCutout = hoverPresentation.animatedRect
+            cornerRadius = hoverPresentation.cornerRadius
+            activeHover = hoverPresentation
         } else {
             activeCutout = nil
             cornerRadius = 0
-            isHoverHighlight = false
+            activeHover = nil
         }
 
+        let isHoverHighlight = activeHover != nil
         drawDimmedScrim(
             in: bounds,
             cutout: activeCutout,
@@ -510,8 +898,8 @@ enum ShotOverlayDrawing {
             context: ctx
         )
 
-        if isHoverHighlight, let activeCutout, let hoveredWindow {
-            drawWindowHighlight(activeCutout, label: hoveredWindow.displayLabel, in: bounds, context: ctx)
+        if let activeHover {
+            drawHoverHighlight(activeHover, in: bounds, context: ctx)
         }
     }
 
@@ -558,42 +946,64 @@ enum ShotOverlayDrawing {
         if showHandles {
             ShotSelectionHandle.drawHandles(around: handleRect, in: ctx, strokeColor: handleStrokeColor)
         }
-        drawSelectionInfoPill(pillText, around: frameRect, in: bounds, context: ctx)
+        drawAnchoredInfoPill(pillText, around: frameRect, preferBelowFallback: false, in: bounds, context: ctx)
     }
 
-    /// Draws a rounded accent hover border around a window candidate and draws its dimension badge pill.
-    private static func drawWindowHighlight(
-        _ rect: CGRect,
-        label: String,
+    /// Draws the animated hover highlight border and concise dimension pill (`W × H`).
+    private static func drawHoverHighlight(
+        _ hover: ShotHoverHighlightPresentation,
         in bounds: CGRect,
         context ctx: CGContext
     ) {
-        drawRoundedStroke(
-            in: rect,
-            inset: 1,
-            cornerRadius: windowCornerRadius,
-            color: SoftLiveTheme.accentNSColor.cgColor,
-            lineWidth: 2.5,
-            in: ctx
-        )
+        let rect = hover.animatedRect
+        let radius = hover.cornerRadius
+        let radiusProgress = min(max(radius / max(windowCornerRadius, 1), 0), 1)
+        let lineWidth = 2.0 + 0.5 * radiusProgress
 
-        let text = "\(label)  ·  \(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))"
-        drawInfoPill(
-            text,
-            anchor: CGPoint(x: rect.minX + 10, y: min(bounds.height - 34, rect.maxY + 8)),
+        if radius >= 0.5 {
+            drawRoundedStroke(
+                in: rect,
+                inset: 1,
+                cornerRadius: radius,
+                color: SoftLiveTheme.accentNSColor.cgColor,
+                lineWidth: lineWidth,
+                in: ctx
+            )
+        } else {
+            ctx.saveGState()
+            ctx.setStrokeColor(SoftLiveTheme.accentNSColor.cgColor)
+            ctx.setLineWidth(lineWidth)
+            ctx.stroke(rect.insetBy(dx: 1, dy: 1))
+            ctx.restoreGState()
+        }
+
+        let targetRect = hover.targetRect
+        let sizeText = "\(Int(targetRect.width.rounded())) × \(Int(targetRect.height.rounded()))"
+        drawAnchoredInfoPill(
+            sizeText,
+            around: rect,
+            preferBelowFallback: !hover.target.isWindow,
             in: bounds,
             context: ctx
         )
     }
 
-    /// Draws an info pill anchored just above `rect`, falling back inside the top edge when near the screen top.
-    private static func drawSelectionInfoPill(
+    /// Draws an info pill above `rect`, falling back below small top-edge elements or inside the top edge otherwise.
+    private static func drawAnchoredInfoPill(
         _ text: String,
         around rect: CGRect,
+        preferBelowFallback: Bool,
         in bounds: CGRect,
         context ctx: CGContext
     ) {
-        let pillY = rect.maxY + 8 <= bounds.height - 30 ? rect.maxY + 8 : max(10, rect.maxY - 30)
+        let pillY: CGFloat
+        if rect.maxY + 8 <= bounds.height - 30 {
+            pillY = rect.maxY + 8
+        } else if preferBelowFallback, rect.minY - 30 >= 10 {
+            pillY = rect.minY - 30
+        } else {
+            pillY = max(10, rect.maxY - 30)
+        }
         drawInfoPill(text, anchor: CGPoint(x: max(10, rect.minX), y: pillY), in: bounds, context: ctx)
     }
 
@@ -621,13 +1031,12 @@ enum ShotOverlayDrawing {
             horizontalPadding: 8,
             height: 22,
             cornerRadius: 6,
-            hasBorder: false,
             in: bounds,
             context: ctx
         )
     }
 
-    /// Draws a dark-frost pill with custom typography, origin resolver, and optional subtle hairline border.
+    /// Draws a dark-frost pill with custom typography and origin resolver, clamped within `bounds`.
     static func drawPill(
         _ text: String,
         attributes: [NSAttributedString.Key: Any],
@@ -635,7 +1044,6 @@ enum ShotOverlayDrawing {
         horizontalPadding: CGFloat,
         height: CGFloat,
         cornerRadius: CGFloat,
-        hasBorder: Bool,
         in bounds: CGRect,
         context ctx: CGContext
     ) {
@@ -643,6 +1051,7 @@ enum ShotOverlayDrawing {
         let maxWidth = max(0, bounds.width - 20)
         let pillWidth = min(maxWidth, ceil(textSize.width) + horizontalPadding * 2)
         guard pillWidth > 0 else { return }
+
         let rawOrigin = origin(CGSize(width: pillWidth, height: height))
         let minMarginX = min(10, max(0, (bounds.width - pillWidth) / 2))
         let maxOriginX = max(minMarginX, bounds.width - pillWidth - minMarginX)
@@ -660,12 +1069,6 @@ enum ShotOverlayDrawing {
         ctx.addPath(path)
         ctx.setFillColor(ShotSharedPalette.darkFrostPillNSColor.cgColor)
         ctx.fillPath()
-        if hasBorder {
-            ctx.addPath(path)
-            ctx.setStrokeColor(ShotSharedPalette.darkFrostBorderCGColor)
-            ctx.setLineWidth(0.75)
-            ctx.strokePath()
-        }
         ctx.restoreGState()
 
         let insetX = min(horizontalPadding, rect.width / 2)

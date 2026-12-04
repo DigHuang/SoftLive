@@ -425,23 +425,16 @@ nonisolated struct ShotWindowCandidate: Equatable, Sendable {
     let windowID: CGWindowID
     /// Window frame in AppKit global screen points (bottom-left origin).
     let frame: CGRect
-    let title: String
-    let appName: String
     let ownerPID: pid_t
     let windowLayer: Int
-
-    var displayLabel: String {
-        if !appName.isEmpty, !title.isEmpty, title != appName {
-            return "\(appName) — \(title)"
-        }
-        return appName.isEmpty ? title : appName
-    }
 }
 
 nonisolated struct ShotDisplaySnapshot: Sendable {
     let displayID: CGDirectDisplayID
     /// Display frame in AppKit global screen points (bottom-left origin).
     let frame: CGRect
+    /// Primary display height in AppKit points captured alongside the snapshot for Quartz/AX conversions.
+    let primaryScreenHeight: CGFloat
     let scaleFactor: CGFloat
     let image: CGImage
     /// Front-to-back filtered window candidates intersecting this display.

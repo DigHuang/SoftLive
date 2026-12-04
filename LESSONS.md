@@ -113,9 +113,10 @@ SoftLive 的代码由 agent 编写和验证。每当有改动需要返工、结�
 - `MonitorPopoverView` 曾为了防止后台重算而在 `body` 顶层写 `if monitor.isDetailActive { ... } else { Color.clear }`，结果每次关闭弹窗都会把整棵 SwiftUI 视图树、27 个 `GeometryReader` 和 `.glassEffect` 毛玻璃图层全部销毁，每次点击打开弹窗时主线程又必须从零重建整棵视图树与毛玻璃层，造成打开瞬间 CPU 飙高。将状态栏快照 `metrics` 与弹窗快照 `detailMetrics`（仅在弹窗展开时更新）拆开后，`MonitorPopoverView` 保持常驻挂载且只观察 `detailMetrics`（并用固定尺寸替代 27 个 `GeometryReader`），收起时后台 0 重算、打开时 0 重建开销。
 - 出现 2 次。
 
-**高频进度事件或拖动校对路径上，不能顺带执行全量磁盘/SQLite 扫描或全字段跨进程 IPC。**
+**高频进度事件、拖动校对或悬停 AX 探测路径上，不能顺带执行全量磁盘/SQLite 扫描、全字段跨进程 IPC 或子节点穷举，且不要在每次截图结束后销毁刚预热的 Chromium/Electron AX 树。**
 - `NetEaseSource.reported(_:)` 每 1.8 秒收到一条同曲目的 `lastPlaying` 进度汇报时都会无条件调用 `reload()`，触发主线程同步打开读取 `sqlite_storage.sqlite3` 并遍历 `online_play_cache` 目录；`AppleMusicSource` 每 2 秒校对拖动时也调用完整 `refresh()` 发起 8 次同步 ScriptingBridge AppleEvent IPC。播放期间只需在曲目变化时 `reload()`（并对缓存目录按 `contentModificationDateKey` 做内存缓存），Apple Music 拖动校对只需单次读取 `playerPosition`。
-- 出现 1 次。
+- 2026-12-04 实测 [`ShotElementDetector`](Sources/SoftLive/Shot/ShotElementDetector.swift) 发现进入截图模式后要等明显一段时间才出现子元素框：① 在 `AXUIElementCopyElementAtPosition` 之后又对容器节点遍历最多 48 个子节点做递归向下细化，单次光标探测即可放大成 50–200+ 次跨进程 Mach IPC；② 每次关闭截图都在 `tearDown()` 中把 `AXManualAccessibility` / `AXEnhancedUserInterface` 立即关回 `false`，迫使 Chromium / Electron 在下一次截屏时重新从零构建整棵 DOM 无障碍树，且没有在 `ScreenCaptureKit` 抓图期间并行预热。移除冗余的向下子节点遍历（直接信赖 `AXUIElementCopyElementAtPosition` + 批量 `AXUIElementCopyMultipleAttributeValues` 向上爬父链）、在 `launchDisplayCapture` 阶段并行预热光标下窗口、并将已预热 PID 集合保持至应用退出再统一复位后解决。
+- 出现 2 次。
 
 **性能结论必须标明适用场景，前后对比要在相同条件下测。**
 - 优化 CPU 那一轮报告内存从 87.7 MB 降到 23.6 MB，但两个数字分别是启动后约 6 秒和约 1 秒采到的，不能比较；后来已更正。

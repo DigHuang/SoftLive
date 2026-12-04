@@ -383,7 +383,6 @@ private final class ShotPinnedCanvasView: NSView {
             horizontalPadding: 9,
             height: 24,
             cornerRadius: 12,
-            hasBorder: false,
             in: bounds,
             context: ctx
         )

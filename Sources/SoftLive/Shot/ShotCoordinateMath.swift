@@ -58,6 +58,12 @@ nonisolated enum ShotCoordinateMath {
         )
     }
 
+    /// Converts an AppKit global screen point (bottom-left origin of primary display)
+    /// into Quartz / Accessibility global coordinates (top-left origin of primary display).
+    static func appKitToQuartz(point: CGPoint, primaryScreenHeight: CGFloat) -> CGPoint {
+        CGPoint(x: point.x, y: primaryScreenHeight - point.y)
+    }
+
     /// Returns a centered rectangle matching `size`'s aspect ratio fitted within `bounds`.
     static func aspectFitRect(size: CGSize, in bounds: CGRect, rounded: Bool = false) -> CGRect {
         guard size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else {
