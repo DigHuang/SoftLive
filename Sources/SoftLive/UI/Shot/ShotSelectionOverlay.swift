@@ -4,6 +4,7 @@ import CoreGraphics
 /// Manages full-screen frozen capture overlay windows across all connected displays.
 final class ShotSelectionOverlaySession {
     private weak let controller: ShotController?
+    private let elementDetector: ShotElementDetector
     private var windows: [ShotFrozenDisplayPanel<ShotSelectionCanvasView>] = []
     private var isActive = true
 
@@ -12,6 +13,7 @@ final class ShotSelectionOverlaySession {
         controller: ShotController
     ) {
         self.controller = controller
+        self.elementDetector = controller.takeElementDetector()
 
         let initialBeautify = controller.makeDefaultBeautifyConfig()
         let defaultIncludeShadow = controller.defaultIncludeWindowShadow
@@ -20,7 +22,8 @@ final class ShotSelectionOverlaySession {
             let canvasView = ShotSelectionCanvasView(
                 snapshot: snapshot,
                 initialBeautify: initialBeautify,
-                defaultIncludeWindowShadow: defaultIncludeShadow
+                defaultIncludeWindowShadow: defaultIncludeShadow,
+                elementDetector: elementDetector
             )
             let window = ShotFrozenDisplayPanel(snapshot: snapshot, canvasView: canvasView) { [weak canvasView] event in
                 // Track Space reliably even while VisionKit's text selection view holds first responder,
@@ -73,6 +76,7 @@ final class ShotSelectionOverlaySession {
         guard isActive else { return }
         isActive = false
         ShotFrozenDisplayPanel.tearDownAll(&windows) { $0.tearDown() }
+        elementDetector.tearDown()
     }
 }
 
@@ -80,10 +84,6 @@ final class ShotSelectionOverlaySession {
 private final class ShotSelectionCanvasView: NSView {
     private static let arrowReanalysisDelay: Duration = .milliseconds(180)
 
-    private static let topHintTextAttributes: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-        .foregroundColor: NSColor.white.withAlphaComponent(0.95),
-    ]
     private static let magnifierHexAttributes: [NSAttributedString.Key: Any] = [
         .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold),
         .foregroundColor: NSColor.white,
@@ -132,8 +132,8 @@ private final class ShotSelectionCanvasView: NSView {
     private var phase: Phase = .hovering
     private var lockedWindow: LockedWindowState?
     private var cursorLocalPoint: CGPoint?
-    private var hoveredWindow: ShotWindowCandidate?
     private var selectionLocalRect: CGRect?
+    private let hoverController: ShotHoverHierarchyController
 
     /// Stored in display-snapshot top-left pixel coordinates so moving/resizing selection never drifts annotations.
     private var annotations: [ShotAnnotation] = []
@@ -163,10 +163,12 @@ private final class ShotSelectionCanvasView: NSView {
     init(
         snapshot: ShotDisplaySnapshot,
         initialBeautify: ShotBeautifyConfig,
-        defaultIncludeWindowShadow: Bool
+        defaultIncludeWindowShadow: Bool,
+        elementDetector: ShotElementDetector
     ) {
         self.snapshot = snapshot
         self.defaultIncludeWindowShadow = defaultIncludeWindowShadow
+        self.hoverController = ShotHoverHierarchyController(snapshot: snapshot, detector: elementDetector)
         self.toolbarState = ShotInlineToolbarState(
             beautify: initialBeautify,
             includeWindowShadow: defaultIncludeWindowShadow,
@@ -190,10 +192,11 @@ private final class ShotSelectionCanvasView: NSView {
             self?.shouldPassThroughLiveText(at: point) == true
         }
 
-        if let initialHover = snapshot.initialCursorHoverState() {
-            cursorLocalPoint = initialHover.localPoint
-            hoveredWindow = initialHover.hoveredWindow
+        hoverController.attach(to: self)
+        hoverController.onUpdate = { [weak self] in
+            self?.needsDisplay = true
         }
+        cursorLocalPoint = hoverController.startInitialHoverIfCursorInside()
     }
 
     @available(*, unavailable)
@@ -202,6 +205,7 @@ private final class ShotSelectionCanvasView: NSView {
     func tearDown() {
         isTornDown = true
         spacePressed = false
+        hoverController.tearDown()
         windowCaptureTask?.cancel()
         windowCaptureTask = nil
         finishTask?.cancel()
@@ -299,7 +303,8 @@ private final class ShotSelectionCanvasView: NSView {
         cursorLocalPoint = local
         switch phase {
         case .hovering:
-            hoveredWindow = updateShotHoverWindow(at: local, in: snapshot)
+            focusShotOverlayIfNeeded()
+            hoverController.handleMouseMoved(to: local)
             updateCursorForCurrentState()
             needsDisplay = true
         case .adjusting:
@@ -312,9 +317,19 @@ private final class ShotSelectionCanvasView: NSView {
     override func mouseExited(with event: NSEvent) {
         if case .hovering = phase {
             cursorLocalPoint = nil
-            hoveredWindow = nil
+            hoverController.handleMouseExited()
             needsDisplay = true
         }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard !isFinishing, case .hovering = phase else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let local = snapshot.clampedLocalPoint(convert(event.locationInWindow, from: nil), in: bounds)
+        cursorLocalPoint = local
+        _ = hoverController.handleScrollWheel(with: event, at: local)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -333,6 +348,7 @@ private final class ShotSelectionCanvasView: NSView {
         switch phase {
         case .hovering:
             onSelectionStarted?()
+            hoverController.freezeForClickOrDrag(at: local)
             phase = .draggingNew(start: local, current: local)
             updateCursorForCurrentState()
             needsDisplay = true
@@ -424,6 +440,7 @@ private final class ShotSelectionCanvasView: NSView {
             guard annotations.isEmpty else { return }
 
             resetSelectionToHovering()
+            hoverController.freezeForClickOrDrag(at: local)
             phase = .draggingNew(start: local, current: local)
             updateCursorForCurrentState()
 
@@ -502,8 +519,8 @@ private final class ShotSelectionCanvasView: NSView {
         case .draggingNew(let start, _):
             let dragDist = hypot(local.x - start.x, local.y - start.y)
             if dragDist < 4 {
-                if let candidate = hoveredWindow {
-                    selectHoveredWindow(candidate)
+                if let target = hoverController.activeTarget {
+                    selectHoveredTarget(target)
                     return
                 }
                 cancelPendingSelectionToHovering()
@@ -519,6 +536,7 @@ private final class ShotSelectionCanvasView: NSView {
                 return
             }
 
+            hoverController.suspend()
             downgradeWindowToRegionIfNeeded()
             selectionLocalRect = rect
             invalidateSelectionSlices()
@@ -591,8 +609,8 @@ private final class ShotSelectionCanvasView: NSView {
                 finish(selection: sel, action: .followPreference)
                 return
             }
-            if case .hovering = phase, let hovered = hoveredWindow {
-                selectHoveredWindow(hovered)
+            if case .hovering = phase, let target = hoverController.activeTarget {
+                selectHoveredTarget(target)
                 return
             }
         }
@@ -654,6 +672,7 @@ private final class ShotSelectionCanvasView: NSView {
     private func cancelPendingSelectionToHovering() {
         phase = .hovering
         selectionLocalRect = nil
+        hoverController.resume(at: cursorLocalPoint)
         updateCursorForCurrentState()
         needsDisplay = true
     }
@@ -675,6 +694,7 @@ private final class ShotSelectionCanvasView: NSView {
         invalidateSelectionSlices()
         toolbarHost.hide(resetAnchor: true)
         phase = .hovering
+        hoverController.resume(at: cursorLocalPoint)
         needsDisplay = true
     }
 
@@ -723,7 +743,34 @@ private final class ShotSelectionCanvasView: NSView {
         }
     }
 
-    // MARK: - Window Lock & Fetch
+    // MARK: - Target Lock & Window Fetch
+
+    private func selectHoveredTarget(_ target: ShotHoverTarget) {
+        switch target {
+        case .window(let candidate):
+            selectHoveredWindow(candidate)
+        case .element(let frame, _):
+            selectHoveredElement(frame: frame)
+        }
+    }
+
+    private func selectHoveredElement(frame: CGRect) {
+        let clamped = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(frame), within: bounds)
+        guard clamped.width >= 4, clamped.height >= 4 else {
+            cancelPendingSelectionToHovering()
+            return
+        }
+
+        hoverController.suspend()
+        downgradeWindowToRegionIfNeeded()
+        selectionLocalRect = clamped
+        invalidateSelectionSlices()
+        phase = .adjusting
+        showToolbar(for: clamped, reanchor: true)
+        syncLiveTextForCurrentStage(reanalyze: true)
+        updateCursorForCurrentState()
+        needsDisplay = true
+    }
 
     private func selectHoveredWindow(_ candidate: ShotWindowCandidate) {
         let clamped = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(candidate.frame), within: bounds)
@@ -732,6 +779,7 @@ private final class ShotSelectionCanvasView: NSView {
             return
         }
 
+        hoverController.suspend()
         selectionLocalRect = clamped
         invalidateSelectionSlices()
 
@@ -1113,19 +1161,18 @@ private final class ShotSelectionCanvasView: NSView {
         let selectionLayout = selectionLocalRect.flatMap {
             $0.width >= 2 && $0.height >= 2 ? beautifyPreviewLayout(for: $0) : nil
         }
-        let activeHoveredWindow: ShotWindowCandidate? = if selectionLayout == nil, case .hovering = phase {
-            hoveredWindow
+        let activeHoverPresentation: ShotHoverHighlightPresentation? = if selectionLayout == nil, case .hovering = phase {
+            hoverController.presentation
         } else {
             nil
         }
 
-        // 2. Dimmed scrim outside the cutout + hover highlight when hovering a window.
+        // 2. Dimmed scrim outside the cutout + smoothly animated hover highlight.
         ShotOverlayDrawing.drawOverlayBackdrop(
             in: bounds,
-            snapshot: snapshot,
             selectionCutout: selectionLayout?.canvasRect,
             isSelectionRoundedWindow: lockedWindow != nil && !toolbarState.beautify.isEnabled,
-            hoveredWindow: activeHoveredWindow,
+            hoverPresentation: activeHoverPresentation,
             context: ctx
         )
 
@@ -1143,11 +1190,6 @@ private final class ShotSelectionCanvasView: NSView {
             default:
                 break
             }
-        }
-
-        // 5. Subtle top mode hint pill when hovering before drag.
-        if case .hovering = phase {
-            drawTopHintPill(in: ctx)
         }
     }
 
@@ -1198,7 +1240,7 @@ private final class ShotSelectionCanvasView: NSView {
         }
 
         let isWindowLocked = lockedWindow != nil
-        let cornerRadius = isWindowLocked ? min(ShotOverlayDrawing.windowCornerRadius, min(sel.width, sel.height) / 2) : 0
+        let cornerRadius: CGFloat = isWindowLocked ? ShotOverlayDrawing.windowCornerRadius : 0
         let identityLayout = ShotBeautifyPreviewLayout(canvasRect: sel, cardRect: sel, scale: 1.0)
 
         // When un-beautified with no prior annotations and a directly-composited live stroke,
@@ -1303,20 +1345,7 @@ private final class ShotSelectionCanvasView: NSView {
         } else {
             outputSize = rect.size
         }
-        let sizePart = "\(Int(outputSize.width.rounded())) × \(Int(outputSize.height.rounded()))"
-        let pillText: String
-        if let locked = lockedWindow {
-            if toolbarState.beautify.isEnabled {
-                pillText = "\(locked.candidate.displayLabel)  ·  \(sizePart)"
-            } else {
-                let shadowLabel = locked.includeShadow
-                    ? L10n.tr("含阴影", "Shadow On")
-                    : L10n.tr("无阴影", "No Shadow")
-                pillText = "\(locked.candidate.displayLabel)  ·  \(sizePart)  ·  \(shadowLabel)"
-            }
-        } else {
-            pillText = sizePart
-        }
+        let pillText = "\(Int(outputSize.width.rounded())) × \(Int(outputSize.height.rounded()))"
 
         ShotOverlayDrawing.drawSelectionChrome(
             frameRect: frameRect,
@@ -1431,24 +1460,6 @@ private final class ShotSelectionCanvasView: NSView {
         ctx.setLineWidth(1)
         ctx.strokePath()
         ctx.restoreGState()
-    }
-
-    private func drawTopHintPill(in ctx: CGContext) {
-        let hint = L10n.tr(
-            "拖拽框选或单击窗口 · 拖选文字直接复制 · 空格拖动选区 · ⌘C 复制 · C 取色 · Esc 退出",
-            "Drag area or click window · Drag text to copy · Space+drag pan · ⌘C copy · C color · Esc cancel"
-        )
-        ShotOverlayDrawing.drawPill(
-            hint,
-            attributes: Self.topHintTextAttributes,
-            origin: { size in CGPoint(x: bounds.midX - size.width / 2, y: bounds.height - 56) },
-            horizontalPadding: 14,
-            height: 30,
-            cornerRadius: 15,
-            hasBorder: true,
-            in: bounds,
-            context: ctx
-        )
     }
 
     // MARK: - Coordinate & Preview Helpers

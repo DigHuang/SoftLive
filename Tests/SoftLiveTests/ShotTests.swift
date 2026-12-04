@@ -27,6 +27,20 @@ struct ShotTests {
         let upperDisplayAppKit = ShotCoordinateMath.quartzToAppKit(rect: upperDisplayQuartz, primaryScreenHeight: primaryHeight)
         #expect(upperDisplayAppKit == CGRect(x: 0, y: 900, width: 1920, height: 1080))
 
+        // Inverse point transform across primary, upper, and lower displays.
+        #expect(
+            ShotCoordinateMath.appKitToQuartz(point: CGPoint(x: 120, y: 800), primaryScreenHeight: primaryHeight)
+                == CGPoint(x: 120, y: 100)
+        )
+        #expect(
+            ShotCoordinateMath.appKitToQuartz(point: CGPoint(x: 400, y: 1200), primaryScreenHeight: primaryHeight)
+                == CGPoint(x: 400, y: -300)
+        )
+        #expect(
+            ShotCoordinateMath.appKitToQuartz(point: CGPoint(x: -50, y: -200), primaryScreenHeight: primaryHeight)
+                == CGPoint(x: -50, y: 1100)
+        )
+
         // Retina 2x mapping on primary display with top-left pixel origin.
         let displayFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let imageSize = CGSize(width: 2880, height: 1800)
@@ -121,12 +135,12 @@ struct ShotTests {
     @Test func windowFilteringExcludesOwnPIDNonZeroLayerAndPreservesFrontMostHitTest() {
         let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let raw: [ShotWindowCandidate] = [
-            ShotWindowCandidate(windowID: 1, frame: CGRect(x: 0, y: 876, width: 1440, height: 24), title: "Menu", appName: "WindowServer", ownerPID: 10, windowLayer: 25),
-            ShotWindowCandidate(windowID: 2, frame: CGRect(x: 100, y: 100, width: 500, height: 400), title: "SoftLive", appName: "SoftLive", ownerPID: 999, windowLayer: 0),
-            ShotWindowCandidate(windowID: 3, frame: CGRect(x: 200, y: 200, width: 600, height: 400), title: "Front", appName: "Safari", ownerPID: 101, windowLayer: 0),
-            ShotWindowCandidate(windowID: 4, frame: CGRect(x: 150, y: 150, width: 700, height: 500), title: "Back", appName: "Finder", ownerPID: 102, windowLayer: 0),
-            ShotWindowCandidate(windowID: 5, frame: CGRect(x: 10, y: 10, width: 12, height: 12), title: "Tiny", appName: "Helper", ownerPID: 103, windowLayer: 0),
-            ShotWindowCandidate(windowID: 6, frame: CGRect(x: 2000, y: 100, width: 400, height: 300), title: "OtherScreen", appName: "Mail", ownerPID: 104, windowLayer: 0),
+            ShotWindowCandidate(windowID: 1, frame: CGRect(x: 0, y: 876, width: 1440, height: 24), ownerPID: 10, windowLayer: 25),
+            ShotWindowCandidate(windowID: 2, frame: CGRect(x: 100, y: 100, width: 500, height: 400), ownerPID: 999, windowLayer: 0),
+            ShotWindowCandidate(windowID: 3, frame: CGRect(x: 200, y: 200, width: 600, height: 400), ownerPID: 101, windowLayer: 0),
+            ShotWindowCandidate(windowID: 4, frame: CGRect(x: 150, y: 150, width: 700, height: 500), ownerPID: 102, windowLayer: 0),
+            ShotWindowCandidate(windowID: 5, frame: CGRect(x: 10, y: 10, width: 12, height: 12), ownerPID: 103, windowLayer: 0),
+            ShotWindowCandidate(windowID: 6, frame: CGRect(x: 2000, y: 100, width: 400, height: 300), ownerPID: 104, windowLayer: 0),
         ]
 
         let filtered = ShotCoordinateMath.filterWindowCandidates(raw, excludingPID: 999, onDisplay: display)
@@ -381,7 +395,6 @@ struct ShotTests {
             horizontalPadding: 9,
             height: 24,
             cornerRadius: 12,
-            hasBorder: false,
             in: narrowBounds,
             context: pillContext
         )
@@ -1226,7 +1239,7 @@ struct ShotTests {
         #expect(invertedBounds.revision == 1)
 
         // ShotRecordingTarget displayID & screenRect.
-        let win = ShotWindowCandidate(windowID: 42, frame: CGRect(x: 10, y: 20, width: 300, height: 200), title: "T", appName: "A", ownerPID: 1, windowLayer: 0)
+        let win = ShotWindowCandidate(windowID: 42, frame: CGRect(x: 10, y: 20, width: 300, height: 200), ownerPID: 1, windowLayer: 0)
         let regionTarget = ShotRecordingTarget.region(rect: CGRect(x: 5, y: 6, width: 100, height: 80), displayID: 7)
         let windowTarget = ShotRecordingTarget.window(candidate: win, displayID: 8)
         let displayTarget = ShotRecordingTarget.display(displayID: 9, frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
@@ -1831,6 +1844,165 @@ struct ShotTests {
         defer { shortState.tearDown() }
         shortState.updateTrimStart(0.08)
         #expect(shortState.trimStart == 0 && shortState.trimEnd == 0.1)
+    }
+
+    @Test func elementHierarchyBuilderClipsScrollContainersDeduplicatesWrappersAndValidatesWindow() {
+        let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let window = ShotWindowCandidate(
+            windowID: 501,
+            frame: CGRect(x: 100, y: 100, width: 1000, height: 700),
+            ownerPID: 999,
+            windowLayer: 0
+        )
+        let cursor = CGPoint(x: 260, y: 240)
+
+        // Realistic nested DOM / AppKit chain (innermost -> outermost):
+        // tiny icon (<10pt, dropped) -> button -> duplicate wrapper -> scrolled card extending below scroll area
+        // -> collapsed malformed parent (smaller than card, dropped) -> giant AXWebArea -> AXScrollArea viewport -> AXWindow.
+        let rawChain: [ShotRawAXNode] = [
+            ShotRawAXNode(frame: CGRect(x: 256, y: 236, width: 8, height: 8), role: "AXImage"),
+            ShotRawAXNode(frame: CGRect(x: 220, y: 220, width: 100, height: 40), role: "AXButton"),
+            ShotRawAXNode(frame: CGRect(x: 218, y: 219, width: 103, height: 42), role: "AXGroup"), // <=4pt dup
+            ShotRawAXNode(frame: CGRect(x: 180, y: 60, width: 320, height: 300), role: "AXGroup"), // clipped by scroll area minY=160
+            ShotRawAXNode(frame: CGRect(x: 200, y: 180, width: 140, height: 120), role: "AXGroup"), // malformed smaller parent
+            ShotRawAXNode(frame: CGRect(x: 140, y: -400, width: 900, height: 2200), role: "AXWebArea"), // clipped to scroll area
+            ShotRawAXNode(frame: CGRect(x: 140, y: 160, width: 900, height: 560), role: "AXScrollArea"),
+            ShotRawAXNode(frame: CGRect(x: 101, y: 101, width: 998, height: 698), role: "AXGroup"), // nearly same as window
+            ShotRawAXNode(frame: CGRect(x: 100, y: 100, width: 1000, height: 700), role: "AXWindow"),
+        ]
+
+        let hierarchy = ShotElementHierarchyBuilder.build(
+            rawChain: rawChain,
+            window: window,
+            displayFrame: display,
+            cursorPoint: cursor
+        )
+
+        // Expect 4 clean levels: button -> clipped card -> scroll area -> window.
+        #expect(hierarchy.levelCount == 4)
+        #expect(hierarchy.selectedIndex == 0)
+        #expect(hierarchy.levels[0] == .element(frame: CGRect(x: 220, y: 220, width: 100, height: 40), ownerWindow: window))
+        #expect(hierarchy.levels[1] == .element(frame: CGRect(x: 180, y: 160, width: 320, height: 200), ownerWindow: window))
+        #expect(hierarchy.levels[2] == .element(frame: CGRect(x: 140, y: 160, width: 900, height: 560), ownerWindow: window))
+        #expect(hierarchy.levels[3] == .window(window))
+
+        // Stepping clamps cleanly at both ends.
+        #expect(hierarchy.stepping(by: -2).selectedIndex == 0)
+        #expect(hierarchy.stepping(by: 1).selectedIndex == 1)
+        #expect(hierarchy.stepping(by: 10).selectedIndex == 3)
+        #expect(hierarchy.stepping(by: 10).activeTarget?.isWindow == true)
+
+        // Misaligned AXWindow (different window of the same app) falls back to window-only.
+        let wrongWindowChain: [ShotRawAXNode] = [
+            ShotRawAXNode(frame: CGRect(x: 220, y: 220, width: 100, height: 40), role: "AXButton"),
+            ShotRawAXNode(frame: CGRect(x: 1120, y: 100, width: 300, height: 500), role: "AXWindow"),
+        ]
+        let fallback = ShotElementHierarchyBuilder.build(
+            rawChain: wrongWindowChain,
+            window: window,
+            displayFrame: display,
+            cursorPoint: cursor
+        )
+        #expect(fallback == .windowOnly(window))
+
+        // Deep chain truncated before AXWindow still clips to window & display and appends `.window`.
+        let truncatedChain: [ShotRawAXNode] = [
+            ShotRawAXNode(frame: CGRect(x: 220, y: 220, width: 120, height: 50), role: "AXButton"),
+            ShotRawAXNode(frame: CGRect(x: 50, y: 50, width: 400, height: 400), role: "AXGroup"),
+        ]
+        let truncated = ShotElementHierarchyBuilder.build(
+            rawChain: truncatedChain,
+            window: window,
+            displayFrame: display,
+            cursorPoint: cursor
+        )
+        #expect(truncated.levelCount == 3)
+        #expect(truncated.levels[1].frame == CGRect(x: 100, y: 100, width: 350, height: 350))
+        #expect(truncated.levels[2] == .window(window))
+    }
+
+    @Test func hoverScrollFilterNormalizesDirectionIgnoresMomentumAndEnforcesDeadZone() async throws {
+        var filter = ShotHoverScrollFilter(preciseStepThreshold: 24, scrollLockDeadZone: 8)
+
+        // Discrete mouse wheel: physical UP expands (+1), physical DOWN shrinks (-1) regardless of Natural Scrolling.
+        #expect(filter.consumeScroll(scrollingDeltaY: 1, hasPreciseScrollingDeltas: false, isDirectionInvertedFromDevice: false, isMomentum: false, isGestureEnded: false) == 1)
+        #expect(filter.consumeScroll(scrollingDeltaY: -1, hasPreciseScrollingDeltas: false, isDirectionInvertedFromDevice: false, isMomentum: false, isGestureEnded: false) == -1)
+        #expect(filter.consumeScroll(scrollingDeltaY: -1, hasPreciseScrollingDeltas: false, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == 1)
+        #expect(filter.consumeScroll(scrollingDeltaY: 1, hasPreciseScrollingDeltas: false, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == -1)
+
+        // Trackpad with Natural Scrolling ON: pushing two fingers UP yields negative scrollingDeltaY -> positive expand.
+        #expect(filter.consumeScroll(scrollingDeltaY: -10, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == 0)
+        #expect(filter.consumeScroll(scrollingDeltaY: -10, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == 0)
+        #expect(filter.consumeScroll(scrollingDeltaY: -6, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == 1)
+
+        // Direction reversal zeros partial accumulator immediately.
+        #expect(filter.consumeScroll(scrollingDeltaY: -18, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == 0)
+        #expect(filter.consumeScroll(scrollingDeltaY: 12, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == 0)
+        #expect(filter.consumeScroll(scrollingDeltaY: 12, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == -1)
+
+        // Momentum coasting is completely ignored; gesture end clears partial accumulator.
+        #expect(filter.consumeScroll(scrollingDeltaY: -16, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == 0)
+        #expect(filter.consumeScroll(scrollingDeltaY: -40, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: true, isGestureEnded: false) == 0)
+        #expect(filter.consumeScroll(scrollingDeltaY: 0, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: true) == 0)
+        #expect(filter.consumeScroll(scrollingDeltaY: -16, hasPreciseScrollingDeltas: true, isDirectionInvertedFromDevice: true, isMomentum: false, isGestureEnded: false) == 0)
+
+        // Post-scroll jitter dead zone holds lock within 8 pt and releases once cursor intentionally moves away.
+        filter.lockAnchor(at: CGPoint(x: 200, y: 200))
+        let holdsInsideDeadZone = filter.shouldHoldScrollLock(at: CGPoint(x: 204, y: 203))
+        let holdsOutsideDeadZone = filter.shouldHoldScrollLock(at: CGPoint(x: 210, y: 200))
+        #expect(holdsInsideDeadZone)
+        #expect(!holdsOutsideDeadZone)
+        #expect(filter.scrollAnchorPoint == nil)
+
+        // Untrusted detector returns window-only fallback without performing AX IPC.
+        let window = ShotWindowCandidate(
+            windowID: 12,
+            frame: CGRect(x: 0, y: 0, width: 600, height: 400),
+            ownerPID: 123,
+            windowLayer: 0
+        )
+        let detector = ShotElementDetector(isAccessibilityEnabled: false)
+        defer { detector.tearDown() }
+        let probe = await detector.probe(
+            screenPoint: CGPoint(x: 100, y: 100),
+            window: window,
+            displayFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            primaryScreenHeight: 900
+        )
+        #expect(probe == ShotElementProbeResult(hierarchy: .windowOnly(window), didActivateWebAccessibility: false))
+
+        // Hover rect animator snaps on first target, smoothly interpolates rect + corner radius, retargets, and settles.
+        var animator = ShotHoverRectAnimator()
+        let firstRect = CGRect(x: 100, y: 100, width: 200, height: 120)
+        animator.setTarget(rect: firstRect, cornerRadius: 0)
+        #expect(animator.currentRect == firstRect)
+        #expect(animator.currentCornerRadius == 0)
+        #expect(!animator.isAnimating)
+
+        let windowRect = CGRect(x: 20, y: 20, width: 900, height: 600)
+        animator.setTarget(rect: windowRect, cornerRadius: 16)
+        #expect(animator.isAnimating)
+
+        let keepAnimating = animator.step(dt: 1.0 / 60.0)
+        #expect(keepAnimating)
+        let midRect = try #require(animator.currentRect)
+        #expect(midRect.minX < firstRect.minX && midRect.minX > windowRect.minX)
+        #expect(midRect.width > firstRect.width && midRect.width < windowRect.width)
+        #expect(animator.currentCornerRadius > 0 && animator.currentCornerRadius < 16)
+
+        // Mid-flight retargeting preserves continuity without snapping back.
+        let cardRect = CGRect(x: 80, y: 80, width: 420, height: 280)
+        animator.setTarget(rect: cardRect, cornerRadius: 0)
+        #expect(animator.currentRect == midRect)
+        for _ in 0..<40 {
+            if !animator.step(dt: 1.0 / 60.0) { break }
+        }
+        #expect(!animator.isAnimating)
+        #expect(animator.currentRect == cardRect)
+        #expect(animator.currentCornerRadius == 0)
+
+        animator.setTarget(rect: nil, cornerRadius: 0)
+        #expect(animator.currentRect == nil && !animator.isAnimating)
     }
 
     // MARK: - Helpers

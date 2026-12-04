@@ -39,7 +39,6 @@ enum ShotSharedPalette {
     static let darkFrostPillNSColor = NSColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.84)
     static let darkFrostPillSurface = Color(nsColor: darkFrostPillNSColor)
     static let darkFrostBorder = Color.white.opacity(0.16)
-    static let darkFrostBorderCGColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.18)
     fileprivate static let darkFrostDivider = Color.white.opacity(0.16)
     static let recordCrimsonNSColor = NSColor(srgbRed: 0.88, green: 0.22, blue: 0.24, alpha: 1.0)
     static let recordCrimson = Color(nsColor: recordCrimsonNSColor)

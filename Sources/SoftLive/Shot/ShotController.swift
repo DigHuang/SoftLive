@@ -69,6 +69,8 @@ final class ShotController {
     @ObservationIgnored private var interceptPreferenceTask: Task<Void, Never>?
     @ObservationIgnored private var lastHotkeyTriggerTime: ContinuousClock.Instant?
     @ObservationIgnored private var ownedTempRecordingURLs: Set<URL> = []
+    @ObservationIgnored private let webAccessibilityWarmupStore = ShotWebAccessibilityWarmupStore()
+    @ObservationIgnored private var pendingElementDetector: ShotElementDetector?
 
     init(preferences: Preferences) {
         self.preferences = preferences
@@ -89,6 +91,12 @@ final class ShotController {
         hotkeyInterceptor?.stop()
         hotkeyInterceptor = nil
         unregisterShortcuts()
+        pendingElementDetector?.tearDown()
+        pendingElementDetector = nil
+        let warmupStore = webAccessibilityWarmupStore
+        Task {
+            await warmupStore.restoreAll()
+        }
         ownedTempRecordingURLs.forEach(ShotMediaExporter.removeFileIfTemporary)
         ownedTempRecordingURLs.removeAll()
     }
@@ -256,6 +264,22 @@ final class ShotController {
         (try? await ShotCaptureEngine.captureWindowPair(windowID: windowID)) ?? (nil, nil)
     }
 
+    /// Returns the prewarmed session-scoped Accessibility detector (or creates one lazily) without exposing AX APIs to UI.
+    func takeElementDetector() -> ShotElementDetector {
+        if let pending = pendingElementDetector {
+            pendingElementDetector = nil
+            return pending
+        }
+        let granted = ShotSystemHotkeyInterceptor.hasAccessibilityPermission()
+        if hasAccessibilityPermission != granted {
+            hasAccessibilityPermission = granted
+        }
+        return ShotElementDetector(
+            isAccessibilityEnabled: granted,
+            warmupStore: webAccessibilityWarmupStore
+        )
+    }
+
     // MARK: - Screenshot Entry Points
 
     func startCapture() {
@@ -352,6 +376,8 @@ final class ShotController {
     func cancelRecordingPreparation() {
         guard !isLaunchingRecording else { return }
         captureSlot.cancel()
+        pendingElementDetector?.tearDown()
+        pendingElementDetector = nil
         if recordingState == .preparing { recordingState = .idle }
         onDismissRecordingPrep?()
     }
@@ -929,14 +955,25 @@ final class ShotController {
         onFailure: @escaping (ShotController) -> Void
     ) {
         let excludeOwn = preferences.shotExcludeSoftLiveWindows
+        pendingElementDetector?.tearDown()
+        let detector = takeElementDetector()
+        detector.prewarmUnderCursor(excludingOwnWindows: excludeOwn)
+        pendingElementDetector = detector
+
         replaceTask(\.captureSlot) { [weak self] in
             guard let self else { return }
             do {
                 let snapshots = try await ShotCaptureEngine.captureAllDisplays(excludeOwnWindows: excludeOwn)
-                guard !Task.isCancelled, isStillValid(self) else { return }
+                guard !Task.isCancelled, isStillValid(self) else {
+                    self.pendingElementDetector?.tearDown()
+                    self.pendingElementDetector = nil
+                    return
+                }
                 onCaptured(self, snapshots)
             } catch {
                 guard !Task.isCancelled else { return }
+                self.pendingElementDetector?.tearDown()
+                self.pendingElementDetector = nil
                 onFailure(self)
                 self.refreshPermissionStatus()
                 self.showErrorToast(for: error, fallback: fallbackErrorMessage)
@@ -1025,6 +1062,8 @@ final class ShotController {
 
     private func endCaptureSession() {
         captureSlot.cancel()
+        pendingElementDetector?.tearDown()
+        pendingElementDetector = nil
         isCapturing = false
         onDismissSelectionOverlay?()
     }

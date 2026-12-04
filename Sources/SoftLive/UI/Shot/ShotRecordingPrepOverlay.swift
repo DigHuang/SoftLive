@@ -7,6 +7,7 @@ import SwiftUI
 /// Manages full-screen frozen recording preparation windows across all connected displays.
 final class ShotRecordingPrepSession {
     private weak let controller: ShotController?
+    private let elementDetector: ShotElementDetector
     private var windows: [ShotFrozenDisplayPanel<ShotRecordingPrepCanvasView>] = []
     private var isActive = true
     private var isSuspendedForPermissionPrompt = false
@@ -16,6 +17,7 @@ final class ShotRecordingPrepSession {
         controller: ShotController
     ) {
         self.controller = controller
+        self.elementDetector = controller.takeElementDetector()
 
         let initialOptions = controller.activeRecordingOptions
         let hasLastTarget = controller.lastRecordingTarget != nil
@@ -25,7 +27,8 @@ final class ShotRecordingPrepSession {
                 snapshot: snapshot,
                 initialOptions: initialOptions,
                 hasLastTarget: hasLastTarget,
-                hasAccessibilityPermission: controller.hasAccessibilityPermission
+                hasAccessibilityPermission: controller.hasAccessibilityPermission,
+                elementDetector: elementDetector
             )
             let window = ShotFrozenDisplayPanel(snapshot: snapshot, canvasView: canvasView) { [weak canvasView] event in
                 canvasView?.handleSpaceKey(pressed: event.type == .keyDown) == true
@@ -82,6 +85,7 @@ final class ShotRecordingPrepSession {
         isActive = false
         isSuspendedForPermissionPrompt = false
         ShotFrozenDisplayPanel.tearDownAll(&windows) { $0.tearDown() }
+        elementDetector.tearDown()
     }
 
     private func requestMicrophonePermission(
@@ -495,14 +499,7 @@ private struct ShotRecordingPrepTopBarView: View {
     @State private var hoveredID: String?
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(L10n.tr("拖拽框选或单击窗口", "Drag area or click window"))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.92))
-                .lineLimit(1)
-
-            ShotDarkFrostDivider(height: 14, horizontalPadding: 0)
-
+        HStack(spacing: 6) {
             topPill(id: "full", symbol: "display", title: L10n.tr("全屏", "Full Screen"), action: onSelectFullScreen)
 
             if hasLastTarget {
@@ -521,7 +518,7 @@ private struct ShotRecordingPrepTopBarView: View {
                 action: onCancel
             )
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 8)
         .frame(height: 34)
         .shotDarkFrostChrome(in: Capsule(), shadowOpacity: 0.36, shadowRadius: 14, shadowY: 5)
         .environment(\.colorScheme, .dark)
@@ -615,7 +612,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
     private var selectionKind: SelectionKind = .region
     private var selectionLocalRect: CGRect?
     private var cursorLocalPoint: CGPoint?
-    private var hoveredWindow: ShotWindowCandidate?
+    private let hoverController: ShotHoverHierarchyController
     private var spacePressed = false
     private var isTornDown = false
     private var trackingArea: NSTrackingArea?
@@ -629,9 +626,11 @@ private final class ShotRecordingPrepCanvasView: NSView {
         snapshot: ShotDisplaySnapshot,
         initialOptions: ShotRecordingOptions,
         hasLastTarget: Bool,
-        hasAccessibilityPermission: Bool
+        hasAccessibilityPermission: Bool,
+        elementDetector: ShotElementDetector
     ) {
         self.snapshot = snapshot
+        self.hoverController = ShotHoverHierarchyController(snapshot: snapshot, detector: elementDetector)
         self.dockState = ShotRecordingPrepDockState(
             options: initialOptions,
             hasLastTarget: hasLastTarget,
@@ -641,10 +640,11 @@ private final class ShotRecordingPrepCanvasView: NSView {
         super.init(frame: NSRect(origin: .zero, size: snapshot.frame.size))
         wantsLayer = true
 
-        if let initialHover = snapshot.initialCursorHoverState() {
-            cursorLocalPoint = initialHover.localPoint
-            hoveredWindow = initialHover.hoveredWindow
+        hoverController.attach(to: self)
+        hoverController.onUpdate = { [weak self] in
+            self?.needsDisplay = true
         }
+        cursorLocalPoint = hoverController.startInitialHoverIfCursorInside()
 
         mountTopBar()
     }
@@ -655,6 +655,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
     func tearDown() {
         isTornDown = true
         spacePressed = false
+        hoverController.tearDown()
         micPermissionTask?.cancel()
         micPermissionTask = nil
         dockHost.tearDown()
@@ -736,7 +737,8 @@ private final class ShotRecordingPrepCanvasView: NSView {
         cursorLocalPoint = local
         switch phase {
         case .hovering:
-            hoveredWindow = updateShotHoverWindow(at: local, in: snapshot)
+            focusShotOverlayIfNeeded()
+            hoverController.handleMouseMoved(to: local)
             updateCursorForCurrentState()
             needsDisplay = true
         case .ready:
@@ -749,9 +751,19 @@ private final class ShotRecordingPrepCanvasView: NSView {
     override func mouseExited(with event: NSEvent) {
         if case .hovering = phase {
             cursorLocalPoint = nil
-            hoveredWindow = nil
+            hoverController.handleMouseExited()
             needsDisplay = true
         }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard case .hovering = phase else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let local = snapshot.clampedLocalPoint(convert(event.locationInWindow, from: nil), in: bounds)
+        cursorLocalPoint = local
+        _ = hoverController.handleScrollWheel(with: event, at: local)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -765,6 +777,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
         switch phase {
         case .hovering:
             onSelectionStarted?()
+            hoverController.freezeForClickOrDrag(at: local)
             topBarHost?.isHidden = true
             phase = .draggingNew(start: local, current: local)
             updateCursorForCurrentState()
@@ -811,6 +824,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
             }
 
             resetToHovering()
+            hoverController.freezeForClickOrDrag(at: local)
             topBarHost?.isHidden = true
             phase = .draggingNew(start: local, current: local)
             updateCursorForCurrentState()
@@ -876,8 +890,8 @@ private final class ShotRecordingPrepCanvasView: NSView {
         case .draggingNew(let start, _):
             let dragDist = hypot(local.x - start.x, local.y - start.y)
             if dragDist < 4 {
-                if let candidate = hoveredWindow {
-                    selectWindow(candidate)
+                if let target = hoverController.activeTarget {
+                    selectHoveredTarget(target)
                     return
                 }
                 resetToHovering()
@@ -932,8 +946,8 @@ private final class ShotRecordingPrepCanvasView: NSView {
                 commitRecording()
                 return
             }
-            if case .hovering = phase, let hovered = hoveredWindow {
-                selectWindow(hovered)
+            if case .hovering = phase, let target = hoverController.activeTarget {
+                selectHoveredTarget(target)
                 return
             }
         }
@@ -960,6 +974,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
     }
 
     private func enterReadyPhase(selection: CGRect, kind: SelectionKind) {
+        hoverController.suspend()
         topBarHost?.isHidden = true
         selectionKind = kind
         dockState.isFullScreenSelected = if case .fullDisplay = kind { true } else { false }
@@ -968,6 +983,20 @@ private final class ShotRecordingPrepCanvasView: NSView {
         showDock(for: selection, reanchor: true)
         updateCursorForCurrentState()
         needsDisplay = true
+    }
+
+    private func selectHoveredTarget(_ target: ShotHoverTarget) {
+        switch target {
+        case .window(let candidate):
+            selectWindow(candidate)
+        case .element(let frame, _):
+            let clamped = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(frame), within: bounds)
+            guard clamped.width >= 8, clamped.height >= 8 else {
+                resetToHovering()
+                return
+            }
+            selectRegion(clamped)
+        }
     }
 
     private func selectRegion(_ rect: CGRect) {
@@ -997,6 +1026,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
         dockHost.hide(resetAnchor: true)
         topBarHost?.isHidden = false
         phase = .hovering
+        hoverController.resume(at: cursorLocalPoint)
         updateCursorForCurrentState()
         needsDisplay = true
     }
@@ -1154,19 +1184,18 @@ private final class ShotRecordingPrepCanvasView: NSView {
 
         let activeSelection = selectionLocalRect.flatMap { $0.width >= 2 && $0.height >= 2 ? $0 : nil }
         let isRoundedWindow: Bool = if case .window = selectionKind { true } else { false }
-        let activeHoveredWindow: ShotWindowCandidate? = if activeSelection == nil, case .hovering = phase {
-            hoveredWindow
+        let activeHoverPresentation: ShotHoverHighlightPresentation? = if activeSelection == nil, case .hovering = phase {
+            hoverController.presentation
         } else {
             nil
         }
 
-        // Dimmed scrim outside the selected target + hover highlight when hovering a window.
+        // Dimmed scrim outside the selected target + smoothly animated hover highlight.
         ShotOverlayDrawing.drawOverlayBackdrop(
             in: bounds,
-            snapshot: snapshot,
             selectionCutout: activeSelection,
             isSelectionRoundedWindow: isRoundedWindow,
-            hoveredWindow: activeHoveredWindow,
+            hoverPresentation: activeHoverPresentation,
             context: ctx
         )
 
@@ -1206,9 +1235,7 @@ private final class ShotRecordingPrepCanvasView: NSView {
         let pillText: String = switch selectionKind {
         case .fullDisplay:
             "\(L10n.tr("全屏", "Full Screen"))  ·  \(sizePart)"
-        case .window(let candidate):
-            "\(candidate.displayLabel)  ·  \(sizePart)"
-        case .region:
+        case .window, .region:
             sizePart
         }
 

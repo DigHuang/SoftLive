@@ -354,7 +354,7 @@ struct ShotPaneView: View {
         }
 
         return permissionRow(
-            title: L10n.tr("辅助功能（拦截 / 按键）", "Accessibility (Interception / Keys)"),
+            title: L10n.tr("辅助功能（局部 / 拦截 / 按键）", "Accessibility (Elements / Hotkeys)"),
             dotColor: dotColor,
             statusText: statusText,
             isWarning: isWarning,

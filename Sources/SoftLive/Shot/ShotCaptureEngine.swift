@@ -77,8 +77,6 @@ enum ShotCaptureEngine {
             return ShotWindowCandidate(
                 windowID: scWindow.windowID,
                 frame: appKitFrame,
-                title: scWindow.title ?? "",
-                appName: scWindow.owningApplication?.applicationName ?? "",
                 ownerPID: scWindow.owningApplication?.processID ?? 0,
                 windowLayer: scWindow.windowLayer
             )
@@ -101,6 +99,7 @@ enum ShotCaptureEngine {
                 ShotDisplaySnapshot(
                     displayID: display.displayID,
                     frame: captured.frame,
+                    primaryScreenHeight: primaryHeight,
                     scaleFactor: captured.scaleFactor,
                     image: captured.image,
                     windows: displayWindows
