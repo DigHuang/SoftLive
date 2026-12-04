@@ -38,6 +38,41 @@ nonisolated struct ShotScrollFrame: Sendable {
             bytesPerRow: Int,
             scaleFactor: CGFloat
         ) -> LumaSignature {
+            bgraData.withUnsafeBytes { raw in
+                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else {
+                    return LumaSignature(
+                        height: 0,
+                        sampleCount: 0,
+                        sampleXs: [],
+                        luma: [],
+                        coarseBuckets: [],
+                        pyramid4Buckets: [],
+                        pyramid4Energy: [],
+                        pyramid4Height: 0,
+                        rowEnergy: [],
+                        rowMaxJump: [],
+                        rowMean: []
+                    )
+                }
+                return build(
+                    fromBase: base,
+                    totalBytes: raw.count,
+                    width: width,
+                    height: height,
+                    bytesPerRow: bytesPerRow,
+                    scaleFactor: scaleFactor
+                )
+            }
+        }
+
+        static func build(
+            fromBase base: UnsafePointer<UInt8>,
+            totalBytes: Int,
+            width: Int,
+            height: Int,
+            bytesPerRow: Int,
+            scaleFactor: CGFloat
+        ) -> LumaSignature {
             let scale = max(scaleFactor, 1)
             let marginLeft: Int
             let marginRight: Int
@@ -80,45 +115,40 @@ nonisolated struct ShotScrollFrame: Sendable {
                 bucketCounts[bucket] += 1
             }
 
-            bgraData.withUnsafeBytes { raw in
-                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-                let totalBytes = raw.count
+            for y in 0..<height {
+                let rowOffset = y * bytesPerRow
+                let lumaRowOffset = y * sampleCount
+                let coarseRowOffset = y * coarseBucketCount
+                var lumaSum = 0
+                var energySum = 0
+                var maxJump = 0
+                var prevLuma = 0
 
-                for y in 0..<height {
-                    let rowOffset = y * bytesPerRow
-                    let lumaRowOffset = y * sampleCount
-                    let coarseRowOffset = y * coarseBucketCount
-                    var lumaSum = 0
-                    var energySum = 0
-                    var maxJump = 0
-                    var prevLuma = 0
-
-                    for k in 0..<sampleCount {
-                        let pxOffset = rowOffset + sampleXs[k] * 4
-                        guard pxOffset + 2 < totalBytes else { continue }
-                        let b = Int(base[pxOffset])
-                        let g = Int(base[pxOffset + 1])
-                        let r = Int(base[pxOffset + 2])
-                        let yVal = (29 * b + 150 * g + 77 * r) >> 8
-                        luma[lumaRowOffset + k] = UInt8(yVal)
-                        lumaSum += yVal
-                        coarse[coarseRowOffset + sampleBuckets[k]] += Float(yVal)
-                        if k > 0 {
-                            let jump = abs(yVal - prevLuma)
-                            energySum += jump
-                            if jump > maxJump { maxJump = jump }
-                        }
-                        prevLuma = yVal
+                for k in 0..<sampleCount {
+                    let pxOffset = rowOffset + sampleXs[k] * 4
+                    guard pxOffset + 2 < totalBytes else { continue }
+                    let b = Int(base[pxOffset])
+                    let g = Int(base[pxOffset + 1])
+                    let r = Int(base[pxOffset + 2])
+                    let yVal = (29 * b + 150 * g + 77 * r) >> 8
+                    luma[lumaRowOffset + k] = UInt8(yVal)
+                    lumaSum += yVal
+                    coarse[coarseRowOffset + sampleBuckets[k]] += Float(yVal)
+                    if k > 0 {
+                        let jump = abs(yVal - prevLuma)
+                        energySum += jump
+                        if jump > maxJump { maxJump = jump }
                     }
+                    prevLuma = yVal
+                }
 
-                    rowMean[y] = Float(lumaSum) / Float(sampleCount)
-                    rowEnergy[y] = sampleCount > 1 ? Float(energySum) / Float(sampleCount - 1) : 0
-                    rowMaxJump[y] = UInt8(min(255, maxJump))
-                    for b in 0..<coarseBucketCount {
-                        let count = bucketCounts[b]
-                        if count > 0 {
-                            coarse[coarseRowOffset + b] /= Float(count)
-                        }
+                rowMean[y] = Float(lumaSum) / Float(sampleCount)
+                rowEnergy[y] = sampleCount > 1 ? Float(energySum) / Float(sampleCount - 1) : 0
+                rowMaxJump[y] = UInt8(min(255, maxJump))
+                for b in 0..<coarseBucketCount {
+                    let count = bucketCounts[b]
+                    if count > 0 {
+                        coarse[coarseRowOffset + b] /= Float(count)
                     }
                 }
             }
@@ -167,20 +197,22 @@ nonisolated struct ShotScrollFrame: Sendable {
     let bgraData: Data
     let signature: LumaSignature
 
-    init?(pixelBuffer: CVPixelBuffer, scaleFactor: CGFloat) {
-        let width = CVPixelBufferGetWidth(pixelBuffer)
-        let height = CVPixelBufferGetHeight(pixelBuffer)
-        guard width >= 4, height >= 4 else { return nil }
+    /// Allocates an uninitialized 16-byte-aligned BGRA `Data` buffer so callers that immediately overwrite
+    /// every byte (`memcpy` / full rasterization) skip redundant multi-megabyte zero-filling.
+    static func allocateUninitializedData(byteCount: Int) -> Data {
+        guard byteCount > 0 else { return Data() }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: byteCount, alignment: 16)
+        return Data(bytesNoCopy: raw, count: byteCount, deallocator: .custom { ptr, _ in ptr.deallocate() })
+    }
 
-        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
-
-        guard let srcBase = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
-        let srcBytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+    static func copyTightBGRA(
+        from srcBase: UnsafeRawPointer,
+        width: Int,
+        height: Int,
+        srcBytesPerRow: Int
+    ) -> Data {
         let dstBytesPerRow = width * 4
-        guard srcBytesPerRow >= dstBytesPerRow else { return nil }
-
-        var data = Data(count: height * dstBytesPerRow)
+        var data = allocateUninitializedData(byteCount: height * dstBytesPerRow)
         data.withUnsafeMutableBytes { dstRaw in
             guard let dstBase = dstRaw.baseAddress else { return }
             if srcBytesPerRow == dstBytesPerRow {
@@ -195,7 +227,31 @@ nonisolated struct ShotScrollFrame: Sendable {
                 }
             }
         }
+        return data
+    }
 
+    init(width: Int, height: Int, bytesPerRow: Int, bgraData: Data, signature: LumaSignature) {
+        self.width = width
+        self.height = height
+        self.bytesPerRow = bytesPerRow
+        self.bgraData = bgraData
+        self.signature = signature
+    }
+
+    init?(pixelBuffer: CVPixelBuffer, scaleFactor: CGFloat) {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width >= 4, height >= 4 else { return nil }
+
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        guard let srcBase = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+        let srcBytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let dstBytesPerRow = width * 4
+        guard srcBytesPerRow >= dstBytesPerRow else { return nil }
+
+        let data = Self.copyTightBGRA(from: srcBase, width: width, height: height, srcBytesPerRow: srcBytesPerRow)
         self.width = width
         self.height = height
         self.bytesPerRow = dstBytesPerRow
@@ -247,23 +303,14 @@ nonisolated struct ShotScrollFrame: Sendable {
     }
 
     /// Copies only `yRange` scanlines into a standalone strip buffer so the parent frame can be freed.
-    func extractStrip(yRange: Range<Int>) -> ShotScrollStrip? {
+    func extractStripData(yRange: Range<Int>) -> (data: Data, height: Int)? {
         let lower = max(0, yRange.lowerBound)
         let upper = min(height, yRange.upperBound)
         guard upper > lower else { return nil }
         let startByte = lower * bytesPerRow
         let endByte = upper * bytesPerRow
-        let sliceData = Data(bgraData[startByte..<endByte])
-        return ShotScrollStrip(width: width, height: upper - lower, bytesPerRow: bytesPerRow, bgraData: sliceData)
+        return (Data(bgraData[startByte..<endByte]), upper - lower)
     }
-}
-
-/// Tightly-backed BGRA horizontal strip stored inside `ShotScrollStitcher` with zero parent-frame retention.
-nonisolated struct ShotScrollStrip: Sendable {
-    let width: Int
-    let height: Int
-    let bytesPerRow: Int
-    let bgraData: Data
 }
 
 /// Outcome of submitting a newly captured live frame to `ShotScrollStitcher`.
@@ -289,18 +336,28 @@ nonisolated enum ShotScrollMatchResult: Equatable, Sendable {
 ///   so sparse text pages, repeating rows, and macOS rubber-band overscroll never corrupt the output.
 nonisolated struct ShotScrollStitcher: Sendable {
     static let defaultMaxPixelHeight = 32_768
+    private static let activeRowEnergyThreshold: Float = 3.0
+    private static let robustRowDiffCap: Float = 28.0
 
-    struct StaticBands: Equatable, Sendable {
+    private struct StaticBands: Equatable, Sendable {
         let stickyTop: Int
         let stickyBottom: Int
         let isUnchanged: Bool
         let rowDiffs: [Float]
     }
 
-    enum ShiftEstimate: Equatable, Sendable {
-        case forward(dy: Int, overlapTop: Int, overlapBottom: Int, score: Float)
+    private enum ShiftEstimate: Equatable, Sendable {
+        case unchanged
+        case forward(dy: Int, overlapTop: Int, overlapBottom: Int, bodyResidual: Float)
         case backward(dy: Int)
         case mismatchTooFast
+    }
+
+    private struct RowSegment: Sendable {
+        let data: Data
+        let bytesPerRow: Int
+        let startRow: Int
+        let rowCount: Int
     }
 
     private struct PendingTail: Sendable {
@@ -326,7 +383,7 @@ nonisolated struct ShotScrollStitcher: Sendable {
 
     let maxPixelHeight: Int
 
-    private var committedStrips: [ShotScrollStrip] = []
+    private var committedStrips: [RowSegment] = []
     private var committedHeight = 0
     private var liveAnchor: ShotScrollFrame?
     private var anchorContentTop = 0
@@ -364,6 +421,69 @@ nonisolated struct ShotScrollStitcher: Sendable {
         frameCount = 0
     }
 
+    /// Fast live-capture entry point that builds the luma signature directly from a locked `CVPixelBuffer`
+    /// and rejects unchanged or max-height frames before copying the full BGRA pixel buffer.
+    mutating func append(
+        pixelBuffer: CVPixelBuffer,
+        scaleFactor: CGFloat
+    ) -> (result: ShotScrollMatchResult, frame: ShotScrollFrame?)? {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width >= 4, height >= 4 else { return nil }
+
+        if let anchor = liveAnchor {
+            guard width == anchor.width, height == anchor.height else {
+                return (.mismatchTooFast, nil)
+            }
+            if totalPixelHeight >= maxPixelHeight {
+                return (.reachedMaxHeight(totalHeight: maxPixelHeight), nil)
+            }
+        }
+
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        guard let srcBase = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+        let srcBytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let dstBytesPerRow = width * 4
+        guard srcBytesPerRow >= dstBytesPerRow else { return nil }
+
+        let signature = ShotScrollFrame.LumaSignature.build(
+            fromBase: srcBase.assumingMemoryBound(to: UInt8.self),
+            totalBytes: height * srcBytesPerRow,
+            width: width,
+            height: height,
+            bytesPerRow: srcBytesPerRow,
+            scaleFactor: scaleFactor
+        )
+
+        // Skip allocating/copying a full multi-megabyte BGRA buffer when the viewport is unchanged.
+        if let tail = pendingTail {
+            if Self.isFrameUnchanged(prev: tail.frame.signature, curr: signature) {
+                return (.unchanged, nil)
+            }
+        } else if let anchor = liveAnchor {
+            if Self.isFrameUnchanged(prev: anchor.signature, curr: signature) {
+                return (.unchanged, nil)
+            }
+        }
+
+        let bgraData = ShotScrollFrame.copyTightBGRA(
+            from: srcBase,
+            width: width,
+            height: height,
+            srcBytesPerRow: srcBytesPerRow
+        )
+        let frame = ShotScrollFrame(
+            width: width,
+            height: height,
+            bytesPerRow: dstBytesPerRow,
+            bgraData: bgraData,
+            signature: signature
+        )
+        return (append(frame), frame)
+    }
+
     mutating func append(_ frame: ShotScrollFrame) -> ShotScrollMatchResult {
         guard let anchor = liveAnchor else {
             liveAnchor = frame
@@ -395,20 +515,15 @@ nonisolated struct ShotScrollStitcher: Sendable {
         return result
     }
 
-    private struct RowSegment {
-        let data: Data
-        let bytesPerRow: Int
-        let startRow: Int
-        let rowCount: Int
-    }
-
     private func activeSegments() -> [RowSegment] {
         guard let anchor = liveAnchor else { return [] }
-        var segments: [RowSegment] = []
+        var segments = committedStrips
         segments.reserveCapacity(committedStrips.count + 2)
-        for strip in committedStrips where strip.height > 0 {
-            segments.append(RowSegment(data: strip.bgraData, bytesPerRow: strip.bytesPerRow, startRow: 0, rowCount: strip.height))
-        }
+        appendTailSegments(from: anchor, into: &segments)
+        return segments
+    }
+
+    private func appendTailSegments(from anchor: ShotScrollFrame, into segments: inout [RowSegment]) {
         if let tail = pendingTail {
             let anchorSlice = max(0, tail.seamYOld - anchorContentTop)
             if anchorSlice > 0 {
@@ -424,37 +539,113 @@ nonisolated struct ShotScrollStitcher: Sendable {
                 segments.append(RowSegment(data: anchor.bgraData, bytesPerRow: anchor.bytesPerRow, startRow: anchorContentTop, rowCount: anchorSlice))
             }
         }
-        return segments
     }
 
     /// Composites all committed strips plus the current anchor/tail into a pixel-exact `CGImage`.
     func makeFinalImage() -> CGImage? {
         guard let anchor = liveAnchor else { return nil }
+        return Self.compositeFinalImage(
+            segments: activeSegments(),
+            width: anchor.width,
+            bytesPerRow: anchor.bytesPerRow,
+            targetHeight: totalPixelHeight
+        )
+    }
+
+    /// Consuming finalizer that frees committed strips and anchor frames incrementally during compositing
+    /// to keep peak memory near 1x (instead of 2x) final image size on very tall Retina captures.
+    mutating func takeFinalImage() -> CGImage? {
+        guard let anchor = liveAnchor else { return nil }
         let width = anchor.width
         let bytesPerRow = anchor.bytesPerRow
         let targetHeight = totalPixelHeight
-        guard width > 0, targetHeight > 0 else { return nil }
+        guard width > 0, targetHeight > 0 else {
+            reset()
+            return nil
+        }
 
-        var composite = Data()
-        composite.reserveCapacity(targetHeight * bytesPerRow)
+        var tailSegments: [RowSegment] = []
+        tailSegments.reserveCapacity(2)
+        appendTailSegments(from: anchor, into: &tailSegments)
 
+        var strips = committedStrips
+        committedStrips = []
+        committedHeight = 0
+        liveAnchor = nil
+        anchorContentTop = 0
+        pendingTail = nil
+        frameCount = 0
+
+        var composite = ShotScrollFrame.allocateUninitializedData(byteCount: targetHeight * bytesPerRow)
         var rowsWritten = 0
-        for segment in activeSegments() {
-            guard rowsWritten < targetHeight else { break }
-            let clampedCount = min(segment.rowCount, targetHeight - rowsWritten)
-            let startByte = segment.startRow * segment.bytesPerRow
-            let endByte = (segment.startRow + clampedCount) * segment.bytesPerRow
-            guard startByte >= 0, endByte <= segment.data.count else { continue }
-            composite.append(segment.data[startByte..<endByte])
-            rowsWritten += clampedCount
+
+        composite.withUnsafeMutableBytes { dstRaw in
+            guard let dstBase = dstRaw.baseAddress else { return }
+
+            func copySegment(_ segment: RowSegment) {
+                guard rowsWritten < targetHeight else { return }
+                let clampedCount = min(segment.rowCount, targetHeight - rowsWritten)
+                let startByte = segment.startRow * segment.bytesPerRow
+                let byteCount = clampedCount * segment.bytesPerRow
+                guard startByte >= 0, startByte + byteCount <= segment.data.count else { return }
+                segment.data.withUnsafeBytes { srcRaw in
+                    guard let srcBase = srcRaw.baseAddress else { return }
+                    memcpy(dstBase.advanced(by: rowsWritten * bytesPerRow), srcBase.advanced(by: startByte), byteCount)
+                }
+                rowsWritten += clampedCount
+            }
+
+            // Copy and drop each committed strip in order so freed VM regions can be reclaimed while faulting composite pages.
+            for idx in strips.indices {
+                let seg = strips[idx]
+                strips[idx] = RowSegment(data: Data(), bytesPerRow: 0, startRow: 0, rowCount: 0)
+                copySegment(seg)
+            }
+            strips.removeAll(keepingCapacity: false)
+
+            for idx in tailSegments.indices {
+                let seg = tailSegments[idx]
+                tailSegments[idx] = RowSegment(data: Data(), bytesPerRow: 0, startRow: 0, rowCount: 0)
+                copySegment(seg)
+            }
         }
 
         guard rowsWritten > 0 else { return nil }
         return Self.makeCGImage(fromBGRA: composite, width: width, height: rowsWritten)
     }
 
+    private static func compositeFinalImage(
+        segments: [RowSegment],
+        width: Int,
+        bytesPerRow: Int,
+        targetHeight: Int
+    ) -> CGImage? {
+        guard width > 0, targetHeight > 0 else { return nil }
+
+        var composite = ShotScrollFrame.allocateUninitializedData(byteCount: targetHeight * bytesPerRow)
+        var rowsWritten = 0
+        composite.withUnsafeMutableBytes { dstRaw in
+            guard let dstBase = dstRaw.baseAddress else { return }
+            for segment in segments {
+                guard rowsWritten < targetHeight else { break }
+                let clampedCount = min(segment.rowCount, targetHeight - rowsWritten)
+                let startByte = segment.startRow * segment.bytesPerRow
+                let byteCount = clampedCount * segment.bytesPerRow
+                guard startByte >= 0, startByte + byteCount <= segment.data.count else { continue }
+                segment.data.withUnsafeBytes { srcRaw in
+                    guard let srcBase = srcRaw.baseAddress else { return }
+                    memcpy(dstBase.advanced(by: rowsWritten * bytesPerRow), srcBase.advanced(by: startByte), byteCount)
+                }
+                rowsWritten += clampedCount
+            }
+        }
+
+        guard rowsWritten > 0 else { return nil }
+        return makeCGImage(fromBGRA: composite, width: width, height: rowsWritten)
+    }
+
     /// Produces a compact downsampled preview strip for real-time HUD feedback without allocating a full-res composite.
-    func makePreviewImage(maxWidth: Int = 220, maxHeight: Int = 2400) -> CGImage? {
+    func makePreviewImage(maxWidth: Int = 220, maxHeight: Int = 960) -> CGImage? {
         guard let anchor = liveAnchor else { return nil }
         let srcWidth = anchor.width
         let srcHeight = totalPixelHeight
@@ -472,13 +663,13 @@ nonisolated struct ShotScrollStitcher: Sendable {
         let segments = activeSegments()
         guard !segments.isEmpty else { return nil }
 
-        var xMap = [Int](repeating: 0, count: dstWidth)
+        var xByteOffsets = [Int](repeating: 0, count: dstWidth)
         for dx in 0..<dstWidth {
-            xMap[dx] = min(srcWidth - 1, (dx * srcWidth) / dstWidth)
+            xByteOffsets[dx] = min(srcWidth - 1, (dx * srcWidth) / dstWidth) * 4
         }
 
         let dstBytesPerRow = dstWidth * 4
-        var previewData = Data(count: dstHeight * dstBytesPerRow)
+        var previewData = ShotScrollFrame.allocateUninitializedData(byteCount: dstHeight * dstBytesPerRow)
 
         var segmentOffsets = [Int](repeating: 0, count: segments.count)
         var running = 0
@@ -490,32 +681,57 @@ nonisolated struct ShotScrollStitcher: Sendable {
 
         previewData.withUnsafeMutableBytes { dstRaw in
             guard let dstBase = dstRaw.bindMemory(to: UInt8.self).baseAddress else { return }
-            var segIdx = 0
+            xByteOffsets.withUnsafeBufferPointer { xOffBuf in
+                var dy = 0
+                var segIdx = 0
 
-            for dy in 0..<dstHeight {
-                let srcY = min(
-                    running - 1,
-                    rowStartSrc + (dy * coveredSrcHeight) / max(1, dstHeight)
-                )
-                while segIdx + 1 < segments.count && srcY >= segmentOffsets[segIdx] + segments[segIdx].rowCount {
-                    segIdx += 1
-                }
-                let seg = segments[segIdx]
-                let localRow = seg.startRow + (srcY - segmentOffsets[segIdx])
-                let srcRowOffset = localRow * seg.bytesPerRow
-                let dstRowOffset = dy * dstBytesPerRow
+                while dy < dstHeight {
+                    let firstSrcY = min(
+                        running - 1,
+                        rowStartSrc + (dy * coveredSrcHeight) / max(1, dstHeight)
+                    )
+                    while segIdx + 1 < segments.count && firstSrcY >= segmentOffsets[segIdx] + segments[segIdx].rowCount {
+                        segIdx += 1
+                    }
+                    let seg = segments[segIdx]
+                    let segStart = segmentOffsets[segIdx]
+                    let segEnd = segStart + seg.rowCount
+                    let isLastSegment = segIdx + 1 == segments.count
 
-                seg.data.withUnsafeBytes { srcRaw in
-                    guard let srcBase = srcRaw.bindMemory(to: UInt8.self).baseAddress else { return }
-                    let srcLimit = srcRaw.count
-                    for dx in 0..<dstWidth {
-                        let sx = srcRowOffset + xMap[dx] * 4
-                        guard sx + 3 < srcLimit else { continue }
-                        let dd = dstRowOffset + dx * 4
-                        dstBase[dd] = srcBase[sx]
-                        dstBase[dd + 1] = srcBase[sx + 1]
-                        dstBase[dd + 2] = srcBase[sx + 2]
-                        dstBase[dd + 3] = 255
+                    // Lock each segment's bytes once for all consecutive preview rows falling inside it.
+                    seg.data.withUnsafeBytes { srcRaw in
+                        guard let srcBase = srcRaw.bindMemory(to: UInt8.self).baseAddress else {
+                            dy += 1
+                            return
+                        }
+                        let srcLimit = srcRaw.count
+                        while dy < dstHeight {
+                            let srcY = min(
+                                running - 1,
+                                rowStartSrc + (dy * coveredSrcHeight) / max(1, dstHeight)
+                            )
+                            if !isLastSegment && srcY >= segEnd { break }
+
+                            let localRow = seg.startRow + (srcY - segStart)
+                            let srcRowOffset = localRow * seg.bytesPerRow
+                            let dstRowOffset = dy * dstBytesPerRow
+
+                            for dx in 0..<dstWidth {
+                                let sx = srcRowOffset + xOffBuf[dx]
+                                let dd = dstRowOffset + dx * 4
+                                if sx + 2 < srcLimit {
+                                    dstBase[dd] = srcBase[sx]
+                                    dstBase[dd + 1] = srcBase[sx + 1]
+                                    dstBase[dd + 2] = srcBase[sx + 2]
+                                } else {
+                                    dstBase[dd] = 0
+                                    dstBase[dd + 1] = 0
+                                    dstBase[dd + 2] = 0
+                                }
+                                dstBase[dd + 3] = 255
+                            }
+                            dy += 1
+                        }
                     }
                 }
             }
@@ -531,12 +747,11 @@ nonisolated struct ShotScrollStitcher: Sendable {
         against anchor: ShotScrollFrame,
         previousHeight: Int
     ) -> ShotScrollMatchResult {
-        // Fast check against pendingTail when already partially scrolled.
-        if let tail = pendingTail {
-            let tailBands = Self.detectStaticBands(prev: tail.frame.signature, curr: frame.signature)
-            if tailBands.isUnchanged {
-                return .unchanged
-            }
+        // Fast allocation-free check against pendingTail when already partially scrolled.
+        if let tail = pendingTail,
+           Self.isFrameUnchanged(prev: tail.frame.signature, curr: frame.signature)
+        {
+            return .unchanged
         }
 
         let bands = Self.detectStaticBands(prev: anchor.signature, curr: frame.signature)
@@ -549,13 +764,19 @@ nonisolated struct ShotScrollStitcher: Sendable {
 
         let estimate = Self.estimateVerticalShift(prev: anchor, curr: frame, bands: bands)
         switch estimate {
+        case .unchanged:
+            if let tail = pendingTail {
+                return .scrolledBackward(shift: tail.dy)
+            }
+            return .unchanged
+
         case .backward(let dy):
             return .scrolledBackward(shift: dy)
 
         case .mismatchTooFast:
             return .mismatchTooFast
 
-        case .forward(let dy, let overlapTop, let overlapBottom, _):
+        case .forward(let dy, let overlapTop, let overlapBottom, let bodyResidual):
             if let tail = pendingTail {
                 if dy == tail.dy {
                     return .unchanged
@@ -572,43 +793,47 @@ nonisolated struct ShotScrollStitcher: Sendable {
                 overlapTop: overlapTop,
                 overlapBottom: overlapBottom,
                 stickyTop: bands.stickyTop,
-                anchorContentTop: anchorContentTop
+                anchorContentTop: anchorContentTop,
+                bodyResidual: bodyResidual
             ) else {
                 return .mismatchTooFast
             }
 
             let movingHeight = max(1, frame.height - bands.stickyTop - bands.stickyBottom)
             let commitStride = min(160, max(28, movingHeight / 5))
+            let candidateTail = PendingTail(frame: frame, dy: dy, seamYNew: seam.seamYNew, seamYOld: seam.seamYOld)
+            let shouldCommit = dy >= commitStride
 
-            if dy >= commitStride {
-                let candidateTail = PendingTail(frame: frame, dy: dy, seamYNew: seam.seamYNew, seamYOld: seam.seamYOld)
+            if shouldCommit {
                 commitPendingTail(candidateTail)
-                let newHeight = totalPixelHeight
-                if newHeight >= maxPixelHeight {
-                    return .reachedMaxHeight(totalHeight: maxPixelHeight)
-                }
-                return .stitched(deltaHeight: max(0, newHeight - previousHeight), totalHeight: newHeight)
             } else {
-                pendingTail = PendingTail(frame: frame, dy: dy, seamYNew: seam.seamYNew, seamYOld: seam.seamYOld)
-                let newHeight = totalPixelHeight
-                if newHeight >= maxPixelHeight {
-                    if let tail = pendingTail {
-                        commitPendingTail(tail)
-                    }
-                    return .reachedMaxHeight(totalHeight: maxPixelHeight)
-                }
-                return .pendingAdvance(deltaHeight: max(0, newHeight - previousHeight), totalHeight: newHeight)
+                pendingTail = candidateTail
             }
+
+            let newHeight = totalPixelHeight
+            if newHeight >= maxPixelHeight {
+                if !shouldCommit, let tail = pendingTail {
+                    commitPendingTail(tail)
+                }
+                return .reachedMaxHeight(totalHeight: maxPixelHeight)
+            }
+
+            let delta = max(0, newHeight - previousHeight)
+            return shouldCommit
+                ? .stitched(deltaHeight: delta, totalHeight: newHeight)
+                : .pendingAdvance(deltaHeight: delta, totalHeight: newHeight)
         }
     }
 
     private mutating func commitPendingTail(_ tail: PendingTail) {
         guard let anchor = liveAnchor else { return }
         if tail.seamYOld > anchorContentTop,
-           let strip = anchor.extractStrip(yRange: anchorContentTop..<tail.seamYOld)
+           let extracted = anchor.extractStripData(yRange: anchorContentTop..<tail.seamYOld)
         {
-            committedStrips.append(strip)
-            committedHeight += strip.height
+            committedStrips.append(
+                RowSegment(data: extracted.data, bytesPerRow: anchor.bytesPerRow, startRow: 0, rowCount: extracted.height)
+            )
+            committedHeight += extracted.height
         }
         liveAnchor = tail.frame
         anchorContentTop = tail.seamYNew
@@ -616,10 +841,43 @@ nonisolated struct ShotScrollStitcher: Sendable {
         frameCount += 1
     }
 
-    // MARK: - Pure Matching Algorithms (Exposed for Unit Tests)
+    // MARK: - Pure Matching Algorithms
+
+    /// Allocation-free early-exit check for whether two frames are effectively identical.
+    private static func isFrameUnchanged(
+        prev: ShotScrollFrame.LumaSignature,
+        curr: ShotScrollFrame.LumaSignature
+    ) -> Bool {
+        let height = min(prev.height, curr.height)
+        let sampleCount = min(prev.sampleCount, curr.sampleCount)
+        guard height > 0, sampleCount > 0 else { return true }
+
+        let minChangedRows = max(2, height / 250)
+        var changedRows = 0
+        var maxDiff: Float = 0
+
+        return prev.luma.withUnsafeBufferPointer { pLuma in
+            curr.luma.withUnsafeBufferPointer { cLuma in
+                for y in 0..<height {
+                    let offset = y * sampleCount
+                    var sum = 0
+                    for k in 0..<sampleCount {
+                        sum += abs(Int(pLuma[offset + k]) - Int(cLuma[offset + k]))
+                    }
+                    let meanDiff = Float(sum) / Float(sampleCount)
+                    if meanDiff > 2.5 { changedRows += 1 }
+                    if meanDiff > maxDiff { maxDiff = meanDiff }
+                    if changedRows >= minChangedRows || maxDiff >= 6.0 {
+                        return false
+                    }
+                }
+                return true
+            }
+        }
+    }
 
     /// Classifies unchanged frames and detects textured sticky top headers and bottom footers.
-    static func detectStaticBands(
+    private static func detectStaticBands(
         prev: ShotScrollFrame.LumaSignature,
         curr: ShotScrollFrame.LumaSignature
     ) -> StaticBands {
@@ -633,19 +891,23 @@ nonisolated struct ShotScrollStitcher: Sendable {
         var changedRows = 0
         var maxDiff: Float = 0
 
-        for y in 0..<height {
-            let offset = y * sampleCount
-            var sum = 0
-            for k in 0..<sampleCount {
-                sum += abs(Int(prev.luma[offset + k]) - Int(curr.luma[offset + k]))
-            }
-            let meanDiff = Float(sum) / Float(sampleCount)
-            rowDiffs[y] = meanDiff
-            if meanDiff > 2.5 {
-                changedRows += 1
-            }
-            if meanDiff > maxDiff {
-                maxDiff = meanDiff
+        prev.luma.withUnsafeBufferPointer { pLuma in
+            curr.luma.withUnsafeBufferPointer { cLuma in
+                for y in 0..<height {
+                    let offset = y * sampleCount
+                    var sum = 0
+                    for k in 0..<sampleCount {
+                        sum += abs(Int(pLuma[offset + k]) - Int(cLuma[offset + k]))
+                    }
+                    let meanDiff = Float(sum) / Float(sampleCount)
+                    rowDiffs[y] = meanDiff
+                    if meanDiff > 2.5 {
+                        changedRows += 1
+                    }
+                    if meanDiff > maxDiff {
+                        maxDiff = meanDiff
+                    }
+                }
             }
         }
 
@@ -702,10 +964,10 @@ nonisolated struct ShotScrollStitcher: Sendable {
             while y <= min(12, maxTop - 24) {
                 if rowDiffs[y] <= staticThreshold {
                     var bandEnd = y
-                    while bandEnd < maxTop && rowDiffs[bandEnd] <= staticThreshold {
+                    while bandEnd < height && rowDiffs[bandEnd] <= staticThreshold {
                         bandEnd += 1
                     }
-                    if bandEnd - y >= 24 && isTexturedStaticBand(y..<bandEnd, minFeatures: 4) {
+                    if bandEnd <= maxTop && bandEnd - y >= 24 && isTexturedStaticBand(y..<bandEnd, minFeatures: 4) {
                         stickyTop = bandEnd
                         break
                     }
@@ -736,7 +998,7 @@ nonisolated struct ShotScrollStitcher: Sendable {
     }
 
     /// Estimates pixel-exact vertical scroll shift between `prev` and `curr` inside the non-sticky moving region.
-    static func estimateVerticalShift(
+    private static func estimateVerticalShift(
         prev: ShotScrollFrame,
         curr: ShotScrollFrame,
         bands: StaticBands
@@ -772,10 +1034,10 @@ nonisolated struct ShotScrollStitcher: Sendable {
             isForward: true
         ) {
             return .forward(
-                dy: forward.dy,
+                dy: forward.candidate.dy,
                 overlapTop: movingTop,
-                overlapBottom: movingBottom - forward.dy,
-                score: forward.score
+                overlapBottom: movingBottom - forward.candidate.dy,
+                bodyResidual: forward.bodyResidual
             )
         }
 
@@ -789,11 +1051,66 @@ nonisolated struct ShotScrollStitcher: Sendable {
             maxShift: maxBackwardShift,
             zeroShiftScore: zeroShiftScore,
             isForward: false
-        ), backward.score <= 8.0 {
-            return .backward(dy: backward.dy)
+        ), backward.candidate.score <= 8.0 {
+            return .backward(dy: backward.candidate.dy)
+        }
+
+        // Stage 4: Localized in-place UI updates (blinking caret, spinner, hover highlight, ticking clock) with no scroll.
+        // If no shifted alignment won and the vast majority of moving and textured rows stay static at dy == 0,
+        // treat the frame as unchanged instead of flashing a false "Too fast" warning.
+        var staticMovingRows = 0
+        var activeMovingRows = 0
+        var staticActiveRows = 0
+        for y in movingTop..<movingBottom {
+            let isStatic = bands.rowDiffs[y] <= 3.0
+            if isStatic { staticMovingRows += 1 }
+            if pSig.rowEnergy[y] >= activeRowEnergyThreshold || cSig.rowEnergy[y] >= activeRowEnergyThreshold {
+                activeMovingRows += 1
+                if isStatic { staticActiveRows += 1 }
+            }
+        }
+        let staticRatio = Float(staticMovingRows) / Float(movingHeight)
+        let activeStaticRatio = activeMovingRows > 0
+            ? Float(staticActiveRows) / Float(activeMovingRows)
+            : staticRatio
+        if staticRatio >= 0.85 && activeStaticRatio >= 0.80 && zeroShiftScore <= 5.0 {
+            return .unchanged
         }
 
         return .mismatchTooFast
+    }
+
+    @inline(__always)
+    private static func weightedRowScore(
+        allSum: Float,
+        allCount: Int,
+        activeSum: Float,
+        activeCount: Int,
+        emptyValue: Float
+    ) -> Float {
+        let allMean = allCount > 0 ? allSum / Float(allCount) : emptyValue
+        if activeCount >= 2 {
+            return 0.7 * (activeSum / Float(activeCount)) + 0.3 * allMean
+        }
+        return allMean
+    }
+
+    @inline(__always)
+    private static func oddRowStep(overlap: Int, targetSamples: Int) -> Int {
+        // Force an odd stride so even-aligned 2x Retina elements never alias dy with dy ± 1.
+        max(1, overlap / targetSamples) | 1
+    }
+
+    @inline(__always)
+    private static func alignedRowPair(
+        base: Int,
+        offset: Int,
+        dy: Int,
+        isForward: Bool
+    ) -> (yPrev: Int, yCurr: Int) {
+        isForward
+            ? (base + dy + offset, base + offset)
+            : (base + offset, base + dy + offset)
     }
 
     private static func computeZeroShiftScore(
@@ -809,20 +1126,22 @@ nonisolated struct ShotScrollStitcher: Sendable {
         var activeCount = 0
 
         for y in movingTop..<movingBottom {
-            let diff = rowDiffs[y]
+            let diff = min(robustRowDiffCap, rowDiffs[y])
             allSum += diff
             allCount += 1
-            if prev.rowEnergy[y] >= 3.0 || curr.rowEnergy[y] >= 3.0 {
+            if prev.rowEnergy[y] >= activeRowEnergyThreshold || curr.rowEnergy[y] >= activeRowEnergyThreshold {
                 activeSum += diff
                 activeCount += 1
             }
         }
 
-        let allMean = allCount > 0 ? allSum / Float(allCount) : 0
-        if activeCount >= 2 {
-            return 0.7 * (activeSum / Float(activeCount)) + 0.3 * allMean
-        }
-        return allMean
+        return weightedRowScore(
+            allSum: allSum,
+            allCount: allCount,
+            activeSum: activeSum,
+            activeCount: activeCount,
+            emptyValue: 0
+        )
     }
 
     private static func findBestShift(
@@ -833,7 +1152,7 @@ nonisolated struct ShotScrollStitcher: Sendable {
         maxShift: Int,
         zeroShiftScore: Float,
         isForward: Bool
-    ) -> ScoredShift? {
+    ) -> (candidate: ScoredShift, bodyResidual: Float)? {
         let pSig = prev.signature
         let cSig = curr.signature
         let movingHeight = movingBottom - movingTop
@@ -994,6 +1313,7 @@ nonisolated struct ShotScrollStitcher: Sendable {
         let maxLumaThreshold: Float = isForward ? 12.0 : 8.0
         let maxRGBThreshold: Float = isForward ? 14.0 : 9.5
 
+        let bodyResidual = best.rgb.activeInlierMAD.isFinite ? best.rgb.activeInlierMAD : best.rgb.mad
         if best.candidate.activeCount >= minActive {
             let improvesOverZero = best.candidate.score < zeroShiftScore * 0.65
                 || (zeroShiftScore - best.candidate.score >= 3.0 && best.candidate.score <= 6.0)
@@ -1002,13 +1322,16 @@ nonisolated struct ShotScrollStitcher: Sendable {
                 && improvesOverZero
             // Robust partial-occluder match: handles translucent Liquid Glass sticky headers/footers or floating buttons
             // that shift color slightly on scroll while >= 60% of textured overlap rows align pixel-for-pixel.
+            // Require overall robust RGB error to beat `dy == 0` so stationary in-place animations never phantom-match `dy = 1`.
             let robustOccludedMatch = isForward
+                && zeroShiftScore >= 4.0
+                && best.rgb.mad < zeroShiftScore * 0.85
                 && best.rgb.activeInlierRatio >= 0.60
                 && best.rgb.allInlierRatio >= 0.58
                 && best.rgb.activeInlierMAD <= 6.5
                 && best.rgb.activeInlierMAD < zeroShiftScore * 0.45
             guard standardMatch || robustOccludedMatch else { return nil }
-            return best.candidate
+            return (best.candidate, bodyResidual)
         }
 
         // Low-texture fallback (e.g. smooth vertical color gradient with no sharp horizontal edges).
@@ -1018,7 +1341,7 @@ nonisolated struct ShotScrollStitcher: Sendable {
               best.rgb.mad < zeroShiftScore * 0.45
         else { return nil }
 
-        return best.candidate
+        return (best.candidate, bodyResidual)
     }
 
     private static func evaluateBucketShift(
@@ -1037,7 +1360,6 @@ nonisolated struct ShotScrollStitcher: Sendable {
 
         let rowStep = max(1, overlap / maxSamples)
         let buckets = ShotScrollFrame.LumaSignature.coarseBucketCount
-        let robustCap: Float = 28.0
 
         return prevBuckets.withUnsafeBufferPointer { pBuf in
             currBuckets.withUnsafeBufferPointer { cBuf in
@@ -1050,29 +1372,30 @@ nonisolated struct ShotScrollStitcher: Sendable {
 
                         var i = 0
                         while i < overlap {
-                            let yPrev = isForward ? (start + dy + i) : (start + i)
-                            let yCurr = isForward ? (start + i) : (start + dy + i)
+                            let (yPrev, yCurr) = alignedRowPair(base: start, offset: i, dy: dy, isForward: isForward)
                             let pOff = yPrev * buckets
                             let cOff = yCurr * buckets
                             var diff: Float = 0
                             for b in 0..<buckets {
                                 diff += abs(pBuf[pOff + b] - cBuf[cOff + b])
                             }
-                            diff = min(robustCap, diff / Float(buckets))
+                            diff = min(robustRowDiffCap, diff / Float(buckets))
                             allSum += diff
                             allCount += 1
-                            if pE[yPrev] >= 3.0 || cE[yCurr] >= 3.0 {
+                            if pE[yPrev] >= activeRowEnergyThreshold || cE[yCurr] >= activeRowEnergyThreshold {
                                 activeSum += diff
                                 activeCount += 1
                             }
                             i += rowStep
                         }
 
-                        let allMean = allCount > 0 ? allSum / Float(allCount) : .greatestFiniteMagnitude
-                        if activeCount >= 2 {
-                            return 0.7 * (activeSum / Float(activeCount)) + 0.3 * allMean
-                        }
-                        return allMean
+                        return weightedRowScore(
+                            allSum: allSum,
+                            allCount: allCount,
+                            activeSum: activeSum,
+                            activeCount: activeCount,
+                            emptyValue: .greatestFiniteMagnitude
+                        )
                     }
                 }
             }
@@ -1093,9 +1416,7 @@ nonisolated struct ShotScrollStitcher: Sendable {
         }
 
         let sampleCount = prev.sampleCount
-        // Force an odd stride so even-aligned 2x Retina elements never alias dy with dy ± 1.
-        let rawStep = max(1, overlapH / 160)
-        let rowStep = rawStep == 1 ? 1 : (rawStep | 1)
+        let rowStep = oddRowStep(overlap: overlapH, targetSamples: 160)
 
         return prev.luma.withUnsafeBufferPointer { pLuma in
             curr.luma.withUnsafeBufferPointer { cLuma in
@@ -1111,19 +1432,18 @@ nonisolated struct ShotScrollStitcher: Sendable {
 
                             var i = 0
                             while i < overlapH {
-                                let yPrev = isForward ? (movingTop + dy + i) : (movingTop + i)
-                                let yCurr = isForward ? (movingTop + i) : (movingTop + dy + i)
+                                let (yPrev, yCurr) = alignedRowPair(base: movingTop, offset: i, dy: dy, isForward: isForward)
                                 let pOff = yPrev * sampleCount
                                 let cOff = yCurr * sampleCount
                                 var sum = 0
                                 for k in 0..<sampleCount {
                                     sum += abs(Int(pLuma[pOff + k]) - Int(cLuma[cOff + k]))
                                 }
-                                let diff = min(Float(28.0), Float(sum) / Float(sampleCount))
+                                let diff = min(robustRowDiffCap, Float(sum) / Float(sampleCount))
                                 allSum += diff
                                 allCount += 1
 
-                                if pEnergy[yPrev] >= 3.0 || cEnergy[yCurr] >= 3.0 {
+                                if pEnergy[yPrev] >= activeRowEnergyThreshold || cEnergy[yCurr] >= activeRowEnergyThreshold {
                                     activeSum += diff
                                     activeCount += 1
                                 }
@@ -1136,11 +1456,14 @@ nonisolated struct ShotScrollStitcher: Sendable {
                                 i += rowStep
                             }
 
-                            let allMean = allCount > 0 ? allSum / Float(allCount) : .greatestFiniteMagnitude
                             let hasVerticalGradient = allCount > 2 && (verticalGradSum / Float(allCount - 1)) >= 1.2
-                            let score: Float = activeCount >= 2
-                                ? (0.7 * (activeSum / Float(activeCount)) + 0.3 * allMean)
-                                : allMean
+                            let score = weightedRowScore(
+                                allSum: allSum,
+                                allCount: allCount,
+                                activeSum: activeSum,
+                                activeCount: activeCount,
+                                emptyValue: .greatestFiniteMagnitude
+                            )
 
                             return ScoredShift(
                                 dy: dy,
@@ -1176,12 +1499,10 @@ nonisolated struct ShotScrollStitcher: Sendable {
         let sampleCount = sampleXs.count
         guard sampleCount > 0 else { return fallback }
 
-        let rawStep = max(1, overlapH / 220)
-        let rowStep = rawStep == 1 ? 1 : (rawStep | 1)
+        let rowStep = oddRowStep(overlap: overlapH, targetSamples: 220)
         let pStride = prev.bytesPerRow
         let cStride = curr.bytesPerRow
         let inlierThreshold: Float = 10.0
-        let robustCap: Float = 28.0
 
         return prev.bgraData.withUnsafeBytes { pRaw in
             curr.bgraData.withUnsafeBytes { cRaw in
@@ -1199,8 +1520,7 @@ nonisolated struct ShotScrollStitcher: Sendable {
 
                 var i = 0
                 while i < overlapH {
-                    let yPrev = isForward ? (movingTop + dy + i) : (movingTop + i)
-                    let yCurr = isForward ? (movingTop + i) : (movingTop + dy + i)
+                    let (yPrev, yCurr) = alignedRowPair(base: movingTop, offset: i, dy: dy, isForward: isForward)
                     let pRow = yPrev * pStride
                     let cRow = yCurr * cStride
                     var diffSum = 0
@@ -1215,13 +1535,15 @@ nonisolated struct ShotScrollStitcher: Sendable {
                     }
 
                     let rawMAD = Float(diffSum) / Float(sampleCount * 3)
-                    let cappedMAD = min(robustCap, rawMAD)
+                    let cappedMAD = min(robustRowDiffCap, rawMAD)
                     allSum += cappedMAD
                     allCount += 1
                     if rawMAD <= inlierThreshold {
                         allInliers += 1
                     }
-                    if prev.signature.rowEnergy[yPrev] >= 3.0 || curr.signature.rowEnergy[yCurr] >= 3.0 {
+                    if prev.signature.rowEnergy[yPrev] >= activeRowEnergyThreshold
+                        || curr.signature.rowEnergy[yCurr] >= activeRowEnergyThreshold
+                    {
                         activeSum += cappedMAD
                         activeCount += 1
                         if rawMAD <= inlierThreshold {
@@ -1232,10 +1554,13 @@ nonisolated struct ShotScrollStitcher: Sendable {
                     i += rowStep
                 }
 
-                let allMean = allCount > 0 ? allSum / Float(allCount) : .greatestFiniteMagnitude
-                let mad: Float = activeCount >= 2
-                    ? (0.7 * (activeSum / Float(activeCount)) + 0.3 * allMean)
-                    : allMean
+                let mad = weightedRowScore(
+                    allSum: allSum,
+                    allCount: allCount,
+                    activeSum: activeSum,
+                    activeCount: activeCount,
+                    emptyValue: .greatestFiniteMagnitude
+                )
                 let allInlierRatio = allCount > 0 ? Float(allInliers) / Float(allCount) : 0
                 let activeInlierRatio = activeCount > 0 ? Float(activeInliers) / Float(activeCount) : 0
                 let activeInlierMAD = activeInliers > 0
@@ -1259,18 +1584,30 @@ nonisolated struct ShotScrollStitcher: Sendable {
         overlapTop: Int,
         overlapBottom: Int,
         stickyTop: Int,
-        anchorContentTop: Int
+        anchorContentTop: Int,
+        bodyResidual: Float
     ) -> (seamYNew: Int, seamYOld: Int)? {
-        let minAllowed = max(overlapTop, anchorContentTop - dy + 1)
-        guard minAllowed < overlapBottom else { return nil }
+        let minAllowed = max(overlapTop, anchorContentTop - dy)
+        if minAllowed >= overlapBottom {
+            // If a newly appearing sticky footer shrank `overlapBottom` below `anchorContentTop - dy`,
+            // perform a zero-row handoff from `anchor` into `curr` so `anchorContentTop` moves back into the moving band.
+            let fallbackYNew = anchorContentTop - dy
+            if fallbackYNew >= overlapTop, fallbackYNew >= 0, fallbackYNew < curr.height, anchorContentTop < prev.height {
+                return (seamYNew: fallbackYNew, seamYOld: anchorContentTop)
+            }
+            return nil
+        }
 
         let availableOverlap = overlapBottom - minAllowed
         let shadowClearance = stickyTop > 0 ? min(14, availableOverlap / 4) : 0
         let searchStart = min(minAllowed + shadowClearance, overlapBottom - 1)
-        // Scan up to 35% of the frame height if needed so translucent glass sticky headers (whose backdrop shifts
-        // slightly on scroll) are skipped cleanly until the first true pixel-matched scrolling row.
-        let translucentScanLimit = max(40, Int(Double(curr.height) * 0.35))
-        let searchEnd = min(searchStart + translucentScanLimit, overlapBottom)
+        // Anchor the translucent-header scan window to `overlapTop` (never ratcheting downward from `anchorContentTop`)
+        // and keep the seam safely above `overlapBottom - 1` so future frames cannot deadlock.
+        let maxSeamFromTop = overlapTop + max(40, Int(Double(curr.height) * 0.35))
+        let tailMargin = availableOverlap > 2 ? min(16, availableOverlap / 3) : 0
+        let maxSafeSeam = max(searchStart + 1, overlapBottom - tailMargin)
+        let searchEnd = min(maxSafeSeam, max(searchStart + 16, maxSeamFromTop))
+        let cleanRowThreshold = max(1.5, min(5.0, bodyResidual * 1.5 + 1.0))
 
         let sampleCount = prev.sampleCount
         var bestY = searchStart
@@ -1295,8 +1632,8 @@ nonisolated struct ShotScrollStitcher: Sendable {
                     if err < bestErr {
                         bestErr = err
                         bestY = y
-                        // Stop promptly once we find a clean matching row near the top of the moving overlap.
-                        if err <= 1.0 { break }
+                        // Stop promptly once a row matches the verified scrolling body residual.
+                        if err <= cleanRowThreshold { break }
                     }
                 }
             }

@@ -143,12 +143,6 @@ final class ShotRecordingEngine {
         ShotSystemSettings.open("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
     }
 
-    /// Maps an AppKit global screen rectangle (bottom-left origin) into display-local top-left logical points
-    /// expected by `SCStreamConfiguration.sourceRect`.
-    nonisolated static func displayLocalSourceRect(screenRect: CGRect, displayFrame: CGRect) -> CGRect {
-        ShotCoordinateMath.displayLocalSourceRect(screenRect: screenRect, displayFrame: displayFrame)
-    }
-
     /// Computes even pixel dimensions bounded by VideoToolbox hardware encoder limits (4096 px H.264, 7680 px HEVC).
     nonisolated static func alignedVideoDimensions(
         logicalSize: CGSize,
@@ -209,21 +203,24 @@ final class ShotRecordingEngine {
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw ShotRecordingError.targetUnavailable
             }
-            let matchedScreen = screens.first { ShotCoordinateMath.screenDisplayID(for: $0) == displayID }
-            let displayFrame = matchedScreen?.frame ?? ShotCoordinateMath.quartzToAppKit(
-                rect: display.frame,
-                primaryScreenHeight: primaryHeight
+            let geometry = ShotCaptureEngine.resolveDisplayGeometry(
+                for: display,
+                screens: screens,
+                primaryHeight: primaryHeight
             )
-            scaleFactor = matchedScreen?.backingScaleFactor ?? 2.0
+            scaleFactor = geometry.scaleFactor
             if case .region(let regionRect, _) = target {
-                let localRect = Self.displayLocalSourceRect(screenRect: regionRect, displayFrame: displayFrame)
+                let localRect = ShotCoordinateMath.displayLocalSourceRect(
+                    screenRect: regionRect,
+                    displayFrame: geometry.frame
+                )
                 guard localRect.width >= 2, localRect.height >= 2 else {
                     throw ShotRecordingError.targetUnavailable
                 }
                 logicalSize = localRect.size
                 sourceRect = localRect
             } else {
-                logicalSize = displayFrame.size
+                logicalSize = geometry.frame.size
                 sourceRect = nil
             }
             filter = ShotCaptureEngine.makeDisplayFilter(
@@ -264,19 +261,14 @@ final class ShotRecordingEngine {
             }
         )
 
-        let config = SCStreamConfiguration()
-        config.width = dims.width
-        config.height = dims.height
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(options.fps.rawValue))
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.colorSpaceName = CGColorSpace.sRGB
-        config.captureDynamicRange = .SDR
-        config.captureResolution = .best
-        config.showsCursor = true
-        config.scalesToFit = true
-        config.preservesAspectRatio = true
-        config.queueDepth = 6
-        if let sourceRect { config.sourceRect = sourceRect }
+        let config = ShotCaptureEngine.makeStreamConfiguration(
+            width: dims.width,
+            height: dims.height,
+            fps: options.fps.rawValue,
+            sourceRect: sourceRect,
+            showsCursor: true,
+            queueDepth: 6
+        )
         if isSingleWindow {
             config.ignoreShadowsSingleWindow = true
             config.shouldBeOpaque = true
@@ -330,7 +322,11 @@ final class ShotRecordingEngine {
         }
         stream = nil
         session = nil
-        await Self.stopAndDetach(stream: scStream, output: activeSession)
+        await ShotCaptureEngine.stopAndDetach(
+            stream: scStream,
+            output: activeSession,
+            outputTypes: Self.allStreamOutputTypes
+        )
         return try await activeSession.finish(at: CMClockGetTime(CMClockGetHostTimeClock()))
     }
 
@@ -341,7 +337,13 @@ final class ShotRecordingEngine {
         session = nil
         activeSession?.cancel()
         if let activeStream {
-            Task.detached { try? await activeStream.stopCapture() }
+            Task {
+                await ShotCaptureEngine.stopAndDetach(
+                    stream: activeStream,
+                    output: activeSession,
+                    outputTypes: Self.allStreamOutputTypes
+                )
+            }
         }
     }
 
@@ -353,19 +355,17 @@ final class ShotRecordingEngine {
         session = nil
         activeSession?.cancel()
         if let activeStream {
-            await Self.stopAndDetach(stream: activeStream, output: activeSession)
+            await ShotCaptureEngine.stopAndDetach(
+                stream: activeStream,
+                output: activeSession,
+                outputTypes: Self.allStreamOutputTypes
+            )
         }
     }
 
     // MARK: - Helpers
 
-    private static func stopAndDetach(stream: SCStream, output: (any SCStreamOutput)?) async {
-        try? await stream.stopCapture()
-        guard let output else { return }
-        for type: SCStreamOutputType in [.screen, .audio, .microphone] {
-            try? stream.removeStreamOutput(output, type: type)
-        }
-    }
+    private static let allStreamOutputTypes: [SCStreamOutputType] = [.screen, .audio, .microphone]
 
     private func defaultMicrophoneChannelCount() -> Int {
         guard let device = AVCaptureDevice.default(for: .audio),
@@ -639,11 +639,7 @@ private nonisolated final class RecordingSession: NSObject, SCStreamOutput, SCSt
     // MARK: - Sample Handlers (always on writerQueue)
 
     private func handleVideoSample(_ sampleBuffer: CMSampleBuffer) {
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let statusRaw = attachments.first?[.status] as? Int,
-              let status = SCFrameStatus(rawValue: statusRaw),
-              status == .complete,
-              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+        guard let pixelBuffer = ShotCaptureEngine.completeScreenPixelBuffer(from: sampleBuffer),
               videoInput.isReadyForMoreMediaData
         else { return }
 

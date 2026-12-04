@@ -31,6 +31,55 @@ extension NSWindow {
     }
 }
 
+/// Shared screen-clamped placement math for floating dark-frost Shot HUD control bars (recording & scrolling).
+nonisolated enum ShotFloatingControlBarLayout {
+    static func clampedOrigin(
+        desiredX: CGFloat,
+        desiredY: CGFloat,
+        size: CGSize,
+        visibleFrame: CGRect,
+        shadowInset: CGFloat = 18
+    ) -> CGPoint {
+        let minX = visibleFrame.minX + 8 - shadowInset
+        let maxX = max(minX, visibleFrame.maxX - size.width - 8 + shadowInset)
+        let clampedX = min(max(minX, desiredX), maxX)
+
+        let minY = visibleFrame.minY - shadowInset + 4
+        let maxY = max(minY, visibleFrame.maxY - size.height + shadowInset - 4)
+        let clampedY = min(max(minY, desiredY), maxY)
+        return CGPoint(x: round(clampedX), y: round(clampedY))
+    }
+
+    static func origin(
+        size: CGSize,
+        targetRect: CGRect,
+        visibleFrame: CGRect,
+        forceBottomDock: Bool = false,
+        shadowInset: CGFloat = 18,
+        margin: CGFloat = 12
+    ) -> CGPoint {
+        let visibleHeight = size.height - shadowInset * 2
+        let desiredX = targetRect.midX - size.width / 2
+        let desiredY: CGFloat
+        if forceBottomDock {
+            desiredY = visibleFrame.minY + 18 - shadowInset
+        } else if targetRect.minY - margin - visibleHeight >= visibleFrame.minY + 8 {
+            desiredY = targetRect.minY - margin - visibleHeight - shadowInset
+        } else if targetRect.maxY + margin + visibleHeight <= visibleFrame.maxY - 8 {
+            desiredY = targetRect.maxY + margin - shadowInset
+        } else {
+            desiredY = visibleFrame.minY + 18 - shadowInset
+        }
+        return clampedOrigin(
+            desiredX: desiredX,
+            desiredY: desiredY,
+            size: size,
+            visibleFrame: visibleFrame,
+            shadowInset: shadowInset
+        )
+    }
+}
+
 extension NSPanel {
     /// Configures common non-activating floating panel behavior across Shot HUD, toast, pin, and card panels.
     func configureShotFloatingPanel(

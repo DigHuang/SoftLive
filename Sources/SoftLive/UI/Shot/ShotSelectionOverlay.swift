@@ -263,7 +263,7 @@ private final class ShotSelectionCanvasView: NSView {
             return true
         }
 
-        guard let sel = selectionLocalRect else {
+        guard intent != .scrollCapture, let sel = selectionLocalRect else {
             return super.performKeyEquivalent(with: event)
         }
 
@@ -540,14 +540,12 @@ private final class ShotSelectionCanvasView: NSView {
                 ShotCoordinateMath.normalizedRect(from: start, to: local),
                 within: bounds
             )
-            let minEdge: CGFloat = intent == .scrollCapture ? 24 : 4
-            guard rect.width >= minEdge, rect.height >= minEdge else {
-                cancelPendingSelectionToHovering()
+            if intent == .scrollCapture {
+                startScrollCaptureIfValid(for: rect)
                 return
             }
-
-            if intent == .scrollCapture {
-                beginScrollCapture(for: rect)
+            guard rect.width >= 4, rect.height >= 4 else {
+                cancelPendingSelectionToHovering()
                 return
             }
 
@@ -621,7 +619,11 @@ private final class ShotSelectionCanvasView: NSView {
                 return
             }
             if let sel = selectionLocalRect {
-                finish(selection: sel, action: .followPreference)
+                if intent == .scrollCapture {
+                    startScrollCaptureIfValid(for: sel)
+                } else {
+                    finish(selection: sel, action: .followPreference)
+                }
                 return
             }
             if case .hovering = phase, let target = hoverController.activeTarget {
@@ -763,11 +765,7 @@ private final class ShotSelectionCanvasView: NSView {
     private func selectHoveredTarget(_ target: ShotHoverTarget) {
         if intent == .scrollCapture {
             let clamped = ShotCoordinateMath.clampedRect(snapshot.screenRectToLocal(target.frame), within: bounds)
-            guard clamped.width >= 24, clamped.height >= 24 else {
-                cancelPendingSelectionToHovering()
-                return
-            }
-            beginScrollCapture(for: clamped)
+            startScrollCaptureIfValid(for: clamped)
             return
         }
         switch target {
@@ -1001,6 +999,7 @@ private final class ShotSelectionCanvasView: NSView {
 
     private func showToolbar(for selection: CGRect, reanchor: Bool) {
         syncHistoryState()
+        toolbarState.canStartScrollCapture = selection.width >= 24 && selection.height >= 24
         let hasSubPanel = toolbarState.isBeautifyOpen
             || toolbarState.liveText.hasSelection
             || (toolbarState.activeTool?.hasStyleOptions == true)
@@ -1047,7 +1046,7 @@ private final class ShotSelectionCanvasView: NSView {
                     self?.toggleWindowShadow()
                 },
                 onStartScrollCapture: { [weak self] in
-                    guard let self, let sel = self.selectionLocalRect else { return }
+                    guard let self, let sel = self.selectionLocalRect, sel.width >= 24, sel.height >= 24 else { return }
                     self.beginScrollCapture(for: sel)
                 },
                 onCopySelectedText: { [weak self] in
@@ -1069,9 +1068,17 @@ private final class ShotSelectionCanvasView: NSView {
 
     // MARK: - Commit & Delivery
 
-    private func beginScrollCapture(for selection: CGRect) {
-        guard !isFinishing, !isTornDown else { return }
-        textSession.commit(save: false)
+    private func startScrollCaptureIfValid(for rect: CGRect) {
+        guard rect.width >= 24, rect.height >= 24 else {
+            cancelPendingSelectionToHovering()
+            return
+        }
+        beginScrollCapture(for: rect)
+    }
+
+    private func prepareToCommit(saveText: Bool) -> ShotBeautifyConfig? {
+        guard !isFinishing, !isTornDown else { return nil }
+        textSession.commit(save: saveText)
         liveTextDebounceTask?.cancel()
         liveTextDebounceTask = nil
         liveTextOverlay.deactivate()
@@ -1081,29 +1088,28 @@ private final class ShotSelectionCanvasView: NSView {
         if currentBeautify.isEnabled {
             onRememberBeautifyStyle?(currentBeautify)
         }
+        return currentBeautify
+    }
+
+    private func beginScrollCapture(for selection: CGRect) {
+        guard let currentBeautify = prepareToCommit(saveText: false) else { return }
         let target = ShotScrollTarget(
             rect: snapshot.localRectToScreen(selection),
             displayID: snapshot.displayID,
             beautify: currentBeautify
         )
         onBeginScrollCapture?(target)
+        if !isTornDown {
+            isFinishing = false
+        }
     }
 
     private func finish(selection: CGRect, action: ShotImmediateAction) {
-        guard !isFinishing, !isTornDown else { return }
-        textSession.commit(save: true)
-        liveTextDebounceTask?.cancel()
-        liveTextDebounceTask = nil
-        liveTextOverlay.deactivate()
-        isFinishing = true
+        guard let currentBeautify = prepareToCommit(saveText: true) else { return }
 
         let screenRect = snapshot.localRectToScreen(selection)
         let shotSelection = ShotSelection(rect: screenRect, displayID: snapshot.displayID)
         let currentAnnotations = annotations
-        let currentBeautify = toolbarState.beautify
-        if currentBeautify.isEnabled {
-            onRememberBeautifyStyle?(currentBeautify)
-        }
 
         let deliverRegion: () -> Void = { [weak self] in
             guard let self else { return }
@@ -1250,11 +1256,19 @@ private final class ShotSelectionCanvasView: NSView {
                 .font: NSFont.systemFont(ofSize: 12, weight: .medium),
                 .foregroundColor: NSColor.white.withAlphaComponent(0.95),
             ]
+            let topBarInset = NSScreen.shotScreen(for: snapshot.displayID).map {
+                max(0, $0.frame.maxY - $0.visibleFrame.maxY)
+            } ?? 0
+            let pillY = ShotScrollHUDLayout.guidancePillOriginY(
+                boundsHeight: bounds.height,
+                topBarInset: topBarInset,
+                pillHeight: 30
+            )
             ShotOverlayDrawing.drawPill(
                 hint,
                 attributes: attrs,
                 origin: { size in
-                    CGPoint(x: round((bounds.width - size.width) / 2), y: max(16, bounds.height - 64))
+                    CGPoint(x: round((bounds.width - size.width) / 2), y: pillY)
                 },
                 horizontalPadding: 14,
                 height: 30,

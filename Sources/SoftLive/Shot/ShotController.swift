@@ -53,6 +53,8 @@ final class ShotController {
     private(set) var scrollState: ShotScrollState = .idle
     private(set) var activeScrollTarget: ShotScrollTarget?
     private(set) var scrollProgress: ShotScrollProgress?
+    private(set) var scrollFeedback: ShotScrollFeedback = .ready
+    private(set) var scrollPreview: ShotScrollPreviewSnapshot?
 
     /// Presenters bound by the UI layer (`ShotCoordinator`) so `Shot/` never imports `UI/`.
     @ObservationIgnored var onPresentSelectionOverlay: (([ShotDisplaySnapshot], ShotCaptureIntent) -> Void)?
@@ -298,9 +300,7 @@ final class ShotController {
     // MARK: - Screenshot Entry Points
 
     func startCapture() {
-        guard !isLaunchingRecording, !recordingState.isActiveSession,
-              !isLaunchingScrollCapture, !scrollState.isActiveSession
-        else { return }
+        guard !isRecordingBusy, !isScrollCaptureBusy else { return }
         if recordingState == .preparing { cancelRecordingPreparation() }
         if scrollState == .selecting { cancelScrollCapture() }
         if isCapturing { cancelCapture(); return }
@@ -319,9 +319,7 @@ final class ShotController {
     }
 
     func repeatLastCapture() {
-        guard !isLaunchingRecording, !recordingState.isActiveSession,
-              !isLaunchingScrollCapture, !scrollState.isActiveSession
-        else { return }
+        guard !isRecordingBusy, !isScrollCaptureBusy else { return }
         if isCapturing { endCaptureSession() }
         if recordingState == .preparing { cancelRecordingPreparation() }
         if scrollState == .selecting { cancelScrollCapture() }
@@ -369,8 +367,12 @@ final class ShotController {
         !scrollState.isActiveSession && (scrollSlot.isActive || scrollEngine != nil || activeScrollTarget != nil)
     }
 
+    private var isScrollCaptureBusy: Bool {
+        isLaunchingScrollCapture || scrollState.isActiveSession
+    }
+
     func startScrollCapture() {
-        guard !isLaunchingRecording, !recordingState.isActiveSession else { return }
+        guard !isRecordingBusy else { return }
         if isLaunchingScrollCapture { cancelScrollCapture(); return }
         switch scrollState {
         case .selecting: cancelScrollCapture(); return
@@ -395,9 +397,7 @@ final class ShotController {
     }
 
     func beginScrollCapture(target: ShotScrollTarget) {
-        guard !isLaunchingRecording, !recordingState.isActiveSession,
-              !scrollState.isActiveSession, !scrollSlot.isActive, scrollEngine == nil
-        else { return }
+        guard !isRecordingBusy, !isScrollCaptureBusy else { return }
         guard ensureScreenCapturePermission() else {
             cancelScrollCapture()
             return
@@ -407,6 +407,8 @@ final class ShotController {
         refreshAccessibilityStatus()
         activeScrollTarget = target
         scrollProgress = nil
+        scrollFeedback = .ready
+        scrollPreview = nil
 
         onWillStartScrollCapture?(target)
         let hasHUDHooks = onWillStartScrollCapture != nil || onScrollHUDWindowNumbers != nil
@@ -415,7 +417,7 @@ final class ShotController {
         replaceTask(\.scrollSlot) { [weak self] in
             guard let self else { return }
 
-            if hasHUDHooks {
+            if hasHUDHooks && !excludeOwn {
                 try? await Task.sleep(for: .milliseconds(30))
                 guard !Task.isCancelled else { return }
             }
@@ -424,7 +426,7 @@ final class ShotController {
             let engine = ShotScrollEngine()
             engine.onProgress = { [weak self] progress in
                 guard let self, self.scrollState == .capturing || self.isLaunchingScrollCapture else { return }
-                self.scrollProgress = progress
+                self.applyScrollProgress(progress, targetHeight: target.rect.height)
             }
             engine.onUnexpectedStop = { [weak self] error in
                 self?.handleUnexpectedScrollStop(error)
@@ -467,6 +469,9 @@ final class ShotController {
         guard scrollState == .capturing, let engine = scrollEngine else { return }
         if engine.isAutoScrolling {
             engine.setAutoScroll(false)
+            return
+        }
+        if engine.consumeRecentLocalMouseInterrupt() {
             return
         }
 
@@ -550,8 +555,12 @@ final class ShotController {
         !recordingState.isActiveSession && (recordingSlot.isActive || recordingEngine != nil || activeRecordingTarget != nil)
     }
 
+    private var isRecordingBusy: Bool {
+        isLaunchingRecording || recordingState.isActiveSession
+    }
+
     func startRecordingPreparation() {
-        guard !isLaunchingScrollCapture, !scrollState.isActiveSession else { return }
+        guard !isScrollCaptureBusy else { return }
         if isLaunchingRecording { cancelRecording(); return }
         switch recordingState {
         case .preparing: cancelRecordingPreparation(); return
@@ -823,6 +832,7 @@ final class ShotController {
         beautify: ShotBeautifyConfig,
         immediateAction: ShotImmediateAction = .followPreference
     ) {
+        if scrollState == .selecting { scrollState = .idle }
         endCaptureSession()
         lastSelection = selection
         let doc = ShotDocument(baseImage: image, scaleFactor: scaleFactor, annotations: annotations, beautify: beautify)
@@ -830,6 +840,7 @@ final class ShotController {
     }
 
     func copyColorSample(_ color: ShotColor, asRGB: Bool) {
+        if scrollState == .selecting { scrollState = .idle }
         endCaptureSession()
         let text = asRGB ? color.rgbString : color.hexString
         ShotRenderer.copyTextToPasteboard(text)
@@ -1254,6 +1265,17 @@ final class ShotController {
         )
     }
 
+    private func applyScrollProgress(_ progress: ShotScrollProgress, targetHeight: CGFloat) {
+        scrollProgress = progress
+        if scrollFeedback != progress.feedback {
+            scrollFeedback = progress.feedback
+        }
+        let ratioTenths = max(10, Int((CGFloat(progress.logicalHeight) / max(1, targetHeight) * 10).rounded()))
+        if scrollPreview?.image !== progress.previewImage || scrollPreview?.heightRatioTenths != ratioTenths {
+            scrollPreview = ShotScrollPreviewSnapshot(image: progress.previewImage, heightRatioTenths: ratioTenths)
+        }
+    }
+
     private func resetScrollRuntime(cancelTasks: Bool = false) {
         if cancelTasks {
             scrollSlot.cancel()
@@ -1263,6 +1285,8 @@ final class ShotController {
         scrollState = .idle
         activeScrollTarget = nil
         scrollProgress = nil
+        scrollFeedback = .ready
+        scrollPreview = nil
     }
 
     private func isDocumentActiveInUI(_ id: UUID) -> Bool {

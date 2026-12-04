@@ -30,6 +30,17 @@ nonisolated enum ShotScrollHUDLayout {
         return CGRect(x: round(x), y: round(clampedY), width: panelWidth, height: round(height))
     }
 
+    /// Computes the AppKit bottom-left origin Y for the centered scrolling-capture guidance pill so it
+    /// always sits cleanly below both the menu bar and any MacBook Pro camera notch.
+    static func guidancePillOriginY(
+        boundsHeight: CGFloat,
+        topBarInset: CGFloat,
+        pillHeight: CGFloat = 30
+    ) -> CGFloat {
+        let topClearance = max(44, max(0, topBarInset) + 14)
+        return max(16, boundsHeight - topClearance - pillHeight)
+    }
+
     static func controlBarOrigin(
         size: CGSize,
         targetRect: CGRect,
@@ -37,26 +48,48 @@ nonisolated enum ShotScrollHUDLayout {
         shadowInset: CGFloat = 18,
         margin: CGFloat = 12
     ) -> CGPoint {
-        let visibleHeight = size.height - shadowInset * 2
-        let desiredX = targetRect.midX - size.width / 2
-        let clampedX = min(
-            max(visibleFrame.minX + 8 - shadowInset, desiredX),
-            max(visibleFrame.minX + 8 - shadowInset, visibleFrame.maxX - size.width - 8 + shadowInset)
+        ShotFloatingControlBarLayout.origin(
+            size: size,
+            targetRect: targetRect,
+            visibleFrame: visibleFrame,
+            shadowInset: shadowInset,
+            margin: margin
         )
+    }
+}
 
-        let desiredY: CGFloat
-        if targetRect.minY - margin - visibleHeight >= visibleFrame.minY + 8 {
-            desiredY = targetRect.minY - margin - visibleHeight - shadowInset
-        } else if targetRect.maxY + margin + visibleHeight <= visibleFrame.maxY - 8 {
-            desiredY = targetRect.maxY + margin - shadowInset
-        } else {
-            desiredY = visibleFrame.minY + 18 - shadowInset
+private extension ShotScrollFeedback {
+    var statusNSColor: NSColor {
+        switch self {
+        case .tooFast, .reachedLimit:
+            SoftLiveTheme.warningNSColor
+        case .reachedBottom:
+            .systemGreen
+        case .ready, .stitching, .autoScrolling, .scrolledBackward:
+            SoftLiveTheme.accentNSColor
         }
+    }
 
-        let minY = visibleFrame.minY - shadowInset + 4
-        let maxY = max(minY, visibleFrame.maxY - size.height + shadowInset - 4)
-        let clampedY = min(max(minY, desiredY), maxY)
-        return CGPoint(x: round(clampedX), y: round(clampedY))
+    var statusColor: Color {
+        switch self {
+        case .tooFast, .reachedLimit:
+            SoftLiveTheme.warning
+        case .reachedBottom:
+            .green
+        case .ready, .stitching, .autoScrolling, .scrolledBackward:
+            SoftLiveTheme.accent
+        }
+    }
+
+    var bannerSymbol: String? {
+        switch self {
+        case .tooFast, .reachedLimit:
+            "exclamationmark.triangle.fill"
+        case .reachedBottom:
+            "checkmark.circle.fill"
+        case .ready, .stitching, .autoScrolling, .scrolledBackward:
+            nil
+        }
     }
 }
 
@@ -81,8 +114,8 @@ final class ShotScrollHUDSession {
         borderPanel = border
 
         let preview = ShotScrollPreviewPanel(
-            target: target,
             screenVisibleFrame: visibleFrame,
+            targetRect: target.rect,
             controller: controller
         )
         preview.orderFrontRegardless()
@@ -124,13 +157,7 @@ final class ShotScrollHUDSession {
     func tearDown() {
         guard !isTornDown else { return }
         isTornDown = true
-        removeKeyMonitors()
-
-        borderPanel?.tearDown()
-        borderPanel = nil
-
-        previewPanel?.tearDown()
-        previewPanel = nil
+        enterFinalizingState()
 
         controlBarPanel?.tearDown()
         controlBarPanel = nil
@@ -212,7 +239,7 @@ private final class ShotScrollBorderPanel: NSPanel {
         contentView = borderView
 
         stateTask = Task { [weak self, weak controller] in
-            for await feedback in Observations({ controller?.scrollProgress?.feedback ?? .ready }) {
+            for await feedback in Observations({ controller?.scrollFeedback ?? .ready }) {
                 guard let self, !self.isTornDown, controller != nil else { break }
                 self.borderView.feedback = feedback
             }
@@ -244,20 +271,12 @@ private final class ShotScrollBorderView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dashColor: NSColor = switch feedback {
-        case .tooFast, .reachedLimit:
-            NSColor.systemOrange
-        case .reachedBottom:
-            NSColor.systemGreen
-        case .ready, .stitching, .autoScrolling, .scrolledBackward:
-            NSColor.controlAccentColor
-        }
         ShotOverlayDrawing.drawDashedRectBorder(
             in: bounds,
             inset: 1.5,
             baseColor: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.78),
             baseWidth: 1.5,
-            dashColor: dashColor.withAlphaComponent(0.96).cgColor,
+            dashColor: feedback.statusNSColor.withAlphaComponent(0.96).cgColor,
             dashWidth: 1.75,
             dashPattern: [7, 5],
             in: ctx
@@ -272,12 +291,12 @@ private final class ShotScrollPreviewPanel: NSPanel {
     private var isTornDown = false
 
     init(
-        target: ShotScrollTarget,
         screenVisibleFrame: NSRect,
+        targetRect: CGRect,
         controller: ShotController
     ) {
         let initialFrame = ShotScrollHUDLayout.previewPanelFrame(
-            targetRect: target.rect,
+            targetRect: targetRect,
             visibleFrame: screenVisibleFrame
         )
 
@@ -295,7 +314,7 @@ private final class ShotScrollPreviewPanel: NSPanel {
         isMovableByWindowBackground = true
 
         let host = FirstMouseHostingView(
-            rootView: ShotScrollPreviewContentView(target: target, controller: controller)
+            rootView: ShotScrollPreviewContentView(controller: controller)
         )
         host.frame = NSRect(origin: .zero, size: initialFrame.size)
         host.autoresizingMask = [.width, .height]
@@ -315,14 +334,11 @@ private final class ShotScrollPreviewPanel: NSPanel {
 }
 
 private struct ShotScrollPreviewContentView: View {
-    let target: ShotScrollTarget
     let controller: ShotController
 
     var body: some View {
-        let progress = controller.scrollProgress
-        let targetLogicalHeight = max(1, target.rect.height)
-        let currentLogicalHeight = progress.map { CGFloat($0.logicalHeight) } ?? targetLogicalHeight
-        let ratio = max(1.0, currentLogicalHeight / targetLogicalHeight)
+        let preview = controller.scrollPreview
+        let ratio = Double(preview?.heightRatioTenths ?? 10) / 10.0
 
         VStack(spacing: 6) {
             HStack(spacing: 6) {
@@ -343,7 +359,7 @@ private struct ShotScrollPreviewContentView: View {
             .padding(.horizontal, 8)
             .padding(.top, 8)
 
-            ShotScrollPreviewImageRepresentable(image: progress?.previewImage)
+            ShotScrollPreviewImageRepresentable(image: preview?.image)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay {
@@ -447,9 +463,14 @@ private final class ShotScrollPreviewImageView: NSView {
 private final class ShotScrollControlBarPanel: NSPanel {
     fileprivate static let shadowInset: CGFloat = 18
 
+    private final class SizeRelay {
+        var onSizeChanged: ((CGSize) -> Void)?
+    }
+
     private let screenVisibleFrame: NSRect
+    private let sizeRelay = SizeRelay()
     private var host: FirstMouseHostingView<ShotScrollControlBarObservedView>?
-    private var layoutTask: Task<Void, Never>?
+    private var refitTask: Task<Void, Never>?
     private var isTornDown = false
 
     init(
@@ -459,16 +480,15 @@ private final class ShotScrollControlBarPanel: NSPanel {
     ) {
         self.screenVisibleFrame = screenVisibleFrame
 
-        let rootView = ShotScrollControlBarObservedView(target: target, controller: controller)
-        let hostingView = FirstMouseHostingView(rootView: rootView, sizingOptions: [.intrinsicContentSize])
-        hostingView.layoutSubtreeIfNeeded()
-        let fitting = hostingView.fittingSize
-        hostingView.sizingOptions = []
-
-        let size = NSSize(
-            width: max(220, ceil(fitting.width) + 4),
-            height: max(76, ceil(fitting.height) + 4)
+        let relay = sizeRelay
+        let rootView = ShotScrollControlBarObservedView(
+            target: target,
+            controller: controller,
+            onSizeChanged: { size in relay.onSizeChanged?(size) }
         )
+        let hostingView = FirstMouseHostingView(rootView: rootView)
+        let fitting = hostingView.measureFittingSize()
+        let size = Self.panelSize(for: fitting)
 
         super.init(
             contentRect: NSRect(origin: .zero, size: size),
@@ -496,16 +516,9 @@ private final class ShotScrollControlBarPanel: NSPanel {
         )
         setFrameOrigin(origin)
 
-        layoutTask = Task { [weak self, weak controller] in
-            for await _ in Observations({
-                (controller?.scrollState, controller?.scrollProgress?.feedback, controller?.scrollProgress?.isAutoScrolling)
-            }) {
-                guard let self, !self.isTornDown, controller != nil else { break }
-                // Wait one runloop turn for SwiftUI to reflect the new text width before refitting horizontally.
-                try? await Task.sleep(for: .milliseconds(16))
-                guard !Task.isCancelled, !self.isTornDown else { break }
-                self.refitPreservingBottomCenter()
-            }
+        sizeRelay.onSizeChanged = { [weak self] newSize in
+            guard let self, !self.isTornDown else { return }
+            self.scheduleRefit(to: newSize)
         }
     }
 
@@ -518,42 +531,54 @@ private final class ShotScrollControlBarPanel: NSPanel {
     func tearDown() {
         guard !isTornDown else { return }
         isTornDown = true
-        layoutTask?.cancel()
-        layoutTask = nil
+        refitTask?.cancel()
+        refitTask = nil
+        sizeRelay.onSizeChanged = nil
         host = nil
         orderOut(nil)
         contentView = nil
     }
 
-    private func refitPreservingBottomCenter() {
-        guard let host else { return }
-        host.sizingOptions = [.intrinsicContentSize]
-        host.invalidateIntrinsicContentSize()
-        host.layoutSubtreeIfNeeded()
-        let fitting = host.fittingSize
-        host.sizingOptions = []
-
-        guard fitting.width > 1, fitting.height > 1 else { return }
-        let newWidth = max(220, ceil(fitting.width) + 4)
-        let newHeight = max(76, ceil(fitting.height) + 4)
-        guard abs(newWidth - frame.width) > 1 || abs(newHeight - frame.height) > 1 else { return }
-
-        let desiredX = frame.midX - newWidth / 2
-        let minX = screenVisibleFrame.minX + 8 - Self.shadowInset
-        let maxX = max(minX, screenVisibleFrame.maxX - newWidth - 8 + Self.shadowInset)
-        let clampedX = min(max(minX, desiredX), maxX)
-        let clampedY = min(
-            max(screenVisibleFrame.minY - Self.shadowInset + 4, frame.minY),
-            max(screenVisibleFrame.minY - Self.shadowInset + 4, screenVisibleFrame.maxY - newHeight + Self.shadowInset - 4)
+    private static func panelSize(for contentSize: CGSize) -> NSSize {
+        NSSize(
+            width: max(220, ceil(contentSize.width) + 4),
+            height: max(76, ceil(contentSize.height) + 4)
         )
-        setFrame(NSRect(x: round(clampedX), y: round(clampedY), width: newWidth, height: newHeight), display: true)
-        host.frame = NSRect(origin: .zero, size: frame.size)
+    }
+
+    private func scheduleRefit(to contentSize: CGSize) {
+        guard contentSize.width > 1, contentSize.height > 1 else { return }
+        let targetSize = Self.panelSize(for: contentSize)
+        guard abs(targetSize.width - frame.width) > 1 || abs(targetSize.height - frame.height) > 1 else { return }
+
+        // Apply on the next MainActor turn rather than synchronously inside `.onGeometryChange`
+        // to avoid AppKit `_NSDetectedLayoutRecursion` on macOS 26.
+        refitTask?.cancel()
+        refitTask = Task { @MainActor [weak self] in
+            guard let self, !self.isTornDown, !Task.isCancelled else { return }
+            self.refitTask = nil
+            self.applySizePreservingBottomCenter(targetSize)
+        }
+    }
+
+    private func applySizePreservingBottomCenter(_ newSize: NSSize) {
+        guard abs(newSize.width - frame.width) > 1 || abs(newSize.height - frame.height) > 1 else { return }
+        let origin = ShotFloatingControlBarLayout.clampedOrigin(
+            desiredX: frame.midX - newSize.width / 2,
+            desiredY: frame.minY,
+            size: newSize,
+            visibleFrame: screenVisibleFrame,
+            shadowInset: Self.shadowInset
+        )
+        setFrame(NSRect(origin: origin, size: newSize), display: true)
+        host?.frame = NSRect(origin: .zero, size: frame.size)
     }
 }
 
 private struct ShotScrollControlBarObservedView: View {
     let target: ShotScrollTarget
     let controller: ShotController
+    let onSizeChanged: (CGSize) -> Void
 
     var body: some View {
         ShotScrollControlBarView(
@@ -566,6 +591,12 @@ private struct ShotScrollControlBarObservedView: View {
             onCancel: { controller.cancelScrollCapture() }
         )
         .padding(ShotScrollControlBarPanel.shadowInset)
+        .fixedSize()
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            onSizeChanged(newSize)
+        }
     }
 }
 
@@ -607,7 +638,7 @@ struct ShotScrollControlBarView: View {
                     HStack(spacing: 4) {
                         HStack(spacing: 7) {
                             Circle()
-                                .fill(statusDotColor(for: feedback))
+                                .fill(feedback.statusColor)
                                 .frame(width: 8, height: 8)
 
                             Text(verbatim: "\(widthText) × \(heightText)")
@@ -635,56 +666,15 @@ struct ShotScrollControlBarView: View {
 
                         ShotDarkFrostDivider(horizontalPadding: 3)
 
-                        HStack(spacing: 2) {
-                            ShotDarkFrostIconButton(
-                                id: "pin",
-                                hoveredID: $hoveredID,
-                                symbol: "pin",
-                                diameter: 28,
-                                idleOpacity: 0.88,
-                                help: L10n.tr("贴图置顶 (⌘P)", "Pin to Desktop (⌘P)")
-                            ) {
-                                onAction(.pin)
-                            }
-
-                            ShotDarkFrostIconButton(
-                                id: "save",
-                                hoveredID: $hoveredID,
-                                symbol: "square.and.arrow.down",
-                                diameter: 28,
-                                idleOpacity: 0.88,
-                                help: L10n.tr("保存 (⌘S)", "Save (⌘S)")
-                            ) {
-                                onAction(.save)
-                            }
-
-                            ShotDarkFrostIconButton(
-                                id: "copy",
-                                hoveredID: $hoveredID,
-                                symbol: "doc.on.doc",
-                                diameter: 28,
-                                idleOpacity: 0.88,
-                                help: L10n.tr("复制 (⌘C)", "Copy (⌘C)")
-                            ) {
-                                onAction(.copy)
-                            }
-                        }
-
-                        ShotDarkFrostDivider(horizontalPadding: 3)
-
-                        HStack(spacing: 2) {
-                            confirmButton
-
-                            ShotDarkFrostIconButton(
-                                id: "cancel",
-                                hoveredID: $hoveredID,
-                                symbol: "xmark",
-                                diameter: 28,
-                                idleOpacity: 0.88,
-                                help: L10n.tr("取消 (Esc)", "Cancel (Esc)"),
-                                action: onCancel
-                            )
-                        }
+                        ShotDarkFrostDeliveryActions(
+                            hoveredID: $hoveredID,
+                            diameter: 28,
+                            idleOpacity: 0.88,
+                            dividerPadding: 3,
+                            confirmDimsOnHover: true,
+                            onAction: onAction,
+                            onCancel: onCancel
+                        )
                     }
                     .padding(.leading, 12)
                     .padding(.trailing, 6)
@@ -698,12 +688,9 @@ struct ShotScrollControlBarView: View {
 
     private func feedbackBanner(for feedback: ShotScrollFeedback) -> some View {
         HStack(spacing: 5) {
-            if feedback == .tooFast || feedback == .reachedLimit {
-                ShotSymbolIcon("exclamationmark.triangle.fill", baseSize: 10.5)
-                    .foregroundStyle(SoftLiveTheme.warning)
-            } else if feedback == .reachedBottom {
-                ShotSymbolIcon("checkmark.circle.fill", baseSize: 10.5)
-                    .foregroundStyle(Color.green)
+            if let symbol = feedback.bannerSymbol {
+                ShotSymbolIcon(symbol, baseSize: 10.5)
+                    .foregroundStyle(feedback.statusColor)
             }
             Text(feedback.localizedTitle)
                 .font(.system(size: 11, weight: .medium))
@@ -743,30 +730,5 @@ struct ShotScrollControlBarView: View {
                 ? L10n.tr("停止自动滚动", "Stop Auto-Scroll")
                 : L10n.tr("自动向下滚动（需要辅助功能权限）", "Auto-Scroll Down (Requires Accessibility)")
         )
-    }
-
-    private var confirmButton: some View {
-        let hovered = hoveredID == "confirm"
-        return ShotSymbolIcon("checkmark", baseSize: 12.5, weight: .bold)
-            .foregroundStyle(Color.white)
-            .frame(width: 34, height: 28)
-            .background(SoftLiveTheme.accent.opacity(hovered ? 0.86 : 1.0), in: Capsule())
-            .contentShape(Capsule())
-            .shotTrackHover("confirm", in: $hoveredID)
-            .onTapGesture {
-                onAction(.followPreference)
-            }
-            .help(L10n.tr("确认到悬浮卡片 (Return)", "Confirm to Quick Access (Return)"))
-    }
-
-    private func statusDotColor(for feedback: ShotScrollFeedback) -> Color {
-        switch feedback {
-        case .tooFast, .reachedLimit:
-            SoftLiveTheme.warning
-        case .reachedBottom:
-            .green
-        case .ready, .stitching, .autoScrolling, .scrolledBackward:
-            SoftLiveTheme.accent
-        }
     }
 }
