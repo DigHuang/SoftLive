@@ -2526,25 +2526,84 @@ struct ShotTests {
     }
 
     @Test func scrollHUDLayoutModelsErrorsAppMenuAndControllerMutualExclusion() throws {
-        // HUD preview panel places right when room exists, falls back left near right edge, and clamps on full-width.
+        // HUD preview panel places right when room exists, falls back left near right edge, clamps on full-width,
+        // and hugs the actual stitched aspect ratio while growing downward from its top edge.
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let shadow = ShotScrollHUDLayout.previewShadowInset
+        let target = CGRect(x: 300, y: 150, width: 500, height: 500)
         let centered = ShotScrollHUDLayout.previewPanelFrame(
-            targetRect: CGRect(x: 300, y: 150, width: 500, height: 500),
+            targetRect: target,
             visibleFrame: screen
         )
-        #expect(centered.minX == 814)
+        let centeredCard = centered.insetBy(dx: shadow, dy: shadow)
+        #expect(centeredCard.minX == 814)
+        #expect(centeredCard.maxY == target.maxY)
+        #expect(centeredCard.height == ShotScrollHUDLayout.previewCardVerticalChrome + ShotScrollHUDLayout.previewImageWidth)
 
         let nearRightEdge = ShotScrollHUDLayout.previewPanelFrame(
             targetRect: CGRect(x: 860, y: 150, width: 520, height: 500),
             visibleFrame: screen
         )
-        #expect(nearRightEdge.maxX == 846)
+        #expect(nearRightEdge.insetBy(dx: shadow, dy: shadow).maxX == 846)
 
         let fullWidth = ShotScrollHUDLayout.previewPanelFrame(
             targetRect: CGRect(x: 10, y: 100, width: 1420, height: 600),
             visibleFrame: screen
         )
-        #expect(fullWidth.maxX <= screen.maxX)
+        #expect(fullWidth.insetBy(dx: shadow, dy: shadow).maxX <= screen.maxX)
+
+        // Landscape first frame starts compact (no tall empty black box), then grows downward pinned at top edge.
+        let wideTarget = CGRect(x: 260, y: 160, width: 1000, height: 625)
+        let frame1x = ShotScrollHUDLayout.previewPanelFrame(
+            targetRect: wideTarget,
+            visibleFrame: screen,
+            contentSize: CGSize(width: 264, height: 165)
+        ).insetBy(dx: shadow, dy: shadow)
+        let frame2x = ShotScrollHUDLayout.previewPanelFrame(
+            targetRect: wideTarget,
+            visibleFrame: screen,
+            contentSize: CGSize(width: 264, height: 330)
+        ).insetBy(dx: shadow, dy: shadow)
+        let frameTall = ShotScrollHUDLayout.previewPanelFrame(
+            targetRect: wideTarget,
+            visibleFrame: screen,
+            contentSize: CGSize(width: 264, height: 1120)
+        ).insetBy(dx: shadow, dy: shadow)
+        #expect(frame1x.height < 160)
+        #expect(frame2x.height > frame1x.height)
+        #expect(frameTall.height == 480)
+        #expect(frame1x.maxY == wideTarget.maxY)
+        #expect(frame2x.maxY == wideTarget.maxY)
+        #expect(frameTall.maxY == wideTarget.maxY)
+
+        // Ultra-short target clamps to minimum image height instead of collapsing.
+        let sliverCard = ShotScrollHUDLayout.previewPanelFrame(
+            targetRect: wideTarget,
+            visibleFrame: screen,
+            contentSize: CGSize(width: 1200, height: 80)
+        ).insetBy(dx: shadow, dy: shadow)
+        #expect(sliverCard.height == ShotScrollHUDLayout.previewCardVerticalChrome + ShotScrollHUDLayout.previewMinImageHeight)
+
+        // User-dragged preview preserves its top-left corner while growing downward and clamps above screen bottom.
+        let draggedStart = CGRect(x: 60 - shadow, y: 500 - shadow, width: 148 + shadow * 2, height: 123 + shadow * 2)
+        let draggedGrown = ShotScrollHUDLayout.resizedPreviewPanelFrame(
+            preservingTopLeftOf: draggedStart,
+            contentSize: CGSize(width: 264, height: 528),
+            visibleFrame: screen
+        )
+        let draggedStartCard = draggedStart.insetBy(dx: shadow, dy: shadow)
+        let draggedGrownCard = draggedGrown.insetBy(dx: shadow, dy: shadow)
+        #expect(draggedGrownCard.minX == draggedStartCard.minX)
+        #expect(draggedGrownCard.maxY == draggedStartCard.maxY)
+        #expect(draggedGrownCard.height > draggedStartCard.height)
+
+        let draggedNearBottom = CGRect(x: 60 - shadow, y: 30 - shadow, width: 148 + shadow * 2, height: 123 + shadow * 2)
+        let clampedNearBottom = ShotScrollHUDLayout.resizedPreviewPanelFrame(
+            preservingTopLeftOf: draggedNearBottom,
+            contentSize: CGSize(width: 264, height: 1120),
+            visibleFrame: screen
+        ).insetBy(dx: shadow, dy: shadow)
+        #expect(clampedNearBottom.minY >= screen.minY + 12)
 
         // Control bar places below target when space allows, above when near bottom, and inside screen when full height.
         let barSize = CGSize(width: 340, height: 106)
@@ -2772,6 +2831,29 @@ struct ShotTests {
                     )
                 }
                 try renderPNG(inlineToolbar, size: NSSize(width: 680, height: 84), filename: "inline_toolbar_\(suffix).png")
+
+                let preview1x = try makeSyntheticScrollPage(width: 264, height: 170)
+                let preview2x = try makeSyntheticScrollPage(width: 264, height: 420)
+                let previewTall = try makeSyntheticScrollPage(width: 264, height: 1120)
+                let visibleScreen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+                let cardW = ShotScrollHUDLayout.previewCardWidth + ShotScrollHUDLayout.previewShadowInset * 2
+                let h1x = ShotScrollHUDLayout.previewCardHeight(contentSize: CGSize(width: 264, height: 170), visibleFrame: visibleScreen) + ShotScrollHUDLayout.previewShadowInset * 2
+                let h2x = ShotScrollHUDLayout.previewCardHeight(contentSize: CGSize(width: 264, height: 420), visibleFrame: visibleScreen) + ShotScrollHUDLayout.previewShadowInset * 2
+                let hTall = ShotScrollHUDLayout.previewCardHeight(contentSize: CGSize(width: 264, height: 1120), visibleFrame: visibleScreen) + ShotScrollHUDLayout.previewShadowInset * 2
+
+                let previewCards = ZStack {
+                    Color(white: 0.90)
+                    HStack(alignment: .top, spacing: 12) {
+                        ShotScrollPreviewCardView(image: preview1x, heightRatioTenths: 10)
+                            .frame(width: cardW, height: h1x)
+                        ShotScrollPreviewCardView(image: preview2x, heightRatioTenths: 22)
+                            .frame(width: cardW, height: h2x)
+                        ShotScrollPreviewCardView(image: previewTall, heightRatioTenths: 45)
+                            .frame(width: cardW, height: hTall)
+                    }
+                    .padding(16)
+                }
+                try renderPNG(previewCards, size: NSSize(width: 600, height: 550), filename: "scroll_preview_\(suffix).png")
             }
         }
     }

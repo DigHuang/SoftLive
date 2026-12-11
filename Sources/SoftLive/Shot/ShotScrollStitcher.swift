@@ -645,7 +645,7 @@ nonisolated struct ShotScrollStitcher: Sendable {
     }
 
     /// Produces a compact downsampled preview strip for real-time HUD feedback without allocating a full-res composite.
-    func makePreviewImage(maxWidth: Int = 220, maxHeight: Int = 960) -> CGImage? {
+    func makePreviewImage(maxWidth: Int = 264, maxHeight: Int = 1120) -> CGImage? {
         guard let anchor = liveAnchor else { return nil }
         let srcWidth = anchor.width
         let srcHeight = totalPixelHeight

@@ -110,17 +110,22 @@ final class ShotScrollEngine {
         )
 
         let scStream = SCStream(filter: filter, configuration: config, delegate: captureSession)
+        self.latestStitch = nil
+        self.lastStitchFeedback = .ready
+        self.autoScrollReachedBottom = false
         do {
             try scStream.addStreamOutput(captureSession, type: .screen, sampleHandlerQueue: captureSession.stitchQueue)
             try Task.checkCancellation()
             try await scStream.startCapture()
         } catch {
             captureSession.cancel()
+            self.latestStitch = nil
             throw error
         }
 
         if Task.isCancelled {
             captureSession.cancel()
+            self.latestStitch = nil
             await ShotCaptureEngine.stopAndDetach(stream: scStream, output: captureSession, outputTypes: [.screen])
             throw CancellationError()
         }
@@ -128,9 +133,6 @@ final class ShotScrollEngine {
         self.stream = scStream
         self.session = captureSession
         self.activeTarget = target
-        self.latestStitch = nil
-        self.lastStitchFeedback = .ready
-        self.autoScrollReachedBottom = false
     }
 
     func reset() {

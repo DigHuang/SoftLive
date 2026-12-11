@@ -5,29 +5,115 @@ import SwiftUI
 
 /// Pure layout placement helpers for the live scrolling-capture preview strip and control bar.
 nonisolated enum ShotScrollHUDLayout {
+    /// Visible dark-frost card width (excluding outer transparent shadow margins).
+    static let previewCardWidth: CGFloat = 148
+    /// Transparent margin around the preview card so drop shadows never clip against panel bounds.
+    static let previewShadowInset: CGFloat = 20
+    /// Inner card padding around header and preview image.
+    static let previewCardPadding: CGFloat = 8
+    /// Fixed height of the header row (`icon + title + ratio pill`).
+    static let previewHeaderHeight: CGFloat = 18
+    /// Vertical spacing between header row and image well.
+    static let previewHeaderSpacing: CGFloat = 6
+    /// Minimum image well height for extremely wide/short capture regions.
+    static let previewMinImageHeight: CGFloat = 32
+    /// Non-image vertical chrome inside the visible card (`top + header + spacing + bottom`).
+    static var previewCardVerticalChrome: CGFloat {
+        previewCardPadding * 2 + previewHeaderHeight + previewHeaderSpacing
+    }
+    /// Inner image well width (`cardWidth - 2 * cardPadding`).
+    static var previewImageWidth: CGFloat {
+        previewCardWidth - previewCardPadding * 2
+    }
+
+    static func previewCardHeight(
+        contentSize: CGSize,
+        visibleFrame: CGRect,
+        cardWidth: CGFloat = previewCardWidth
+    ) -> CGFloat {
+        let maxCardHeight = max(180, min(480, visibleFrame.height - 64))
+        let maxImageHeight = max(previewMinImageHeight, maxCardHeight - previewCardVerticalChrome)
+        let imageWidth = max(1, cardWidth - previewCardPadding * 2)
+
+        let idealImageHeight: CGFloat
+        if contentSize.width > 0, contentSize.height > 0 {
+            idealImageHeight = ceil(imageWidth * (contentSize.height / contentSize.width))
+        } else {
+            idealImageHeight = previewMinImageHeight
+        }
+        let clampedImageHeight = min(maxImageHeight, max(previewMinImageHeight, idealImageHeight))
+        return previewCardVerticalChrome + clampedImageHeight
+    }
+
     static func previewPanelFrame(
         targetRect: CGRect,
         visibleFrame: CGRect,
-        panelWidth: CGFloat = 160,
+        contentSize: CGSize? = nil,
+        cardWidth: CGFloat = previewCardWidth,
+        shadowInset: CGFloat = previewShadowInset,
         margin: CGFloat = 14
     ) -> CGRect {
-        let maxHeight = max(200, min(520, visibleFrame.height - 48))
-        let height = min(maxHeight, max(240, targetRect.height))
-        let desiredY = targetRect.maxY - height
-        let clampedY = min(max(visibleFrame.minY + 12, desiredY), max(visibleFrame.minY + 12, visibleFrame.maxY - height - 12))
+        let cardHeight = previewCardHeight(
+            contentSize: contentSize ?? targetRect.size,
+            visibleFrame: visibleFrame,
+            cardWidth: cardWidth
+        )
+
+        let desiredCardMinY = targetRect.maxY - cardHeight
+        let minCardY = visibleFrame.minY + 12
+        let maxCardY = max(minCardY, visibleFrame.maxY - cardHeight - 12)
+        let clampedCardMinY = min(max(minCardY, desiredCardMinY), maxCardY)
 
         let rightX = targetRect.maxX + margin
-        let leftX = targetRect.minX - margin - panelWidth
-        let x: CGFloat
-        if rightX + panelWidth <= visibleFrame.maxX - 8 {
-            x = rightX
+        let leftX = targetRect.minX - margin - cardWidth
+        let cardX: CGFloat
+        if rightX + cardWidth <= visibleFrame.maxX - 8 {
+            cardX = rightX
         } else if leftX >= visibleFrame.minX + 8 {
-            x = leftX
+            cardX = leftX
         } else {
-            x = max(visibleFrame.minX + 8, visibleFrame.maxX - panelWidth - 12)
+            cardX = max(visibleFrame.minX + 8, visibleFrame.maxX - cardWidth - 12)
         }
 
-        return CGRect(x: round(x), y: round(clampedY), width: panelWidth, height: round(height))
+        return CGRect(
+            x: round(cardX - shadowInset),
+            y: round(clampedCardMinY - shadowInset),
+            width: round(cardWidth + shadowInset * 2),
+            height: round(cardHeight + shadowInset * 2)
+        )
+    }
+
+    /// Resizes a user-repositioned preview panel downward from its current top-left card corner.
+    static func resizedPreviewPanelFrame(
+        preservingTopLeftOf currentFrame: CGRect,
+        contentSize: CGSize,
+        visibleFrame: CGRect,
+        cardWidth: CGFloat = previewCardWidth,
+        shadowInset: CGFloat = previewShadowInset
+    ) -> CGRect {
+        let cardHeight = previewCardHeight(
+            contentSize: contentSize,
+            visibleFrame: visibleFrame,
+            cardWidth: cardWidth
+        )
+        let currentCardMinX = currentFrame.minX + shadowInset
+        let currentCardMaxY = currentFrame.maxY - shadowInset
+
+        let minCardX = visibleFrame.minX + 8
+        let maxCardX = max(minCardX, visibleFrame.maxX - cardWidth - 8)
+        let clampedCardMinX = min(max(minCardX, currentCardMinX), maxCardX)
+
+        let desiredCardMinY = currentCardMaxY - cardHeight
+        let minCardY = visibleFrame.minY + 12
+        let maxCardY = max(minCardY, visibleFrame.maxY - cardHeight - 12)
+        let clampedCardMinY = min(max(minCardY, desiredCardMinY), maxCardY)
+
+        return CGRect(
+            x: round(clampedCardMinX - shadowInset),
+            y: round(clampedCardMinY - shadowInset),
+            width: round(cardWidth + shadowInset * 2),
+            height: round(cardHeight + shadowInset * 2)
+        )
     }
 
     /// Computes the AppKit bottom-left origin Y for the centered scrolling-capture guidance pill so it
@@ -286,8 +372,22 @@ private final class ShotScrollBorderView: NSView {
 
 // MARK: - 2. Live Stitched Preview Panel
 
-/// Floating dark-frost side preview strip showing the stitched long screenshot growing in real time.
-private final class ShotScrollPreviewPanel: NSPanel {
+@Observable
+private final class ShotScrollPreviewModel {
+    var image: CGImage?
+    var heightRatioTenths: Int = 10
+}
+
+/// Floating dark-frost side preview strip that stays transparent until the first frame arrives,
+/// then hugs the actual stitched aspect ratio and grows smoothly downward as scrolling progresses.
+private final class ShotScrollPreviewPanel: NSPanel, NSWindowDelegate {
+    private let targetRect: CGRect
+    private let screenVisibleFrame: NSRect
+    private let model = ShotScrollPreviewModel()
+    private var host: FirstMouseHostingView<ShotScrollPreviewPanelRootView>?
+    private var stateTask: Task<Void, Never>?
+    private var hasCustomPosition = false
+    private var isUpdatingFrame = false
     private var isTornDown = false
 
     init(
@@ -295,6 +395,9 @@ private final class ShotScrollPreviewPanel: NSPanel {
         targetRect: CGRect,
         controller: ShotController
     ) {
+        self.targetRect = targetRect
+        self.screenVisibleFrame = screenVisibleFrame
+
         let initialFrame = ShotScrollHUDLayout.previewPanelFrame(
             targetRect: targetRect,
             visibleFrame: screenVisibleFrame
@@ -309,16 +412,30 @@ private final class ShotScrollPreviewPanel: NSPanel {
 
         configureShotFloatingPanel(
             level: NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1),
-            ignoresMouseEvents: false
+            ignoresMouseEvents: true
         )
         isMovableByWindowBackground = true
+        delegate = self
 
-        let host = FirstMouseHostingView(
-            rootView: ShotScrollPreviewContentView(controller: controller)
+        let hostingView = FirstMouseHostingView(
+            rootView: ShotScrollPreviewPanelRootView(model: model),
+            hitTestMargin: ShotScrollHUDLayout.previewShadowInset
         )
-        host.frame = NSRect(origin: .zero, size: initialFrame.size)
-        host.autoresizingMask = [.width, .height]
-        contentView = host
+        hostingView.frame = NSRect(origin: .zero, size: initialFrame.size)
+        hostingView.autoresizingMask = [.width, .height]
+        contentView = hostingView
+        host = hostingView
+
+        if let initialSnapshot = controller.scrollPreview {
+            applyPreview(initialSnapshot)
+        }
+
+        stateTask = Task { [weak self, weak controller] in
+            for await snapshot in Observations({ controller?.scrollPreview }) {
+                guard let self, !self.isTornDown, controller != nil else { break }
+                self.applyPreview(snapshot)
+            }
+        }
     }
 
     isolated deinit {
@@ -328,19 +445,101 @@ private final class ShotScrollPreviewPanel: NSPanel {
     func tearDown() {
         guard !isTornDown else { return }
         isTornDown = true
+        stateTask?.cancel()
+        stateTask = nil
+        delegate = nil
+        host = nil
         orderOut(nil)
         contentView = nil
     }
+
+    func windowDidMove(_ notification: Notification) {
+        guard !isUpdatingFrame, !isTornDown, model.image != nil else { return }
+        hasCustomPosition = true
+    }
+
+    private func applyPreview(_ snapshot: ShotScrollPreviewSnapshot?) {
+        guard let snapshot, let image = snapshot.image, image.width > 0, image.height > 0 else {
+            if model.image != nil {
+                model.image = nil
+            }
+            if !ignoresMouseEvents {
+                ignoresMouseEvents = true
+            }
+            return
+        }
+
+        let contentSize = CGSize(width: image.width, height: image.height)
+        let targetFrame: CGRect
+        if hasCustomPosition {
+            let activeVisibleFrame = screen?.visibleFrame ?? screenVisibleFrame
+            targetFrame = ShotScrollHUDLayout.resizedPreviewPanelFrame(
+                preservingTopLeftOf: frame,
+                contentSize: contentSize,
+                visibleFrame: activeVisibleFrame
+            )
+        } else {
+            targetFrame = ShotScrollHUDLayout.previewPanelFrame(
+                targetRect: targetRect,
+                visibleFrame: screenVisibleFrame,
+                contentSize: contentSize
+            )
+        }
+
+        let wasHidden = model.image == nil
+        let frameChanged = abs(targetFrame.origin.x - frame.origin.x) > 0.5
+            || abs(targetFrame.origin.y - frame.origin.y) > 0.5
+            || abs(targetFrame.width - frame.width) > 0.5
+            || abs(targetFrame.height - frame.height) > 0.5
+
+        if model.image !== image {
+            model.image = image
+        }
+        if model.heightRatioTenths != snapshot.heightRatioTenths {
+            model.heightRatioTenths = snapshot.heightRatioTenths
+        }
+
+        if frameChanged {
+            isUpdatingFrame = true
+            setFrame(targetFrame, display: false, animate: false)
+            host?.frame = NSRect(origin: .zero, size: frame.size)
+            isUpdatingFrame = false
+        }
+
+        if wasHidden {
+            ignoresMouseEvents = false
+        }
+
+        if wasHidden || frameChanged {
+            host?.layoutSubtreeIfNeeded()
+            displayIfNeeded()
+        }
+    }
 }
 
-private struct ShotScrollPreviewContentView: View {
-    let controller: ShotController
+private struct ShotScrollPreviewPanelRootView: View {
+    let model: ShotScrollPreviewModel
 
     var body: some View {
-        let preview = controller.scrollPreview
-        let ratio = Double(preview?.heightRatioTenths ?? 10) / 10.0
+        if let image = model.image {
+            ShotScrollPreviewCardView(
+                image: image,
+                heightRatioTenths: model.heightRatioTenths
+            )
+        } else {
+            Color.clear
+        }
+    }
+}
 
-        VStack(spacing: 6) {
+struct ShotScrollPreviewCardView: View {
+    let image: CGImage?
+    let heightRatioTenths: Int
+
+    var body: some View {
+        let ratio = Double(max(10, heightRatioTenths)) / 10.0
+
+        VStack(spacing: ShotScrollHUDLayout.previewHeaderSpacing) {
             HStack(spacing: 6) {
                 ShotSymbolIcon("rectangle.expand.vertical", baseSize: 11, weight: .semibold)
                     .foregroundStyle(SoftLiveTheme.accent)
@@ -356,26 +555,24 @@ private struct ShotScrollPreviewContentView: View {
                     .padding(.vertical, 1.5)
                     .background(Color.white.opacity(0.10), in: Capsule())
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
+            .frame(height: ShotScrollHUDLayout.previewHeaderHeight)
 
-            ShotScrollPreviewImageRepresentable(image: preview?.image)
+            ShotScrollPreviewImageRepresentable(image: image)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
         }
+        .padding(ShotScrollHUDLayout.previewCardPadding)
         .shotDarkFrostChrome(
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous),
             shadowOpacity: 0.34,
-            shadowRadius: 14,
-            shadowY: 5
+            shadowRadius: 10,
+            shadowY: 4
         )
-        .padding(8)
+        .padding(ShotScrollHUDLayout.previewShadowInset)
         .environment(\.colorScheme, .dark)
     }
 }
@@ -394,7 +591,8 @@ private struct ShotScrollPreviewImageRepresentable: NSViewRepresentable {
     }
 }
 
-/// Pure CoreGraphics vertical strip view anchored to the newest bottom edge as the stitched image grows.
+/// Pure CoreGraphics vertical strip view tightly hugging the stitched preview and pinning the newest
+/// bottom scanlines once the card reaches its maximum screen height.
 private final class ShotScrollPreviewImageView: NSView {
     var image: CGImage? {
         didSet {
@@ -406,49 +604,52 @@ private final class ShotScrollPreviewImageView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.setFillColor(CGColor(srgbRed: 0.05, green: 0.06, blue: 0.08, alpha: 0.86))
-        ctx.fill(bounds)
+        guard let image, image.width > 0, image.height > 0, bounds.width > 1, bounds.height > 1 else {
+            return
+        }
 
-        guard let image, image.width > 0, image.height > 0, bounds.width > 2, bounds.height > 2 else { return }
-
-        let insetBounds = bounds.insetBy(dx: 3, dy: 3)
-        let widthFitScale = insetBounds.width / CGFloat(image.width)
+        let widthFitScale = bounds.width / CGFloat(image.width)
         let scaledHeight = CGFloat(image.height) * widthFitScale
 
         ctx.saveGState()
-        ctx.clip(to: insetBounds)
-        ctx.interpolationQuality = .medium
+        ctx.clip(to: bounds)
+        ctx.interpolationQuality = .high
 
-        if scaledHeight <= insetBounds.height {
-            // Fits inside the preview box: align from top so growth feels natural.
+        if abs(scaledHeight - bounds.height) <= 1.5 {
+            // Adaptive height match: fill edge-to-edge without any empty black gap.
+            ctx.draw(image, in: bounds)
+        } else if scaledHeight < bounds.height {
+            // Ultra-wide/short target clamped to `previewMinImageHeight`: center on subtle dark-frost well.
+            ctx.setFillColor(CGColor(srgbRed: 0.08, green: 0.09, blue: 0.12, alpha: 0.72))
+            ctx.fill(bounds)
             let drawRect = CGRect(
-                x: insetBounds.minX,
-                y: insetBounds.maxY - scaledHeight,
-                width: insetBounds.width,
+                x: bounds.minX,
+                y: bounds.midY - scaledHeight / 2,
+                width: bounds.width,
                 height: scaledHeight
             )
             ctx.draw(image, in: drawRect)
         } else {
-            // Taller than preview box: pin the newest bottom scanlines to the bottom edge.
+            // Taller than max card height: pin the newest bottom scanlines to the bottom edge.
             let drawRect = CGRect(
-                x: insetBounds.minX,
-                y: insetBounds.minY,
-                width: insetBounds.width,
+                x: bounds.minX,
+                y: bounds.minY,
+                width: bounds.width,
                 height: scaledHeight
             )
             ctx.draw(image, in: drawRect)
 
             // Subtle top fade to indicate earlier stitched content above.
-            let fadeHeight = min(22, insetBounds.height * 0.14)
+            let fadeHeight = min(24, bounds.height * 0.14)
             let colors = [
-                CGColor(srgbRed: 0.05, green: 0.06, blue: 0.08, alpha: 0.85),
-                CGColor(srgbRed: 0.05, green: 0.06, blue: 0.08, alpha: 0.0),
+                CGColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 0.84),
+                CGColor(srgbRed: 0.06, green: 0.07, blue: 0.10, alpha: 0.0),
             ] as CFArray
             if let gradient = CGGradient(colorsSpace: ShotCoordinateMath.sRGB, colors: colors, locations: [0, 1]) {
                 ctx.drawLinearGradient(
                     gradient,
-                    start: CGPoint(x: 0, y: insetBounds.maxY),
-                    end: CGPoint(x: 0, y: insetBounds.maxY - fadeHeight),
+                    start: CGPoint(x: 0, y: bounds.maxY),
+                    end: CGPoint(x: 0, y: bounds.maxY - fadeHeight),
                     options: []
                 )
             }
