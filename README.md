@@ -4,9 +4,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/banner-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/banner-light.svg">
-    <img src="docs/assets/readme/banner-light.svg" width="100%" alt="SoftLive — One native macOS 26 menu bar suite for synced lyrics, Liquid Glass telemetry, safe cleanup, and Shot capture">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/banner-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/banner-light.webp">
+    <img src="docs/assets/readme/banner-light.webp" width="100%" alt="SoftLive — One native macOS 26 menu bar suite for synced lyrics, Liquid Glass telemetry, safe cleanup, and Shot capture">
   </picture>
 </p>
 
