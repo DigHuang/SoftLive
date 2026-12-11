@@ -4,9 +4,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/banner-zh-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/banner-zh-light.svg">
-    <img src="docs/assets/readme/banner-zh-light.svg" width="100%" alt="SoftLive — 专为 macOS 26 打造的原生菜单栏效率套件，集逐字歌词、系统监控、安全清理与 Shot 截图录屏于一体">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/banner-zh-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/banner-zh-light.webp">
+    <img src="docs/assets/readme/banner-zh-light.webp" width="100%" alt="SoftLive — 专为 macOS 26 打造的原生菜单栏效率套件，集逐字歌词、系统监控、安全清理与 Shot 截图录屏于一体">
   </picture>
 </p>
 
