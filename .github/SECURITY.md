@@ -8,7 +8,7 @@ Security updates are provided for the following versions:
 
 | Version | Supported |
 | --- | --- |
-| `0.0.x` / `main` | ✅ Yes |
+| `0.1.x` / `main` | ✅ Yes |
 
 ## Permission & Privacy Model
 

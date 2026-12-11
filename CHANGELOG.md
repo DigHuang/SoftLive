@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog 2.0.0](https://keepachangelog.com/en/2.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-11
+
+### Added
+
+- **Local UI Element Detection & Scroll-Wheel Hierarchy Resize**: Added session-scoped Accessibility probing (`ShotElementDetector`) across both screenshot selection and screen-recording preparation overlays, allowing hover snapping to sub-window UI elements (with parallel cursor-window prewarming, scroll-viewport clipping, wrapper deduplication, and Chromium/Electron AX warmup kept warm until app exit), plus scroll-wheel and two-finger gesture expansion/contraction along the element hierarchy with display-synced rect and corner-radius animations (gracefully falling back to whole-window snap when Accessibility is not granted).
+- **Vertical Scrolling Long-Screenshot Capture (`⌘⇧7`)**: Added on-demand `ScreenCaptureKit` (`SCStream`) vertical scrolling capture (`ShotScrollEngine`, `ShotScrollModels`, `ShotScrollStitcher`, `ShotScrollHUD`) accessible from the inline selection toolbar, global shortcut (`⌘⇧7`, 4-key presets), right-click `Shot` submenu, and Control Center 2×2 Quick Capture grid:
+  - **Live Robust Stitching Engine**: Performs background 4× box-filtered pyramid coarse search, odd-stride fine matching, and truncated robust RGB inlier verification (up to `32,768 px` tall) with automatic opaque and frosted-glass sticky header/footer deduplication, scrollbar gutter exclusion, pending-tail promotion, and rubber-band bounce protection.
+  - **Scrolling Capture HUD & Auto-Scroll**: Pairs a click-through capture frame with an adaptive live side preview strip and a dark-frost control bar supporting zero-permission manual scrolling, optional Accessibility-backed adaptive auto-scroll, reset, direct `Pin` / `Save` / `Copy` actions, and local `⌘P / ⌘S / ⌘C / Return / Esc` shortcuts; finished captures emit standard `ShotDocument` artifacts that seamlessly flow into Quick Access, desktop pinned windows, Studio re-edit, Beautify, and `VisionKit` Live Text.
+
+### Changed
+
+- **Streamlined Shot Hover Chrome & Shared Engine Architecture**: Removed redundant hover tutorial banners and noisy window-title/shadow pills during selection; consolidated shared display geometry, `SCStream` setup, frame unwrapping, `@concurrent` teardown, and HUD layout helpers across screenshot, scrolling capture, and recording flows, while reducing per-frame stitcher memory allocations and final-composite peak memory.
+- **Redesigned Bilingual GitHub Homepage & Streamlined Changelog Process**: Refreshed `README.md` and `README.zh-CN.md` with the Sync Frost visual system (rendered Sync Frost app icon Hero banners, Light/Dark module previews, architecture diagram, permission matrix, and shortcuts reference) and adopted an English-only release-time `CHANGELOG.md` workflow.
+
+### Fixed
+
+- **Adaptive Live Scroll Preview Sizing & Launch Flash Prevention**: Kept `ShotScrollPreviewPanel` transparent and click-through until the first `SCStream` frame arrives (while keeping it registered for `SCContentFilter` exclusion) to eliminate empty black launch flashes; sized the preview card tightly to the stitched aspect ratio growing downward from a pinned top edge (preserving manual drag anchors) with concentric corners (`16 pt` / `8 pt` / `8 pt`) and `264 × 1120` Retina preview snapshots, and reset stitch state before `startCapture()` so early frames are never clobbered.
+- **Scrolling Capture State, Stitching & Auto-Scroll Hardening**: Consumed same-click monitor interrupts so clicking "Stop Auto" never re-enables auto-scroll; anchored auto-scroll on the warped capture center and stopped cleanly on consecutive too-fast frames with trailing preview catch-up; prevented stitching deadlocks and false warnings on stationary in-place animations, thin top progress bars, and noisy/late translucent sticky headers or footers; reset `scrollState` on color-pick or static-capture exit; enforced the `24 × 24` minimum size consistently; and kept the scrolling guidance pill clear of the menu bar and MacBook notch.
+
 ## [0.0.3] - 2026-12-03
 
 ### Added
@@ -84,7 +103,8 @@ Initial release of SoftLive: real-time word-by-word synced lyrics for Apple Musi
 - **YRC Inter-Word Spaces & Cursor Alignment**: Merged standalone whitespace tokens into preceding words while keeping line text and word token UTF-16 lengths identical, fixing highlight drift on lines with leading spaces or English words.
 - **System Sampler Edge Cases**: Added explicit 3-byte alignment padding to the 80-byte `AppleSMC` `SMCKeyData_t` struct, resolved `KERN_PROCARGS2` + working directory names to distinguish generic host processes (`node` / `next-server`), excluded `utun*` tunnel interfaces from physical network rates, and filtered fixed `tcal` calibration sensors.
 
-[Unreleased]: https://github.com/DigHuang/SoftLive/compare/v0.0.3...HEAD
+[Unreleased]: https://github.com/DigHuang/SoftLive/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/DigHuang/SoftLive/compare/v0.0.3...v0.1.0
 [0.0.3]: https://github.com/DigHuang/SoftLive/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/DigHuang/SoftLive/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/DigHuang/SoftLive/releases/tag/v0.0.1
