@@ -112,7 +112,7 @@ private final class ShotSelectionCanvasView: NSView {
         case adjusting
         case movingSelection(lastPoint: CGPoint, didMove: Bool)
         case resizingSelection(handle: ShotSelectionHandle, anchorRect: CGRect, startPoint: CGPoint, didResize: Bool)
-        case drawingAnnotation(tool: ShotAnnotationTool, start: CGPoint, current: CGPoint, points: [CGPoint])
+        case drawingAnnotation(tool: ShotAnnotationTool, start: CGPoint, current: CGPoint, points: [CGPoint], mosaicSeed: UInt64)
     }
 
     private struct PreviewCacheKey: Equatable {
@@ -411,7 +411,13 @@ private final class ShotSelectionCanvasView: NSView {
                     }
                     return
                 }
-                phase = .drawingAnnotation(tool: tool, start: local, current: local, points: [local])
+                phase = .drawingAnnotation(
+                    tool: tool,
+                    start: local,
+                    current: local,
+                    points: [local],
+                    mosaicSeed: UInt64.random(in: .min ... .max)
+                )
                 updateCursorForCurrentState()
                 needsDisplay = true
                 return
@@ -507,11 +513,11 @@ private final class ShotSelectionCanvasView: NSView {
             invalidateSelectionSlices()
             needsDisplay = true
 
-        case .drawingAnnotation(let tool, let start, _, var points):
+        case .drawingAnnotation(let tool, let start, _, var points, let mosaicSeed):
             if tool == .freehand, let last = points.last, hypot(local.x - last.x, local.y - last.y) >= 2 {
                 points.append(local)
             }
-            phase = .drawingAnnotation(tool: tool, start: start, current: local, points: points)
+            phase = .drawingAnnotation(tool: tool, start: start, current: local, points: points, mosaicSeed: mosaicSeed)
             needsDisplay = true
 
         default:
@@ -569,9 +575,16 @@ private final class ShotSelectionCanvasView: NSView {
             updateCursorForCurrentState()
             needsDisplay = true
 
-        case .drawingAnnotation(let tool, let start, let current, let points):
+        case .drawingAnnotation(let tool, let start, let current, let points, let mosaicSeed):
             if let sel = selectionLocalRect,
-               let built = buildDisplayAnnotation(tool: tool, start: start, end: current, points: points, selection: sel)
+               let built = buildDisplayAnnotation(
+                   tool: tool,
+                   start: start,
+                   end: current,
+                   points: points,
+                   mosaicSeed: mosaicSeed,
+                   selection: sel
+               )
             {
                 pushAnnotation(built)
             }
@@ -1282,8 +1295,15 @@ private final class ShotSelectionCanvasView: NSView {
     private func drawSelectionPreview(in sel: CGRect, ctx: CGContext) {
         let beautifyEnabled = toolbarState.beautify.isEnabled
         let liveStrokeAnnotation: ShotAnnotation?
-        if case .drawingAnnotation(let tool, let start, let current, let points) = phase {
-            liveStrokeAnnotation = buildDisplayAnnotation(tool: tool, start: start, end: current, points: points, selection: sel)
+        if case .drawingAnnotation(let tool, let start, let current, let points, let mosaicSeed) = phase {
+            liveStrokeAnnotation = buildDisplayAnnotation(
+                tool: tool,
+                start: start,
+                end: current,
+                points: points,
+                mosaicSeed: mosaicSeed,
+                selection: sel
+            )
         } else {
             liveStrokeAnnotation = nil
         }
@@ -1356,18 +1376,20 @@ private final class ShotSelectionCanvasView: NSView {
         switch annotation.kind {
         case .rectangle, .ellipse, .line, .arrow, .freehand:
             true
+        case .redact:
+            !annotations.contains(where: \.rendersAboveRedaction)
         case .spotlight:
             // Multiple spotlights merge into a single even-odd veil; re-render via ShotRenderer when one already exists.
             !annotations.contains {
                 if case .spotlight = $0.kind { return true }
                 return false
             }
-        case .mosaic, .blur, .text, .step:
+        case .mosaic, .text, .step:
             false
         }
     }
 
-    /// Draws an in-flight vector or first spotlight annotation directly over the cached preview
+    /// Draws an in-flight vector, direct solid redact, or first spotlight annotation over the cached preview
     /// by mapping `snapshot.image` Quartz pixel coordinates onto `layout.cardRect` and reusing `ShotRenderer` 1:1.
     private func drawLiveStrokeOverlay(
         _ annotation: ShotAnnotation,
@@ -1390,7 +1412,8 @@ private final class ShotSelectionCanvasView: NSView {
         ctx.scaleBy(x: cardRect.width / cropPixels.width, y: cardRect.height / cropPixels.height)
         ctx.translateBy(x: -cropPixels.minX, y: -cropQuartzMinY)
 
-        if case .spotlight(let rect, let dimAlpha) = annotation.kind {
+        switch annotation.kind {
+        case .spotlight(let rect, let dimAlpha):
             ShotRenderer.drawSpotlightVeil(
                 topLeftRects: [(rect, dimAlpha)],
                 imageHeight: baseH,
@@ -1398,7 +1421,15 @@ private final class ShotSelectionCanvasView: NSView {
                 scaleFactor: scale,
                 in: ctx
             )
-        } else {
+        case .redact(let rect, let color):
+            ShotRenderer.drawSolidRedact(
+                topLeftRect: rect,
+                color: color,
+                imageHeight: baseH,
+                canvasBounds: CGRect(x: 0, y: 0, width: snapshot.image.width, height: snapshot.image.height),
+                in: ctx
+            )
+        default:
             ShotRenderer.drawVectorAnnotation(annotation, imageHeight: baseH, scaleFactor: scale, in: ctx)
         }
 
@@ -1614,6 +1645,7 @@ private final class ShotSelectionCanvasView: NSView {
         start: CGPoint,
         end: CGPoint,
         points: [CGPoint],
+        mosaicSeed: UInt64,
         selection: CGRect
     ) -> ShotAnnotation? {
         let pStart = localPointToDisplayPixel(start, selection: selection)
@@ -1626,8 +1658,9 @@ private final class ShotSelectionCanvasView: NSView {
             start: pStart,
             end: pEnd,
             points: mappedPoints,
-            color: toolbarState.activeColor,
-            lineWidth: toolbarState.lineWidth
+            color: toolbarState.color(for: tool),
+            lineWidth: toolbarState.lineWidth,
+            mosaicSeed: mosaicSeed
         )
     }
 
