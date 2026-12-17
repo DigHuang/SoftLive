@@ -218,18 +218,27 @@ struct ShotTests {
         #expect(ShotAnnotation.make(tool: .arrow, start: .zero, end: CGPoint(x: 2, y: 2), color: .crimson, lineWidth: 3) == nil)
         #expect(ShotAnnotation.make(tool: .freehand, start: .zero, end: .zero, points: [CGPoint(x: 5, y: 5)], color: .crimson, lineWidth: 3) == nil)
         #expect(ShotAnnotation.make(tool: .mosaic, start: .zero, end: CGPoint(x: 5, y: 20), color: .crimson, lineWidth: 3) == nil)
+        #expect(ShotAnnotation.make(tool: .redact, start: .zero, end: CGPoint(x: 5, y: 20), color: .ink, lineWidth: 3) == nil)
 
-        // Tool style capabilities & mosaic/blur 3-tier strength scaling.
+        // Tool style capabilities, fixed fine secure mosaic block size, and solid redact color support.
         #expect(ShotAnnotationTool.arrow.supportsColor && ShotAnnotationTool.arrow.supportsSize)
         #expect(ShotAnnotationTool.step.supportsColor && !ShotAnnotationTool.step.supportsSize)
-        #expect(!ShotAnnotationTool.mosaic.supportsColor && ShotAnnotationTool.mosaic.supportsSize)
+        #expect(!ShotAnnotationTool.mosaic.hasStyleOptions)
+        #expect(ShotAnnotationTool.redact.supportsColor && !ShotAnnotationTool.redact.supportsSize)
         #expect(!ShotAnnotationTool.spotlight.hasStyleOptions && !ShotAnnotationTool.select.hasStyleOptions)
 
+        let toolbarState = ShotInlineToolbarState()
+        #expect(toolbarState.color(for: .arrow) == .crimson)
+        #expect(toolbarState.color(for: .redact) == .ink)
+        toolbarState.redactColor = .white
+        #expect(toolbarState.color(for: .redact) == .white)
+        #expect(toolbarState.color(for: .arrow) == .crimson)
+
         let mosaicRect = CGRect(x: 0, y: 0, width: 40, height: 40)
-        #expect(ShotAnnotation.make(tool: .mosaic, start: .zero, end: CGPoint(x: 40, y: 40), color: .ink, lineWidth: 2.0)?.kind == .mosaic(rect: mosaicRect, blockSize: 6))
-        #expect(ShotAnnotation.make(tool: .mosaic, start: .zero, end: CGPoint(x: 40, y: 40), color: .ink, lineWidth: 6.5)?.kind == .mosaic(rect: mosaicRect, blockSize: 16))
-        #expect(ShotAnnotation.make(tool: .blur, start: .zero, end: CGPoint(x: 40, y: 40), color: .ink, lineWidth: 2.0)?.kind == .blur(rect: mosaicRect, radius: 6))
-        #expect(ShotAnnotation.make(tool: .blur, start: .zero, end: CGPoint(x: 40, y: 40), color: .ink, lineWidth: 6.5)?.kind == .blur(rect: mosaicRect, radius: 18))
+        #expect(ShotAnnotation.make(tool: .mosaic, start: .zero, end: CGPoint(x: 40, y: 40), color: .ink, lineWidth: 2.0, mosaicSeed: 42)?.kind == .mosaic(rect: mosaicRect, blockSize: 6, seed: 42))
+        #expect(ShotAnnotation.make(tool: .mosaic, start: .zero, end: CGPoint(x: 40, y: 40), color: .ink, lineWidth: 6.5, mosaicSeed: 99)?.kind == .mosaic(rect: mosaicRect, blockSize: 6, seed: 99))
+        #expect(ShotAnnotation.make(tool: .redact, start: .zero, end: CGPoint(x: 40, y: 40), color: .ink, lineWidth: 2.0)?.kind == .redact(rect: mosaicRect, color: .ink))
+        #expect(ShotAnnotation.make(tool: .redact, start: .zero, end: CGPoint(x: 40, y: 40), color: .white, lineWidth: 6.5)?.kind == .redact(rect: mosaicRect, color: .white))
 
         // Display-anchored annotations stay anchored across all 10 annotation kinds regardless of crop origin shift.
         let rect = try #require(ShotAnnotation.make(tool: .rectangle, start: CGPoint(x: 260, y: 180), end: CGPoint(x: 200, y: 140), color: .crimson, lineWidth: 3.5))
@@ -238,11 +247,16 @@ struct ShotTests {
         let arrow = try #require(ShotAnnotation.make(tool: .arrow, start: CGPoint(x: 150, y: 120), end: CGPoint(x: 230, y: 160), color: .azure, lineWidth: 4))
         let freehand = try #require(ShotAnnotation.make(tool: .freehand, start: .zero, end: .zero, points: [CGPoint(x: 120, y: 100), CGPoint(x: 160, y: 130)], color: .emerald, lineWidth: 2))
         let text = ShotAnnotation(kind: .text(origin: CGPoint(x: 180, y: 150), text: "Pin", color: .white, fontSize: 18))
-        let mosaic = try #require(ShotAnnotation.make(tool: .mosaic, start: CGPoint(x: 145, y: 95), end: CGPoint(x: 185, y: 135), color: .ink, lineWidth: 3.5))
-        let blur = try #require(ShotAnnotation.make(tool: .blur, start: CGPoint(x: 130, y: 110), end: CGPoint(x: 190, y: 150), color: .ink, lineWidth: 3))
+        let mosaic = try #require(ShotAnnotation.make(tool: .mosaic, start: CGPoint(x: 145, y: 95), end: CGPoint(x: 185, y: 135), color: .ink, lineWidth: 3.5, mosaicSeed: 777))
+        let redact = try #require(ShotAnnotation.make(tool: .redact, start: CGPoint(x: 130, y: 110), end: CGPoint(x: 190, y: 150), color: .ink, lineWidth: 3))
         let spotlight = try #require(ShotAnnotation.make(tool: .spotlight, start: CGPoint(x: 170, y: 120), end: CGPoint(x: 250, y: 180), color: .ink, lineWidth: 3))
         let step = ShotAnnotation(kind: .step(center: CGPoint(x: 210, y: 170), number: 1, color: .amber, radius: 13))
-        let originals = [rect, ellipse, line, arrow, freehand, text, mosaic, blur, spotlight, step]
+        let originals = [rect, ellipse, line, arrow, freehand, text, mosaic, redact, spotlight, step]
+
+        #expect(mosaic.isRedaction && !mosaic.rendersAboveRedaction)
+        #expect(redact.isRedaction && !redact.rendersAboveRedaction)
+        #expect(!spotlight.isRedaction && spotlight.rendersAboveRedaction)
+        #expect(!arrow.isRedaction && arrow.rendersAboveRedaction)
 
         let shiftedCrop = CGPoint(x: 140, y: 90)
         let rebased = ShotCoordinateMath.rebaseAnnotations(originals, cropOrigin: shiftedCrop)
@@ -250,7 +264,8 @@ struct ShotTests {
         #expect(rebased[0].kind == .rectangle(rect: CGRect(x: 60, y: 50, width: 60, height: 40), color: .crimson, lineWidth: 3.5))
         #expect(rebased[1].kind == .ellipse(rect: CGRect(x: 80, y: 40, width: 60, height: 40), color: .violet, lineWidth: 2.0))
         #expect(rebased[2].kind == .line(start: CGPoint(x: 20, y: 20), end: CGPoint(x: 100, y: 60), color: .ink, lineWidth: 3.5))
-        #expect(rebased[6].kind == .mosaic(rect: CGRect(x: 5, y: 5, width: 40, height: 40), blockSize: 10))
+        #expect(rebased[6].kind == .mosaic(rect: CGRect(x: 5, y: 5, width: 40, height: 40), blockSize: 6, seed: 777))
+        #expect(rebased[7].kind == .redact(rect: CGRect(x: -10, y: 20, width: 60, height: 40), color: .ink))
         #expect(rebased[8].kind == .spotlight(rect: CGRect(x: 30, y: 30, width: 80, height: 60), dimAlpha: 0.56))
         // Translating back by +cropOrigin reproduces the exact screen-anchored geometry (zero drift).
         #expect(rebased.map { $0.translated(dx: shiftedCrop.x, dy: shiftedCrop.y) } == originals)
@@ -284,9 +299,9 @@ struct ShotTests {
         let base = try makeQuadrantImage(width: 200, height: 160)
         let cropRect = CGRect(x: 20, y: 10, width: 160, height: 120)
         let annotations: [ShotAnnotation] = [
-            // Mosaic straddles the Red | Green boundary at x = 100 so pixelation mutates seam pixels.
-            ShotAnnotation(kind: .mosaic(rect: CGRect(x: 84, y: 16, width: 32, height: 24), blockSize: 16)),
-            ShotAnnotation(kind: .blur(rect: CGRect(x: 30, y: 16, width: 30, height: 24), radius: 6)),
+            // Secure mosaic synthesizes border-derived tiles over the Red | Green boundary without reading interior pixels.
+            ShotAnnotation(kind: .mosaic(rect: CGRect(x: 84, y: 16, width: 32, height: 24), blockSize: 16, seed: 0x1234_5678)),
+            ShotAnnotation(kind: .redact(rect: CGRect(x: 30, y: 16, width: 30, height: 24), color: .ink)),
             // Spotlight keeps (110..<176, 20..<76) bright while dimming pixels outside.
             ShotAnnotation(kind: .spotlight(rect: CGRect(x: 110, y: 20, width: 66, height: 56), dimAlpha: 0.5)),
             ShotAnnotation(kind: .rectangle(rect: CGRect(x: 20, y: 70, width: 60, height: 40), color: .crimson, lineWidth: 3)),
@@ -336,6 +351,10 @@ struct ShotTests {
         let annotatedLine = try #require(ShotCoordinateMath.samplePixelColor(from: cropped, x: 35, y: 108))
         #expect(unannotatedLine.blue < 0.05)
         #expect(annotatedLine.blue > 0.75)
+
+        // 4) Solid ink redact overwrites pure red inside (30..<60, 16..<40) -> cropped (10..<40, 6..<30).
+        let redactedPixel = try #require(ShotCoordinateMath.samplePixelColor(from: cropped, x: 25, y: 18))
+        #expect(redactedPixel.red < 0.15 && redactedPixel.green < 0.15 && redactedPixel.blue < 0.18)
 
         let beautified = ShotRenderer.render(
             baseImage: base,
@@ -408,6 +427,221 @@ struct ShotTests {
         }
         let insidePill = try #require(ShotCoordinateMath.samplePixelColor(from: pillImage, x: 32, y: 24))
         #expect(insidePill.alpha > 0.7)
+    }
+
+    @Test func secureMosaicAndSolidRedactHaveZeroInteriorLeakage() throws {
+        func rgbaBytes(of image: CGImage) throws -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            let ctx = try #require(CGContext(
+                data: &bytes,
+                width: image.width,
+                height: image.height,
+                bitsPerComponent: 8,
+                bytesPerRow: image.width * 4,
+                space: ShotCoordinateMath.sRGB,
+                bitmapInfo: bitmapInfo
+            ))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return bytes
+        }
+
+        func makeCanvas(
+            width: Int,
+            height: Int,
+            background: CGColor,
+            paint: (CGContext) -> Void
+        ) throws -> CGImage {
+            let ctx = try #require(ShotCoordinateMath.makeRGBAContext(width: width, height: height))
+            ctx.setFillColor(background)
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            paint(ctx)
+            return try #require(ctx.makeImage())
+        }
+
+        // 1) Bit-for-bit zero interior leakage for secure pseudo-mosaic on light UI background.
+        let targetRect = CGRect(x: 40, y: 30, width: 120, height: 48)
+        let quartzTarget = CGRect(x: 40, y: 120 - 78, width: 120, height: 48)
+        let whiteBG = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+
+        let secretA = try makeCanvas(width: 200, height: 120, background: whiteBG) { ctx in
+            ctx.setFillColor(CGColor(srgbRed: 0.95, green: 0.05, blue: 0.05, alpha: 1))
+            ctx.fill(quartzTarget)
+            ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            ctx.fill(CGRect(x: 44, y: quartzTarget.minY + 8, width: 112, height: 12))
+        }
+        let secretB = try makeCanvas(width: 200, height: 120, background: whiteBG) { ctx in
+            ctx.setFillColor(CGColor(srgbRed: 0.05, green: 0.85, blue: 0.95, alpha: 1))
+            ctx.fill(quartzTarget)
+            ctx.setFillColor(CGColor(srgbRed: 1, green: 0.9, blue: 0.1, alpha: 1))
+            ctx.fill(CGRect(x: 50, y: quartzTarget.minY + 24, width: 90, height: 16))
+        }
+
+        let mosaicAnnotation = ShotAnnotation(kind: .mosaic(rect: targetRect, blockSize: 10, seed: 0xDEAD_BEEF_CAFE_BABE))
+        let mosaicOutA = ShotRenderer.render(baseImage: secretA, scaleFactor: 2.0, annotations: [mosaicAnnotation])
+        let mosaicOutB = ShotRenderer.render(baseImage: secretB, scaleFactor: 2.0, annotations: [mosaicAnnotation])
+        let mosaicBytesA = try rgbaBytes(of: mosaicOutA)
+        let mosaicBytesB = try rgbaBytes(of: mosaicOutB)
+        #expect(mosaicBytesA == mosaicBytesB)
+
+        // Verify tiles inside targetRect are strictly opaque, non-flat (adaptive contrast on white), and outside is untouched.
+        var distinctRGB = Set<UInt32>()
+        for y in 30..<78 {
+            for x in 40..<160 {
+                let idx = (y * 200 + x) * 4
+                #expect(mosaicBytesA[idx + 3] == 255)
+                let rgb = (UInt32(mosaicBytesA[idx]) << 16) | (UInt32(mosaicBytesA[idx + 1]) << 8) | UInt32(mosaicBytesA[idx + 2])
+                distinctRGB.insert(rgb)
+            }
+        }
+        #expect(distinctRGB.count >= 6)
+        let outsidePixel = try #require(ShotCoordinateMath.samplePixelColor(from: mosaicOutA, x: 10, y: 10))
+        #expect(outsidePixel.red > 0.99 && outsidePixel.green > 0.99 && outsidePixel.blue > 0.99)
+
+        // Crop-rebased mosaic reproduces the exact same tile grid bytes (zero phase shift across crop/rebase).
+        let cropOrigin = CGPoint(x: 20, y: 15)
+        let croppedSlice = try #require(secretA.cropping(to: CGRect(x: cropOrigin.x, y: cropOrigin.y, width: 160, height: 90)))
+        let rebasedMosaic = ShotCoordinateMath.rebaseAnnotations([mosaicAnnotation], cropOrigin: cropOrigin)
+        let rebasedOut = ShotRenderer.render(baseImage: croppedSlice, scaleFactor: 2.0, annotations: rebasedMosaic)
+        let directCropped = ShotRenderer.render(
+            baseImage: secretA,
+            scaleFactor: 2.0,
+            cropRect: CGRect(x: cropOrigin.x, y: cropOrigin.y, width: 160, height: 90),
+            annotations: [mosaicAnnotation]
+        )
+        #expect(try rgbaBytes(of: rebasedOut) == rgbaBytes(of: directCropped))
+
+        // 2) Overlapping and touching redactions never read pixels from each other's interiors.
+        let r1 = CGRect(x: 30, y: 20, width: 64, height: 36)
+        let r2 = CGRect(x: 78, y: 32, width: 64, height: 36) // overlaps r1
+        let r3 = CGRect(x: 94, y: 20, width: 52, height: 36) // touches r1 right edge
+        let overlapAnnotations: [ShotAnnotation] = [
+            ShotAnnotation(kind: .mosaic(rect: r1, blockSize: 8, seed: 101)),
+            ShotAnnotation(kind: .mosaic(rect: r2, blockSize: 10, seed: 202)),
+            ShotAnnotation(kind: .redact(rect: r3, color: .ink)),
+        ]
+        let overlapA = try makeCanvas(width: 200, height: 120, background: whiteBG) { ctx in
+            ctx.setFillColor(CGColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1))
+            for r in [r1, r2, r3] {
+                ctx.fill(CGRect(x: r.minX, y: 120 - r.maxY, width: r.width, height: r.height))
+            }
+        }
+        let overlapB = try makeCanvas(width: 200, height: 120, background: whiteBG) { ctx in
+            ctx.setFillColor(CGColor(srgbRed: 0.1, green: 0.2, blue: 0.95, alpha: 1))
+            for r in [r1, r2, r3] {
+                ctx.fill(CGRect(x: r.minX, y: 120 - r.maxY, width: r.width, height: r.height))
+            }
+        }
+        let overlapOutA = ShotRenderer.render(baseImage: overlapA, scaleFactor: 2.0, annotations: overlapAnnotations)
+        let overlapOutB = ShotRenderer.render(baseImage: overlapB, scaleFactor: 2.0, annotations: overlapAnnotations)
+        #expect(try rgbaBytes(of: overlapOutA) == rgbaBytes(of: overlapOutB))
+
+        // 3) Full-canvas mosaic (zero exterior border pixels) falls back cleanly with zero leakage.
+        let fullRed = try makeCanvas(width: 80, height: 60, background: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)) { _ in }
+        let fullBlue = try makeCanvas(width: 80, height: 60, background: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)) { _ in }
+        let fullMosaic = ShotAnnotation(kind: .mosaic(rect: CGRect(x: 0, y: 0, width: 80, height: 60), blockSize: 8, seed: 0xABCD))
+        let fullOutRed = ShotRenderer.render(baseImage: fullRed, scaleFactor: 2.0, annotations: [fullMosaic])
+        let fullOutBlue = ShotRenderer.render(baseImage: fullBlue, scaleFactor: 2.0, annotations: [fullMosaic])
+        #expect(try rgbaBytes(of: fullOutRed) == rgbaBytes(of: fullOutBlue))
+
+        // 4) Adaptive contrast on pure black dark-mode UI + distinct seeds produce distinct tile grids.
+        let pureBlack = try makeCanvas(width: 120, height: 80, background: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)) { _ in }
+        let darkSeed1 = ShotRenderer.render(
+            baseImage: pureBlack,
+            scaleFactor: 2.0,
+            annotations: [ShotAnnotation(kind: .mosaic(rect: CGRect(x: 20, y: 20, width: 80, height: 40), blockSize: 8, seed: 1))]
+        )
+        let darkSeed2 = ShotRenderer.render(
+            baseImage: pureBlack,
+            scaleFactor: 2.0,
+            annotations: [ShotAnnotation(kind: .mosaic(rect: CGRect(x: 20, y: 20, width: 80, height: 40), blockSize: 8, seed: 2))]
+        )
+        let darkBytes1 = try rgbaBytes(of: darkSeed1)
+        let darkBytes2 = try rgbaBytes(of: darkSeed2)
+        #expect(darkBytes1 != darkBytes2)
+        var maxDarkLuma: UInt8 = 0
+        for y in 20..<60 {
+            for x in 20..<100 {
+                let idx = (y * 120 + x) * 4
+                #expect(darkBytes1[idx + 3] == 255)
+                maxDarkLuma = max(maxDarkLuma, darkBytes1[idx])
+            }
+        }
+        #expect(maxDarkLuma >= 20)
+
+        // 5) Solid redact forces unconditional alpha = 1.0 with zero interior leakage or edge bleed.
+        let translucentInk = ShotColor(red: 0.12, green: 0.13, blue: 0.16, alpha: 0.25)
+        let redactAnnotation = ShotAnnotation(kind: .redact(rect: targetRect, color: translucentInk))
+        let redactOutA = ShotRenderer.render(baseImage: secretA, scaleFactor: 2.0, annotations: [redactAnnotation])
+        let redactOutB = ShotRenderer.render(baseImage: secretB, scaleFactor: 2.0, annotations: [redactAnnotation])
+        let redactBytesA = try rgbaBytes(of: redactOutA)
+        let redactBytesB = try rgbaBytes(of: redactOutB)
+        #expect(redactBytesA == redactBytesB)
+
+        let sampleOffset = (30 * 200 + 40) * 4
+        let expectedR = redactBytesA[sampleOffset]
+        let expectedG = redactBytesA[sampleOffset + 1]
+        let expectedB = redactBytesA[sampleOffset + 2]
+        #expect(abs(Int(expectedR) - 31) <= 2)
+        #expect(abs(Int(expectedG) - 33) <= 2)
+        #expect(abs(Int(expectedB) - 41) <= 2)
+        for y in 30..<78 {
+            for x in 40..<160 {
+                let idx = (y * 200 + x) * 4
+                #expect(redactBytesA[idx] == expectedR)
+                #expect(redactBytesA[idx + 1] == expectedG)
+                #expect(redactBytesA[idx + 2] == expectedB)
+                #expect(redactBytesA[idx + 3] == 255)
+            }
+        }
+
+        // Optional visual verification sheet when dumping preview snapshots.
+        if let dumpDir = ProcessInfo.processInfo.environment["SOFTLIVE_DUMP_SHOT_PREVIEW_DIR"], !dumpDir.isEmpty {
+            let sheet = try makeCanvas(width: 680, height: 340, background: CGColor(srgbRed: 0.97, green: 0.975, blue: 0.985, alpha: 1)) { ctx in
+                // Panel 1: Light UI card (top-left)
+                ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+                ctx.fill(CGRect(x: 20, y: 180, width: 300, height: 140))
+                ctx.setFillColor(CGColor(srgbRed: 0.12, green: 0.14, blue: 0.18, alpha: 1))
+                ctx.fill(CGRect(x: 40, y: 274, width: 180, height: 14))
+                ctx.fill(CGRect(x: 40, y: 226, width: 220, height: 14))
+
+                // Panel 2: Dark terminal card (top-right)
+                ctx.setFillColor(CGColor(srgbRed: 0.11, green: 0.12, blue: 0.15, alpha: 1))
+                ctx.fill(CGRect(x: 360, y: 180, width: 300, height: 140))
+                ctx.setFillColor(CGColor(srgbRed: 0.35, green: 0.88, blue: 0.52, alpha: 1))
+                ctx.fill(CGRect(x: 380, y: 274, width: 190, height: 14))
+                ctx.fill(CGRect(x: 380, y: 226, width: 230, height: 14))
+
+                // Panel 3: WeChat-like green bubble (bottom-left)
+                ctx.setFillColor(CGColor(srgbRed: 0.58, green: 0.92, blue: 0.41, alpha: 1))
+                ctx.fill(CGRect(x: 20, y: 20, width: 300, height: 140))
+                ctx.setFillColor(CGColor(srgbRed: 0.08, green: 0.12, blue: 0.08, alpha: 1))
+                ctx.fill(CGRect(x: 40, y: 112, width: 200, height: 14))
+                ctx.fill(CGRect(x: 40, y: 64, width: 220, height: 14))
+
+                // Panel 4: Split colorful panel (bottom-right)
+                ctx.setFillColor(CGColor(srgbRed: 0.18, green: 0.48, blue: 0.86, alpha: 1))
+                ctx.fill(CGRect(x: 360, y: 20, width: 150, height: 140))
+                ctx.setFillColor(CGColor(srgbRed: 0.93, green: 0.45, blue: 0.36, alpha: 1))
+                ctx.fill(CGRect(x: 510, y: 20, width: 150, height: 140))
+            }
+            let demoAnnotations: [ShotAnnotation] = [
+                // Top row per card: Secure Mosaic (fixed 6 pt fine grain); Bottom row per card: Solid Redact
+                ShotAnnotation(kind: .mosaic(rect: CGRect(x: 36, y: 46, width: 240, height: 34), blockSize: 6, seed: 0x1111_2222)),
+                ShotAnnotation(kind: .redact(rect: CGRect(x: 36, y: 94, width: 240, height: 34), color: .ink)),
+                ShotAnnotation(kind: .mosaic(rect: CGRect(x: 376, y: 46, width: 240, height: 34), blockSize: 6, seed: 0x3333_4444)),
+                ShotAnnotation(kind: .redact(rect: CGRect(x: 376, y: 94, width: 240, height: 34), color: .white)),
+                ShotAnnotation(kind: .mosaic(rect: CGRect(x: 36, y: 206, width: 240, height: 34), blockSize: 6, seed: 0x5555_6666)),
+                ShotAnnotation(kind: .redact(rect: CGRect(x: 36, y: 254, width: 240, height: 34), color: .ink)),
+                ShotAnnotation(kind: .mosaic(rect: CGRect(x: 376, y: 206, width: 240, height: 34), blockSize: 6, seed: 0x7777_8888)),
+                ShotAnnotation(kind: .redact(rect: CGRect(x: 376, y: 254, width: 240, height: 34), color: .ink)),
+            ]
+            let renderedSheet = ShotRenderer.render(baseImage: sheet, scaleFactor: 2.0, annotations: demoAnnotations)
+            let png = try #require(ShotRenderer.encode(renderedSheet, format: .png, scaleFactor: 2.0))
+            let dirURL = URL(filePath: dumpDir, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try png.write(to: dirURL.appending(path: "secure_redaction_samples.png"))
+        }
     }
 
     @Test func writeImageAvoidsFilenameCollisions() throws {
@@ -2831,6 +3065,54 @@ struct ShotTests {
                     )
                 }
                 try renderPNG(inlineToolbar, size: NSSize(width: 680, height: 84), filename: "inline_toolbar_\(suffix).png")
+
+                let mosaicState = ShotInlineToolbarState(includeWindowShadow: true)
+                mosaicState.activeTool = .mosaic
+                let redactState = ShotInlineToolbarState(includeWindowShadow: true)
+                redactState.activeTool = .redact
+                let redactionToolbars = ZStack {
+                    Color(white: 0.22)
+                    VStack(spacing: 24) {
+                        ShotInlineToolbarView(
+                            state: mosaicState,
+                            placement: ShotAnchoredDockPlacement(),
+                            onSelectTool: { _ in },
+                            onUndo: {},
+                            onRedo: {},
+                            onToggleBeautify: {},
+                            onBeautifyChanged: {},
+                            onBeautifyStyleCommitted: {},
+                            onToggleWindowShadow: {},
+                            onStartScrollCapture: {},
+                            onCopySelectedText: {},
+                            onCopyAllText: {},
+                            onAction: { _ in },
+                            onCancel: {},
+                            onMainRowSizeChanged: { _ in },
+                            onSizeChanged: { _ in }
+                        )
+                        ShotInlineToolbarView(
+                            state: redactState,
+                            placement: ShotAnchoredDockPlacement(),
+                            onSelectTool: { _ in },
+                            onUndo: {},
+                            onRedo: {},
+                            onToggleBeautify: {},
+                            onBeautifyChanged: {},
+                            onBeautifyStyleCommitted: {},
+                            onToggleWindowShadow: {},
+                            onStartScrollCapture: {},
+                            onCopySelectedText: {},
+                            onCopyAllText: {},
+                            onAction: { _ in },
+                            onCancel: {},
+                            onMainRowSizeChanged: { _ in },
+                            onSizeChanged: { _ in }
+                        )
+                    }
+                    .padding(16)
+                }
+                try renderPNG(redactionToolbars, size: NSSize(width: 680, height: 220), filename: "inline_toolbar_redaction_\(suffix).png")
 
                 let preview1x = try makeSyntheticScrollPage(width: 264, height: 170)
                 let preview2x = try makeSyntheticScrollPage(width: 264, height: 420)

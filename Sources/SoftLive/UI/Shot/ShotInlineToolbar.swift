@@ -306,7 +306,12 @@ final class ShotAnchoredOverlayHost<Content: View> {
 final class ShotInlineToolbarState {
     var activeTool: ShotAnnotationTool? = nil
     var activeColor: ShotColor = .crimson
+    var redactColor: ShotColor = ShotAnnotationTool.defaultRedactColor
     var lineWidth: CGFloat = ShotAnnotationTool.strokeWidthPresets[1]
+
+    func color(for tool: ShotAnnotationTool) -> ShotColor {
+        tool == .redact ? redactColor : activeColor
+    }
     var canUndo = false
     var canRedo = false
     var isBeautifyOpen = false
@@ -448,7 +453,7 @@ struct ShotInlineToolbarView: View {
     private func drawingStylePill(for tool: ShotAnnotationTool) -> some View {
         ShotAnnotationStyleControls(
             tool: tool,
-            activeColor: $state.activeColor,
+            activeColor: tool == .redact ? $state.redactColor : $state.activeColor,
             lineWidth: $state.lineWidth,
             style: .darkFrost
         )

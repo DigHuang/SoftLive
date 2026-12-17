@@ -103,6 +103,7 @@ private struct ShotEditorView: View {
 
     @State private var activeTool: ShotAnnotationTool = .select
     @State private var activeColor: ShotColor = .crimson
+    @State private var redactColor: ShotColor = ShotAnnotationTool.defaultRedactColor
     @State private var lineWidth: CGFloat = 3.5
     @State private var showBeautifyInspector = true
     @State private var isEditingBeautifySlider = false
@@ -129,7 +130,7 @@ private struct ShotEditorView: View {
                     document: document,
                     documentRevision: document.revision,
                     activeTool: activeTool,
-                    activeColor: activeColor,
+                    activeColor: activeTool == .redact ? redactColor : activeColor,
                     lineWidth: lineWidth,
                     liveTextOverlay: windowState.liveTextOverlay,
                     allowLiveText: activeTool == .select && draftCropRect == nil && !isEditingBeautifySlider,
@@ -175,7 +176,12 @@ private struct ShotEditorView: View {
             Spacer(minLength: 6)
 
             if activeTool.hasStyleOptions {
-                ShotAnnotationStyleControls(tool: activeTool, activeColor: $activeColor, lineWidth: $lineWidth, style: .window)
+                ShotAnnotationStyleControls(
+                    tool: activeTool,
+                    activeColor: activeTool == .redact ? $redactColor : $activeColor,
+                    lineWidth: $lineWidth,
+                    style: .window
+                )
             }
 
             HStack(spacing: 2) {
@@ -404,6 +410,7 @@ private final class ShotEditorCanvasView: NSView {
     private var dragStart: CGPoint?
     private var dragCurrent: CGPoint?
     private var dragBaseImage: CGImage?
+    private var dragMosaicSeed: UInt64 = 0
     private var freehandPoints: [CGPoint] = []
     private let textSession = ShotInlineTextSession()
     private var lastDisplayedRevision: Int?
@@ -534,10 +541,11 @@ private final class ShotEditorCanvasView: NSView {
 
         dragStart = local
         dragCurrent = local
+        dragMosaicSeed = UInt64.random(in: .min ... .max)
         freehandPoints = [local]
         if activeTool == .crop {
             _ = uncroppedCanvasImage()
-        } else if Self.fastVectorDragTools.contains(activeTool) {
+        } else if canUseDirectLiveOverlay {
             dragBaseImage = document.renderedCGImage()
         }
         needsDisplay = true
@@ -588,7 +596,7 @@ private final class ShotEditorCanvasView: NSView {
         } else if let start = dragStart, let end = dragCurrent,
                   let preview = buildAnnotation(start: start, end: end, points: freehandPoints)
         {
-            if Self.fastVectorDragTools.contains(activeTool) {
+            if canUseDirectLiveOverlay {
                 displayImage = dragBaseImage ?? document.renderedCGImage()
                 liveVectorOverlay = preview
             } else {
@@ -717,8 +725,23 @@ private final class ShotEditorCanvasView: NSView {
         ctx.scaleBy(x: layout.scaleX, y: layout.scaleY)
         ctx.translateBy(x: -layout.effectiveCrop.minX, y: -(baseH - layout.effectiveCrop.maxY))
 
-        ShotRenderer.drawVectorAnnotation(annotation, imageHeight: baseH, scaleFactor: scale, in: ctx)
+        if case .redact(let rect, let color) = annotation.kind {
+            ShotRenderer.drawSolidRedact(
+                topLeftRect: rect,
+                color: color,
+                imageHeight: baseH,
+                canvasBounds: CGRect(x: 0, y: 0, width: document.baseImage.width, height: document.baseImage.height),
+                in: ctx
+            )
+        } else {
+            ShotRenderer.drawVectorAnnotation(annotation, imageHeight: baseH, scaleFactor: scale, in: ctx)
+        }
         ctx.restoreGState()
+    }
+
+    private var canUseDirectLiveOverlay: Bool {
+        Self.fastVectorDragTools.contains(activeTool)
+            || (activeTool == .redact && !document.annotations.contains(where: \.rendersAboveRedaction))
     }
 
     private func buildAnnotation(start: CGPoint, end: CGPoint, points: [CGPoint]) -> ShotAnnotation? {
@@ -726,7 +749,15 @@ private final class ShotEditorCanvasView: NSView {
               let pEnd = viewPointToBaseImagePixel(end)
         else { return nil }
         let mapped = activeTool == .freehand ? points.compactMap(viewPointToBaseImagePixel) : []
-        return ShotAnnotation.make(tool: activeTool, start: pStart, end: pEnd, points: mapped, color: activeColor, lineWidth: lineWidth)
+        return ShotAnnotation.make(
+            tool: activeTool,
+            start: pStart,
+            end: pEnd,
+            points: mapped,
+            color: activeColor,
+            lineWidth: lineWidth,
+            mosaicSeed: dragMosaicSeed
+        )
     }
 
     private var effectiveCropRect: CGRect {

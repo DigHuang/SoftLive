@@ -208,7 +208,7 @@ enum ShotAnnotationTool: String, CaseIterable, Identifiable, Sendable {
     case freehand
     case text
     case mosaic
-    case blur
+    case redact
     case spotlight
     case step
 
@@ -225,7 +225,7 @@ enum ShotAnnotationTool: String, CaseIterable, Identifiable, Sendable {
         case .freehand: "pencil.tip"
         case .text: "textformat"
         case .mosaic: "checkerboard.rectangle"
-        case .blur: "drop.halffull"
+        case .redact: "rectangle.fill"
         case .spotlight: "sun.max"
         case .step: "1.circle"
         }
@@ -241,29 +241,29 @@ enum ShotAnnotationTool: String, CaseIterable, Identifiable, Sendable {
         case .line: L10n.tr("直线", "Line")
         case .freehand: L10n.tr("画笔", "Pen")
         case .text: L10n.tr("文字", "Text")
-        case .mosaic: L10n.tr("马赛克", "Mosaic")
-        case .blur: L10n.tr("模糊", "Blur")
+        case .mosaic: L10n.tr("安全马赛克", "Secure Mosaic")
+        case .redact: L10n.tr("实心遮挡", "Solid Redact")
         case .spotlight: L10n.tr("聚光灯", "Spotlight")
         case .step: L10n.tr("步骤序号", "Step")
         }
     }
 
-    /// Whether this tool consumes an ink/badge color swatch.
+    /// Whether this tool consumes an ink/badge/redaction color swatch.
     nonisolated var supportsColor: Bool {
         switch self {
-        case .rectangle, .ellipse, .arrow, .line, .freehand, .text, .step:
+        case .rectangle, .ellipse, .arrow, .line, .freehand, .text, .redact, .step:
             true
-        case .select, .crop, .mosaic, .blur, .spotlight:
+        case .select, .crop, .mosaic, .spotlight:
             false
         }
     }
 
-    /// Whether this tool consumes the 3-tier stroke/font/strength control (`2.0 / 3.5 / 6.5`).
+    /// Whether this tool consumes the 3-tier stroke/font selector (`2.0 / 3.5 / 6.5`).
     nonisolated var supportsSize: Bool {
         switch self {
-        case .rectangle, .ellipse, .arrow, .line, .freehand, .text, .mosaic, .blur:
+        case .rectangle, .ellipse, .arrow, .line, .freehand, .text:
             true
-        case .select, .crop, .step, .spotlight:
+        case .select, .crop, .mosaic, .redact, .step, .spotlight:
             false
         }
     }
@@ -274,6 +274,8 @@ enum ShotAnnotationTool: String, CaseIterable, Identifiable, Sendable {
 
     nonisolated static let strokeWidthPresets: [CGFloat] = [2.0, 3.5, 6.5]
     nonisolated static let defaultStepRadius: CGFloat = 13
+    nonisolated static let defaultMosaicBlockSize: CGFloat = 6
+    nonisolated static let defaultRedactColor: ShotColor = .ink
 
     nonisolated static func textFontSize(for strokeWidth: CGFloat) -> CGFloat {
         if strokeWidth <= 2.2 { return 15 }
@@ -281,18 +283,8 @@ enum ShotAnnotationTool: String, CaseIterable, Identifiable, Sendable {
         return 24
     }
 
-    var sizeControlLabel: String {
-        switch self {
-        case .mosaic: L10n.tr("马赛克", "Mosaic")
-        case .blur: L10n.tr("模糊", "Blur")
-        default: L10n.tr("粗细", "Size")
-        }
-    }
-
     var sizeControlHelp: String {
         switch self {
-        case .mosaic: L10n.tr("马赛克颗粒强度", "Mosaic Block Size")
-        case .blur: L10n.tr("模糊强度", "Blur Strength")
         case .text: L10n.tr("字号大小", "Text Size")
         default: L10n.tr("线条粗细", "Stroke Width")
         }
@@ -300,11 +292,11 @@ enum ShotAnnotationTool: String, CaseIterable, Identifiable, Sendable {
 
     /// Tools available inside the inline post-selection capture bar.
     static let inlineTools: [ShotAnnotationTool] = [
-        .rectangle, .ellipse, .arrow, .line, .freehand, .text, .mosaic, .blur, .spotlight, .step,
+        .rectangle, .ellipse, .arrow, .line, .freehand, .text, .mosaic, .redact, .spotlight, .step,
     ]
 }
 
-/// Vector or effect annotation expressed in top-left `baseImage` pixel coordinates.
+/// Vector or irreversible redaction annotation expressed in top-left `baseImage` pixel coordinates.
 nonisolated struct ShotAnnotation: Identifiable, Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case rectangle(rect: CGRect, color: ShotColor, lineWidth: CGFloat)
@@ -313,8 +305,8 @@ nonisolated struct ShotAnnotation: Identifiable, Equatable, Sendable {
         case arrow(start: CGPoint, end: CGPoint, color: ShotColor, lineWidth: CGFloat)
         case freehand(points: [CGPoint], color: ShotColor, lineWidth: CGFloat)
         case text(origin: CGPoint, text: String, color: ShotColor, fontSize: CGFloat)
-        case mosaic(rect: CGRect, blockSize: CGFloat)
-        case blur(rect: CGRect, radius: CGFloat)
+        case mosaic(rect: CGRect, blockSize: CGFloat, seed: UInt64)
+        case redact(rect: CGRect, color: ShotColor)
         case spotlight(rect: CGRect, dimAlpha: CGFloat)
         case step(center: CGPoint, number: Int, color: ShotColor, radius: CGFloat)
     }
@@ -325,6 +317,21 @@ nonisolated struct ShotAnnotation: Identifiable, Equatable, Sendable {
     init(id: UUID = UUID(), kind: Kind) {
         self.id = id
         self.kind = kind
+    }
+
+    /// Whether this annotation belongs to the irreversible redaction pass (`.mosaic`, `.redact`).
+    var isRedaction: Bool {
+        switch kind {
+        case .mosaic, .redact:
+            true
+        default:
+            false
+        }
+    }
+
+    /// Whether this annotation composites above the redaction pass (spotlight veil or crisp vector/text callout).
+    var rendersAboveRedaction: Bool {
+        !isRedaction
     }
 }
 
@@ -337,7 +344,8 @@ nonisolated extension ShotAnnotation {
         end: CGPoint,
         points: [CGPoint] = [],
         color: ShotColor,
-        lineWidth: CGFloat
+        lineWidth: CGFloat,
+        mosaicSeed: UInt64 = UInt64.random(in: .min ... .max)
     ) -> ShotAnnotation? {
         let rect = ShotCoordinateMath.normalizedRect(from: start, to: end)
         switch tool {
@@ -358,12 +366,12 @@ nonisolated extension ShotAnnotation {
             return ShotAnnotation(kind: .freehand(points: points, color: color, lineWidth: lineWidth))
         case .mosaic:
             guard rect.width >= 6, rect.height >= 6 else { return nil }
-            let blockSize: CGFloat = lineWidth <= 2.5 ? 6 : (lineWidth <= 5.0 ? 10 : 16)
-            return ShotAnnotation(kind: .mosaic(rect: rect, blockSize: blockSize))
-        case .blur:
+            return ShotAnnotation(
+                kind: .mosaic(rect: rect, blockSize: ShotAnnotationTool.defaultMosaicBlockSize, seed: mosaicSeed)
+            )
+        case .redact:
             guard rect.width >= 6, rect.height >= 6 else { return nil }
-            let radius: CGFloat = lineWidth <= 2.5 ? 6 : (lineWidth <= 5.0 ? 10 : 18)
-            return ShotAnnotation(kind: .blur(rect: rect, radius: radius))
+            return ShotAnnotation(kind: .redact(rect: rect, color: color))
         case .spotlight:
             guard rect.width >= 6, rect.height >= 6 else { return nil }
             return ShotAnnotation(kind: .spotlight(rect: rect, dimAlpha: 0.56))
@@ -389,10 +397,10 @@ nonisolated extension ShotAnnotation {
             .freehand(points: points.map(shiftPoint), color: color, lineWidth: lineWidth)
         case .text(let origin, let text, let color, let fontSize):
             .text(origin: shiftPoint(origin), text: text, color: color, fontSize: fontSize)
-        case .mosaic(let rect, let blockSize):
-            .mosaic(rect: shiftRect(rect), blockSize: blockSize)
-        case .blur(let rect, let radius):
-            .blur(rect: shiftRect(rect), radius: radius)
+        case .mosaic(let rect, let blockSize, let seed):
+            .mosaic(rect: shiftRect(rect), blockSize: blockSize, seed: seed)
+        case .redact(let rect, let color):
+            .redact(rect: shiftRect(rect), color: color)
         case .spotlight(let rect, let dimAlpha):
             .spotlight(rect: shiftRect(rect), dimAlpha: dimAlpha)
         case .step(let center, let number, let color, let radius):

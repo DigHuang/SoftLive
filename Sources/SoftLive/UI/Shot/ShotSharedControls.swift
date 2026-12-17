@@ -467,7 +467,7 @@ struct ShotSymbolIcon: View {
         case "pin", "stop.fill": 0.88
         case "sparkles": 0.92
         case "square.and.arrow.down", "scissors", "mic", "mic.slash", "arrow.left.arrow.right", "rectangle.expand.vertical": 0.94
-        case "sun.max", "crop", "arrow.counterclockwise", "gearshape", "speaker.wave.2", "speaker.slash", "record.circle": 0.95
+        case "sun.max", "crop", "arrow.counterclockwise", "gearshape", "speaker.wave.2", "speaker.slash", "record.circle", "rectangle.fill": 0.95
         default: 1.0
         }
         return ((base * factor) * 2).rounded() / 2
@@ -941,17 +941,7 @@ struct ShotAnnotationStyleControls: View {
             }
 
             if tool.supportsSize {
-                HStack(spacing: 4) {
-                    if !tool.supportsColor {
-                        Text(tool.sizeControlLabel)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(isDarkFrost ? Color.white.opacity(0.76) : Color.secondary)
-                            .lineLimit(1)
-                            .padding(.leading, isDarkFrost ? 4 : 0)
-                    }
-
-                    ShotStrokeSizePicker(lineWidth: $lineWidth, tool: tool, style: style)
-                }
+                ShotStrokeSizePicker(lineWidth: $lineWidth, tool: tool, style: style)
             }
         }
     }

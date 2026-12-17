@@ -1,6 +1,5 @@
 import AppKit
 import CoreGraphics
-import CoreImage
 import CoreText
 import Foundation
 import ImageIO
@@ -8,9 +7,6 @@ import UniformTypeIdentifiers
 
 /// Pure offscreen compositing, beautify backdrop, Retina-aware export, and clipboard helpers for Shot.
 nonisolated enum ShotRenderer {
-    private static let ciContext = CIContext(options: [
-        .cacheIntermediates: false,
-    ])
 
     /// Renders `baseImage` with annotations, optional crop, and optional beautify backdrop.
     /// Annotation and crop coordinates are expressed in top-left `baseImage` pixels.
@@ -179,50 +175,46 @@ nonisolated enum ShotRenderer {
             return nil
         }
 
-        // First render pixel-effect annotations (mosaic & blur) from a cropped padded patch instead of full-bitmap copies.
-        var appliedEffectRects: [CGRect] = []
+        // Collect every redaction region up front so border sampling for secure mosaic
+        // never reads a single pixel inside any redacted area (even overlapping ones).
+        let excludedRedactionRects: [CGRect] = annotations.compactMap { annotation in
+            switch annotation.kind {
+            case .mosaic(let rect, _, _), .redact(let rect, _):
+                let clipped = ShotCoordinateMath.clampedRect(rect.standardized.integral, within: canvasBounds)
+                return (clipped.width >= 1 && clipped.height >= 1) ? clipped : nil
+            default:
+                return nil
+            }
+        }
+
+        // First render irreversible redactions (zero-leak pseudo-mosaic & solid opaque redact).
         for annotation in annotations {
             switch annotation.kind {
-            case .mosaic(let rect, let blockSize):
-                let scaledBlock = max(4, blockSize * scaleFactor)
-                if let applied = drawFilteredPatch(
-                    baseImage: baseImage,
+            case .mosaic(let rect, let blockSize, let seed):
+                drawSecureMosaic(
                     topLeftRect: rect,
-                    padding: ceil(scaledBlock * 2),
-                    canvasBounds: canvasBounds,
-                    appliedEffectRects: appliedEffectRects,
-                    into: context,
-                    filterName: "CIPixellate",
-                    parameters: { paddedTopLeft in
-                        let paddedQuartzMinY = CGFloat(height) - paddedTopLeft.maxY
-                        return [
-                            kCIInputScaleKey: scaledBlock,
-                            kCIInputCenterKey: CIVector(x: -paddedTopLeft.minX, y: -paddedQuartzMinY),
-                        ]
-                    }
-                ) {
-                    appliedEffectRects.append(applied)
-                }
-            case .blur(let rect, let radius):
-                let scaledRadius = max(2, radius * scaleFactor)
-                if let applied = drawFilteredPatch(
+                    blockSize: blockSize,
+                    seed: seed,
                     baseImage: baseImage,
-                    topLeftRect: rect,
-                    padding: ceil(scaledRadius * 3),
                     canvasBounds: canvasBounds,
-                    appliedEffectRects: appliedEffectRects,
-                    into: context,
-                    filterName: "CIGaussianBlur",
-                    parameters: { _ in [kCIInputRadiusKey: scaledRadius] }
-                ) {
-                    appliedEffectRects.append(applied)
-                }
+                    excludedRects: excludedRedactionRects,
+                    scaleFactor: scaleFactor,
+                    in: context
+                )
+            case .redact(let rect, let color):
+                drawSolidRedact(
+                    topLeftRect: rect,
+                    color: color,
+                    imageHeight: CGFloat(height),
+                    canvasBounds: canvasBounds,
+                    in: context
+                )
             default:
                 break
             }
         }
 
-        // Apply spotlight veil after pixel effects, before crisp vector callouts.
+        // Apply spotlight veil after redactions, before crisp vector callouts.
         drawSpotlightVeil(
             topLeftRects: spotlightRects,
             imageHeight: CGFloat(height),
@@ -375,58 +367,316 @@ nonisolated enum ShotRenderer {
                 in: context
             )
 
-        case .mosaic, .blur, .spotlight:
+        case .mosaic, .redact, .spotlight:
             break
         }
     }
 
-    private static func drawFilteredPatch(
-        baseImage: CGImage,
+    /// Draws an unconditionally opaque, pixel-aligned solid redaction block with zero antialiasing bleed.
+    static func drawSolidRedact(
         topLeftRect: CGRect,
-        padding: CGFloat,
+        color: ShotColor,
+        imageHeight: CGFloat,
         canvasBounds: CGRect,
-        appliedEffectRects: [CGRect],
-        into context: CGContext,
-        filterName: String,
-        parameters: (CGRect) -> [String: Any]
-    ) -> CGRect? {
+        in context: CGContext
+    ) {
         let clippedTopLeft = ShotCoordinateMath.clampedRect(topLeftRect.standardized.integral, within: canvasBounds)
-        guard clippedTopLeft.width >= 2, clippedTopLeft.height >= 2,
-              let filter = CIFilter(name: filterName)
-        else { return nil }
+        guard clippedTopLeft.width >= 2, clippedTopLeft.height >= 2 else { return }
 
-        let paddedTopLeft = ShotCoordinateMath.clampedRect(
-            clippedTopLeft.insetBy(dx: -padding, dy: -padding).integral,
-            within: canvasBounds
+        let destQuartzRect = quartzRect(fromTopLeft: clippedTopLeft, imageHeight: imageHeight)
+        context.saveGState()
+        context.setShouldAntialias(false)
+        context.setFillColor(CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: 1.0))
+        context.fill(destQuartzRect)
+        context.restoreGState()
+    }
+
+    // MARK: - Zero-Leak Pseudo-Mosaic
+
+    private struct RGBSample {
+        let r: UInt8
+        let g: UInt8
+        let b: UInt8
+    }
+
+    private struct WeightedColor {
+        let color: ShotColor
+        let cumulativeWeight: Double
+    }
+
+    /// Synthesizes an irreversible pseudo-mosaic over `topLeftRect` with strictly zero dependence on
+    /// pixels inside `topLeftRect` or any rect in `excludedRects`. Colors are derived solely from
+    /// unredacted exterior border pixels and the annotation's random `seed`.
+    private static func drawSecureMosaic(
+        topLeftRect: CGRect,
+        blockSize: CGFloat,
+        seed: UInt64,
+        baseImage: CGImage,
+        canvasBounds: CGRect,
+        excludedRects: [CGRect],
+        scaleFactor: CGFloat,
+        in context: CGContext
+    ) {
+        let clippedTopLeft = ShotCoordinateMath.clampedRect(topLeftRect.standardized.integral, within: canvasBounds)
+        guard clippedTopLeft.width >= 2, clippedTopLeft.height >= 2 else { return }
+
+        let ringDepth = max(2, Int((2 * max(scaleFactor, 1)).rounded()))
+        let borderSamples = sampleExteriorBorderPixels(
+            from: baseImage,
+            around: clippedTopLeft,
+            excluding: excludedRects,
+            ringDepth: ringDepth
         )
-        let overlapsPriorEffect = appliedEffectRects.contains { $0.intersects(paddedTopLeft) }
-        guard let sourceImage = overlapsPriorEffect ? context.makeImage() : baseImage,
-              let patchSource = sourceImage.cropping(to: paddedTopLeft)
-        else { return nil }
+        let palette = extractBorderPalette(from: borderSamples)
 
-        let input = CIImage(cgImage: patchSource).clampedToExtent()
-        filter.setValue(input, forKey: kCIInputImageKey)
-        for (key, value) in parameters(paddedTopLeft) {
-            filter.setValue(value, forKey: key)
-        }
+        let tilePx = max(4, Int((blockSize * max(scaleFactor, 1)).rounded()))
+        let cols = max(1, Int(ceil(clippedTopLeft.width / CGFloat(tilePx))))
+        let rows = max(1, Int(ceil(clippedTopLeft.height / CGFloat(tilePx))))
 
-        // Convert `clippedTopLeft` into `patchSource`'s bottom-left Quartz coordinate space.
-        let localQuartzRect = CGRect(
-            x: clippedTopLeft.minX - paddedTopLeft.minX,
-            y: paddedTopLeft.maxY - clippedTopLeft.maxY,
-            width: clippedTopLeft.width,
-            height: clippedTopLeft.height
-        )
-        guard let output = filter.outputImage?.cropped(to: localQuartzRect),
-              let patch = ciContext.createCGImage(output, from: localQuartzRect)
-        else { return nil }
+        guard let tileGrid = makePseudoMosaicGridImage(
+            cols: cols,
+            rows: rows,
+            seed: seed,
+            palette: palette
+        ) else { return }
 
         let destQuartzRect = quartzRect(fromTopLeft: clippedTopLeft, imageHeight: canvasBounds.height)
+        let targetGridRect = CGRect(
+            x: destQuartzRect.minX,
+            y: destQuartzRect.maxY - CGFloat(rows * tilePx),
+            width: CGFloat(cols * tilePx),
+            height: CGFloat(rows * tilePx)
+        )
+
         context.saveGState()
         context.clip(to: destQuartzRect)
-        context.draw(patch, in: destQuartzRect)
+        context.setShouldAntialias(false)
+        context.interpolationQuality = .none
+        context.draw(tileGrid, in: targetGridRect)
         context.restoreGState()
-        return clippedTopLeft
+    }
+
+    /// Samples up to ~256 pixels per cardinal exterior strip strictly outside `rect` and `excludedRects`.
+    private static func sampleExteriorBorderPixels(
+        from image: CGImage,
+        around rect: CGRect,
+        excluding excludedRects: [CGRect],
+        ringDepth: Int
+    ) -> [RGBSample] {
+        let imgW = image.width
+        let imgH = image.height
+        let minX = Int(rect.minX)
+        let maxX = Int(rect.maxX)
+        let minY = Int(rect.minY)
+        let maxY = Int(rect.maxY)
+
+        let excludedBounds: [(minX: Int, minY: Int, maxX: Int, maxY: Int)] = excludedRects.map {
+            (Int($0.minX), Int($0.minY), Int($0.maxX), Int($0.maxY))
+        }
+
+        let topMinY = max(0, minY - ringDepth)
+        let bottomMaxY = min(imgH, maxY + ringDepth)
+        let leftMinX = max(0, minX - ringDepth)
+        let rightMaxX = min(imgW, maxX + ringDepth)
+
+        let strips: [CGRect] = [
+            CGRect(x: minX, y: topMinY, width: maxX - minX, height: minY - topMinY),
+            CGRect(x: minX, y: maxY, width: maxX - minX, height: bottomMaxY - maxY),
+            CGRect(x: leftMinX, y: minY, width: minX - leftMinX, height: maxY - minY),
+            CGRect(x: maxX, y: minY, width: rightMaxX - maxX, height: maxY - minY),
+        ]
+
+        var samples: [RGBSample] = []
+        samples.reserveCapacity(256)
+
+        for strip in strips {
+            let stripW = Int(strip.width)
+            let stripH = Int(strip.height)
+            guard stripW > 0, stripH > 0, let cropped = image.cropping(to: strip) else { continue }
+
+            var bytes = [UInt8](repeating: 0, count: stripW * stripH * 4)
+            let bytesPerRow = stripW * 4
+            let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            guard let stripContext = CGContext(
+                data: &bytes,
+                width: stripW,
+                height: stripH,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: ShotCoordinateMath.sRGB,
+                bitmapInfo: bitmapInfo
+            ) else { continue }
+
+            stripContext.draw(cropped, in: CGRect(x: 0, y: 0, width: stripW, height: stripH))
+
+            let stripMinX = Int(strip.minX)
+            let stripMinY = Int(strip.minY)
+            let strideX = stripW >= stripH ? max(1, stripW / 64) : max(1, stripW / 4)
+            let strideY = stripH > stripW ? max(1, stripH / 64) : max(1, stripH / 4)
+
+            var ly = 0
+            while ly < stripH {
+                let globalY = stripMinY + ly
+                let rowOffset = ly * bytesPerRow
+                var lx = 0
+                while lx < stripW {
+                    let globalX = stripMinX + lx
+                    let isExcluded = excludedBounds.contains { box in
+                        globalX >= box.minX && globalX < box.maxX && globalY >= box.minY && globalY < box.maxY
+                    }
+                    if !isExcluded {
+                        let idx = rowOffset + lx * 4
+                        let alpha = Int(bytes[idx + 3])
+                        if alpha >= 51 {
+                            let r = UInt8(min(255, Int(bytes[idx]) * 255 / alpha))
+                            let g = UInt8(min(255, Int(bytes[idx + 1]) * 255 / alpha))
+                            let b = UInt8(min(255, Int(bytes[idx + 2]) * 255 / alpha))
+                            samples.append(RGBSample(r: r, g: g, b: b))
+                        }
+                    }
+                    lx += strideX
+                }
+                ly += strideY
+            }
+        }
+        return samples
+    }
+
+    /// Builds a 1–3 color weighted background palette from exterior border samples using a 4-bit quantized
+    /// RGB histogram mode so stray neighbor text strokes do not muddy the dominant background tone.
+    private static func extractBorderPalette(from samples: [RGBSample]) -> [WeightedColor] {
+        guard !samples.isEmpty else {
+            return [WeightedColor(color: ShotColor(red: 0.54, green: 0.56, blue: 0.60), cumulativeWeight: 1.0)]
+        }
+
+        struct Bucket {
+            var count = 0
+            var sumR = 0
+            var sumG = 0
+            var sumB = 0
+        }
+
+        var buckets: [Int: Bucket] = [:]
+        buckets.reserveCapacity(32)
+        for sample in samples {
+            let key = (Int(sample.r >> 4) << 8) | (Int(sample.g >> 4) << 4) | Int(sample.b >> 4)
+            var bucket = buckets[key] ?? Bucket()
+            bucket.count += 1
+            bucket.sumR += Int(sample.r)
+            bucket.sumG += Int(sample.g)
+            bucket.sumB += Int(sample.b)
+            buckets[key] = bucket
+        }
+
+        let sorted = buckets.sorted { lhs, rhs in
+            if lhs.value.count != rhs.value.count { return lhs.value.count > rhs.value.count }
+            return lhs.key < rhs.key
+        }
+
+        let totalCount = Double(samples.count)
+        var picked: [(color: ShotColor, count: Int)] = []
+
+        for (_, bucket) in sorted {
+            let color = ShotColor(
+                red: Double(bucket.sumR) / Double(bucket.count) / 255.0,
+                green: Double(bucket.sumG) / Double(bucket.count) / 255.0,
+                blue: Double(bucket.sumB) / Double(bucket.count) / 255.0
+            )
+            if picked.isEmpty {
+                picked.append((color, bucket.count))
+                continue
+            }
+            guard picked.count < 3, Double(bucket.count) >= totalCount * 0.14 else { break }
+            let isDistinct = picked.allSatisfy { existing in
+                let dr = existing.color.red - color.red
+                let dg = existing.color.green - color.green
+                let db = existing.color.blue - color.blue
+                return (dr * dr + dg * dg + db * db) >= 0.08 * 0.08
+            }
+            if isDistinct {
+                picked.append((color, bucket.count))
+            }
+        }
+
+        let totalPickedWeight = Double(picked.reduce(0) { $0 + $1.count })
+        var cumulative = 0.0
+        return picked.enumerated().map { index, entry in
+            cumulative += Double(entry.count) / max(totalPickedWeight, 1.0)
+            return WeightedColor(
+                color: entry.color,
+                cumulativeWeight: index == picked.count - 1 ? 1.0 : cumulative
+            )
+        }
+    }
+
+    private static func makePseudoMosaicGridImage(
+        cols: Int,
+        rows: Int,
+        seed: UInt64,
+        palette: [WeightedColor]
+    ) -> CGImage? {
+        var bytes = [UInt8](repeating: 255, count: cols * rows * 4)
+        for row in 0..<rows {
+            let rowOffset = row * cols * 4
+            for col in 0..<cols {
+                let hash = mosaicTileHash(seed: seed, col: col, row: row)
+                let uPick = Double(hash & 0xFFFF) / 65535.0
+                let uLuma = Double((hash >> 16) & 0xFFFF) / 65535.0
+                let uTone = Double((hash >> 32) & 0xFFFF) / 65535.0
+                let uMicro = Double((hash >> 48) & 0xFFFF) / 65535.0
+
+                let baseColor = (palette.first { uPick <= $0.cumulativeWeight } ?? palette[0]).color
+                let luma = baseColor.luminance
+                let centerShift: Double
+                if luma > 0.70 {
+                    centerShift = -0.13 * min((luma - 0.70) / 0.25, 1.0)
+                } else if luma < 0.30 {
+                    centerShift = 0.13 * min((0.30 - luma) / 0.25, 1.0)
+                } else {
+                    centerShift = 0.0
+                }
+
+                let checker: Double = ((col + row) & 1) == 0 ? 1.0 : -1.0
+                let delta = centerShift + (uLuma * 2.0 - 1.0) * 0.105 + checker * 0.022
+                let warmShift = (uTone * 2.0 - 1.0) * 0.018
+                let greenShift = (uMicro * 2.0 - 1.0) * 0.012
+
+                let r = min(max(baseColor.red + delta + warmShift, 0), 1)
+                let g = min(max(baseColor.green + delta + greenShift, 0), 1)
+                let b = min(max(baseColor.blue + delta - warmShift, 0), 1)
+
+                let idx = rowOffset + col * 4
+                bytes[idx] = UInt8((r * 255.0).rounded())
+                bytes[idx + 1] = UInt8((g * 255.0).rounded())
+                bytes[idx + 2] = UInt8((b * 255.0).rounded())
+                bytes[idx + 3] = 255
+            }
+        }
+
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(
+            width: cols,
+            height: rows,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: cols * 4,
+            space: ShotCoordinateMath.sRGB,
+            bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
+    }
+
+    private static func mosaicTileHash(seed: UInt64, col: Int, row: Int) -> UInt64 {
+        var z = seed
+            ^ (UInt64(bitPattern: Int64(col)) &* 0x9E37_79B9_7F4A_7C15)
+            ^ (UInt64(bitPattern: Int64(row)) &* 0xBF58_476D_1CE4_E5B9)
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 
     private static func drawArrow(
