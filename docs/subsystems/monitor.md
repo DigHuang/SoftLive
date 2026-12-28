@@ -39,7 +39,14 @@
 - **状态栏（[`MonitorStatusBar`](../../Sources/SoftLive/UI/StatusBar/MonitorStatusBar.swift)）**：提供 `52 × 22 pt`（左侧上下两行紧凑上传/下载网速 + 右侧三柱）与 `20 × 22 pt`（仅三柱）两种尺寸，并通过 `button.toolTip` 实时汇总 `CPU · RAM · Temp · Net`（含 `↑`/`↓` 速率）。默认关闭彩色显示（`Preferences.monitorColoredBars == false`）时使用自适应单色模板渲染（`isTemplate = true`）；仅当某项指标触发用户告警阈值或内存压力告警时关闭模板模式并以 [`SoftLiveTheme`](../../Sources/SoftLive/UI/Theme/SoftLiveTheme.swift) 的琥珀/绯红语义色单独高亮对应柱体。
 - **详情弹窗（[`MonitorPopoverView`](../../Sources/SoftLive/UI/StatusBar/MonitorPopover.swift)）**：采用 `.nonactivatingPanel` + [`FirstMouseHostingView`](../../Sources/SoftLive/UI/Theme/FirstMouseHostingView.swift) 承载单层外框 `.glassEffect(.regular)`（`16 pt` 圆角），内部通过 `0.5 pt` `SoftLiveTheme.hairline` 分割线与 `SoftLiveTheme.insetWell` 浅凹面划分层次，无嵌套实色白卡片；`60` 秒折线图按近期极值自适应 Y 轴跨度（百分比最小跨度 `0.15`，温度最小跨度 `10 °C`）并在 `x = w - 4` 内缩绘制终点圆点；`CPU / RAM / TMP` 标签页默认单色，仅在越过告警阈值时着色；`Top 10` 进程列表数值右对齐边缘，行悬停时在右侧原 `52 pt` 槽位原地切换为 `结束 / Quit` 胶囊并通过 `.onTapGesture` 首击触发绯红 `确认 / Confirm` 二次确认。
 
+## 虚拟屏监测与零拷贝预览
+
+[`VirtualDisplayMonitor`](../../Sources/SoftLive/VirtualDisplay/VirtualDisplayMonitor.swift)、[`VirtualDisplayModels.swift`](../../Sources/SoftLive/VirtualDisplay/VirtualDisplayModels.swift) 与 [`VirtualDisplayStreamEngine`](../../Sources/SoftLive/VirtualDisplay/VirtualDisplayStreamEngine.swift) 提供纯 macOS 原生软件虚拟屏监测与只读预览流：
+
+- **纯原生识别与事件驱动**：通过 `CGDisplayRegisterReconfigurationCallback` 与 `NSApplication.didChangeScreenParametersNotification`（`150 ms` 防抖）事件驱动探测，平时 0 轮询、0 CPU；使用 `CGDisplayIsBuiltin`、`CGDisplayIsOnline`、`CGDisplayMirrorsDisplay` 结合动态加载的 `CoreDisplay_DisplayCreateInfoDictionary`（`kCGDisplayIsVirtualDevice`、`kCGDisplayIsAirPlay`、`kCGDisplayIsDFR`、`CGDisplayCADeviceName`、`IODisplayLocation`）区分软件 `CGVirtualDisplay` 与内置屏、物理外接屏、AirPlay 及 Touch Bar，不依赖任何第三方驱动 CLI 或硬编码名称。
+- **按需 60fps 零拷贝流与自动省电**：检测到虚拟屏时绝不自动弹预览窗或申请录屏权限；用户手动打开预览窗时才按需检查/申请「屏幕录制」权限并启动 60 fps `SCStream`（复用 `ShotCaptureEngine.makeStreamConfiguration`、`completeScreenPixelBuffer` 与 `stopAndDetach`，原生 1:1 像素、`32BGRA`/`sRGB`/SDR、`showsCursor = true`、无音频、`queueDepth = 3`），通过 `OSAllocatedUnfairLock` 最新帧邮箱将底层 `IOSurface` 直接赋给 `CALayer.contents`（无 `IOSurface` 时回退 `VTCreateCGImageFromCVPixelBuffer`）。静态画面自动跳过 `.idle` 帧；窗口被完全遮挡或最小化超过 `2 s`、或系统锁屏时自动停流（熄灭紫色共享指示）并保留末帧，恢复可见后无感续流；全部虚拟屏销毁时由 `SCStreamDelegate.didStopWithError` 与系统屏幕移除回调双保险幂等清理，过滤正常销毁错误不误报。
+
 ## 验证
 
-- `swift test --filter "SystemMetricsTests|SystemSamplersTests"`
+- `swift test --filter "SystemMetricsTests|SystemSamplersTests|VirtualDisplayTests"`
 - 开启状态栏监控后用 `top -l 5 -s 1 -stats pid,cpu,idlew,mem -pid $(pgrep -x SoftLive)` 实测 CPU 与每秒唤醒次数。

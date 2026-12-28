@@ -72,6 +72,7 @@ final class ControlCenterWindow: NSWindow, NSWindowDelegate {
         monitor: SystemMonitor,
         cleaner: DiskCleaner? = nil,
         shot: ShotController? = nil,
+        virtualDisplayMonitor: VirtualDisplayMonitor? = nil,
         preferences: Preferences
     ) {
         let resolvedCleaner = cleaner ?? DiskCleaner(preferences: preferences)
@@ -96,6 +97,7 @@ final class ControlCenterWindow: NSWindow, NSWindowDelegate {
             monitor: monitor,
             cleaner: resolvedCleaner,
             shot: shot,
+            virtualDisplayMonitor: virtualDisplayMonitor,
             preferences: preferences,
             state: state
         )
@@ -180,6 +182,7 @@ struct ControlCenterView: View {
     private let monitor: SystemMonitor
     private let cleaner: DiskCleaner
     private let shot: ShotController
+    private let virtualDisplayMonitor: VirtualDisplayMonitor
     private let preferences: Preferences
     private let state: ControlCenterState
 
@@ -190,6 +193,7 @@ struct ControlCenterView: View {
         monitor: SystemMonitor,
         cleaner: DiskCleaner? = nil,
         shot: ShotController? = nil,
+        virtualDisplayMonitor: VirtualDisplayMonitor? = nil,
         preferences: Preferences,
         state: ControlCenterState
     ) {
@@ -197,6 +201,7 @@ struct ControlCenterView: View {
         self.monitor = monitor
         self.cleaner = cleaner ?? DiskCleaner(preferences: preferences)
         self.shot = shot ?? ShotController(preferences: preferences)
+        self.virtualDisplayMonitor = virtualDisplayMonitor ?? VirtualDisplayMonitor(preferences: preferences)
         self.preferences = preferences
         self.state = state
     }
@@ -509,6 +514,59 @@ struct ControlCenterView: View {
                     label: { $0.displayName }
                 )
             }
+
+            ControlCenterForm.group(title: L10n.tr("虚拟屏监控", "Virtual Display Monitor")) {
+                ControlCenterForm.toggleRow(
+                    L10n.tr("启用虚拟屏监测", "Detect Virtual Displays"),
+                    isOn: ControlCenterForm.binding(preferences, \.enablesVirtualDisplayMonitor)
+                )
+
+                ControlCenterForm.rowDivider
+
+                ControlCenterForm.toggleRow(
+                    L10n.tr("预览窗始终置顶", "Always Keep Preview on Top"),
+                    isOn: ControlCenterForm.binding(preferences, \.virtualDisplayAlwaysOnTop)
+                )
+                .disabled(!preferences.enablesVirtualDisplayMonitor)
+                .opacity(preferences.enablesVirtualDisplayMonitor ? 1 : 0.48)
+
+                ControlCenterForm.rowDivider
+
+                ControlCenterForm.row(L10n.tr("屏幕录制权限", "Screen Recording")) {
+                    let granted = virtualDisplayMonitor.hasScreenCapturePermission
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(granted ? Color.green : SoftLiveTheme.warning)
+                                .frame(width: 7, height: 7)
+                            Text(granted ? L10n.tr("已授权", "Granted") : L10n.tr("未授权", "Not Granted"))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(granted ? Color.secondary : SoftLiveTheme.warning)
+                                .lineLimit(1)
+                        }
+                        .fixedSize()
+
+                        ControlCenterForm.actionButton(
+                            L10n.tr("系统设置…", "Settings…"),
+                            role: granted ? .secondary : .prominent
+                        ) {
+                            virtualDisplayMonitor.openScreenRecordingSettings()
+                        }
+
+                        if !granted {
+                            ControlCenterForm.actionButton(
+                                L10n.tr("刷新", "Refresh"),
+                                role: .secondary
+                            ) {
+                                _ = virtualDisplayMonitor.refreshPermissionStatus()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            _ = virtualDisplayMonitor.refreshPermissionStatus()
         }
     }
 

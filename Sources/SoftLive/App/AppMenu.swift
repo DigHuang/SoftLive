@@ -18,6 +18,7 @@ final class AppMenu: NSObject, NSMenuDelegate {
     private let model: PlaybackModel
     private let preferences: Preferences
     private let shotController: ShotController?
+    private let virtualDisplayMonitor: VirtualDisplayMonitor?
     private var actions: [() -> Void] = []
     private var mainMenuUpdaters: [() -> Void] = []
     private var languageTask: Task<Void, Never>?
@@ -26,11 +27,13 @@ final class AppMenu: NSObject, NSMenuDelegate {
         model: PlaybackModel,
         preferences: Preferences,
         shotController: ShotController? = nil,
+        virtualDisplayMonitor: VirtualDisplayMonitor? = nil,
         onOpenControlCenter: ((ControlCenterSection?) -> Void)? = nil
     ) {
         self.model = model
         self.preferences = preferences
         self.shotController = shotController
+        self.virtualDisplayMonitor = virtualDisplayMonitor
         self.onOpenControlCenter = onOpenControlCenter
         super.init()
         menu.autoenablesItems = false
@@ -293,6 +296,55 @@ final class AppMenu: NSObject, NSMenuDelegate {
             let shotParent = NSMenuItem(title: "Shot", action: nil, keyEquivalent: "")
             shotParent.submenu = shotSubmenu
             menu.addItem(shotParent)
+        }
+
+        if let virtualDisplayMonitor, virtualDisplayMonitor.hasVirtualDisplays {
+            menu.addItem(.separator())
+            let displays = virtualDisplayMonitor.virtualDisplays
+            if displays.count == 1 {
+                menu.addItem(
+                    item(
+                        L10n.tr("虚拟屏预览", "Virtual Display Preview"),
+                        isOn: virtualDisplayMonitor.isPreviewOpen
+                    ) { [virtualDisplayMonitor] in
+                        virtualDisplayMonitor.togglePreview()
+                    }
+                )
+            } else {
+                let vdSubmenu = NSMenu()
+                vdSubmenu.autoenablesItems = false
+                vdSubmenu.addItem(
+                    item(
+                        virtualDisplayMonitor.isPreviewOpen
+                            ? L10n.tr("收起预览窗", "Hide Preview")
+                            : L10n.tr("打开预览窗", "Show Preview")
+                    ) { [virtualDisplayMonitor] in
+                        virtualDisplayMonitor.togglePreview()
+                    }
+                )
+                vdSubmenu.addItem(.separator())
+                let activeID = virtualDisplayMonitor.selectedDisplayID
+                for display in displays {
+                    vdSubmenu.addItem(
+                        item(
+                            "\(display.name) (\(display.resolutionLabel))",
+                            isOn: display.id == activeID
+                        ) { [virtualDisplayMonitor] in
+                            virtualDisplayMonitor.selectDisplay(display.id)
+                            if !virtualDisplayMonitor.isPreviewOpen {
+                                virtualDisplayMonitor.openPreview()
+                            }
+                        }
+                    )
+                }
+                let vdParent = NSMenuItem(
+                    title: L10n.tr("虚拟屏预览", "Virtual Display Preview"),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                vdParent.submenu = vdSubmenu
+                menu.addItem(vdParent)
+            }
         }
 
         menu.addItem(.separator())
