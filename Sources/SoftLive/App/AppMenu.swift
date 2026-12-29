@@ -50,7 +50,7 @@ final class AppMenu: NSObject, NSMenuDelegate {
     }
 
     /// Builds the application `mainMenu` so standard App (`⌘,`, `⌘H`, `⌘Q`), Edit (`⌘Z`, `⇧⌘Z`, `⌘X`, `⌘C`, `⌘V`, `⌘A`),
-    /// and Window (`⌘W`, `⌘M`, `⌘1–5`) shortcuts work across key windows, inline text fields, and VisionKit Live Text.
+    /// and Window (`⌘W`, `⌘M`, `⌘1–6`) shortcuts work across key windows, inline text fields, and VisionKit Live Text.
     func makeMainMenu() -> NSMenu {
         _ = NSApplication.shared
         let mainMenu = NSMenu()

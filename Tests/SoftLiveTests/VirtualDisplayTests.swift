@@ -508,31 +508,111 @@ import Testing
         #expect(builtMenu.items.contains { $0.title.contains("Desk B") && $0.state == .on })
         #expect(builtMenu.items.contains { $0.submenu?.items.count == VirtualDisplayPreviewPreset.allCases.count })
 
-        // Render Control Center Monitor tab (with new Virtual Display Monitor section) in both languages.
+        // Verify top-level Control Center Virtual Display tab metadata, Window menu shortcuts (⌘1–6),
+        // bilingual rendering across empty/online/disabled states, and Monitor tab purity.
+        #expect(ControlCenterSection.navigationTabs == [.player, .monitor, .cleaner, .shot, .virtualDisplay])
+        #expect(ControlCenterSection.allCases == [.player, .monitor, .cleaner, .shot, .virtualDisplay, .about])
+        #expect(ControlCenterSection.virtualDisplay.icon == "display")
+
+        L10n.language = .zhHans
+        #expect(ControlCenterSection.virtualDisplay.title == "虚拟屏")
+        L10n.language = .en
+        #expect(ControlCenterSection.virtualDisplay.title == "Virtual Display")
+
+        var shortcutOpenedSection: ControlCenterSection?
+        let mainMenuOwner = AppMenu(model: PlaybackModel(), preferences: reloaded) { section in
+            shortcutOpenedSection = section
+        }
+        let mainMenu = mainMenuOwner.makeMainMenu()
+        let windowSubmenu = try #require(mainMenu.items.last?.submenu)
+        let sectionShortcutItems = windowSubmenu.items.filter { ["1", "2", "3", "4", "5", "6"].contains($0.keyEquivalent) }
+        #expect(sectionShortcutItems.count == 6)
+        let vdShortcutItem = try #require(sectionShortcutItems.first { $0.keyEquivalent == "5" })
+        #expect(vdShortcutItem.title == "Virtual Display")
+        let aboutShortcutItem = try #require(sectionShortcutItems.first { $0.keyEquivalent == "6" })
+        #expect(aboutShortcutItem.title == "About")
+        _ = vdShortcutItem.target?.perform(vdShortcutItem.action, with: vdShortcutItem)
+        #expect(shortcutOpenedSection == .virtualDisplay)
+
+        // Render Control Center Virtual Display tab (empty, online, disabled) and pure Monitor tab bilingually.
         reloaded.enablesVirtualDisplayMonitor = true
         let systemMonitor = SystemMonitor(preferences: reloaded)
-        let vdMonitor = VirtualDisplayMonitor(preferences: reloaded, probeDisplays: { [] }, permissionChecker: { false })
+        var simulatedOnline: [VirtualDisplayInfo] = []
+        let vdMonitor = VirtualDisplayMonitor(
+            preferences: reloaded,
+            probeDisplays: { simulatedOnline },
+            permissionChecker: { false }
+        )
         let state = ControlCenterState()
         state.isOpen = true
-        state.selectedSection = .monitor
         state.windowSize = ControlCenterWindow.minWindowSize
 
+        // Confirm Monitor tab renders purely (identical bitmap regardless of virtual display state).
+        state.selectedSection = .monitor
+        reloaded.language = .zhHans
+        let monitorHostA = NSHostingView(
+            rootView: ControlCenterView(
+                model: PlaybackModel(),
+                monitor: systemMonitor,
+                virtualDisplayMonitor: vdMonitor,
+                preferences: reloaded,
+                state: state
+            )
+        )
+        monitorHostA.frame = NSRect(origin: .zero, size: ControlCenterWindow.minWindowSize)
+        monitorHostA.layoutSubtreeIfNeeded()
+        let monitorRepA = try #require(monitorHostA.bitmapImageRepForCachingDisplay(in: monitorHostA.bounds))
+        monitorHostA.cacheDisplay(in: monitorHostA.bounds, to: monitorRepA)
+
+        simulatedOnline = displays
+        vdMonitor.refreshDisplaysImmediately()
+        let monitorHostB = NSHostingView(
+            rootView: ControlCenterView(
+                model: PlaybackModel(),
+                monitor: systemMonitor,
+                virtualDisplayMonitor: vdMonitor,
+                preferences: reloaded,
+                state: state
+            )
+        )
+        monitorHostB.frame = NSRect(origin: .zero, size: ControlCenterWindow.minWindowSize)
+        monitorHostB.layoutSubtreeIfNeeded()
+        let monitorRepB = try #require(monitorHostB.bitmapImageRepForCachingDisplay(in: monitorHostB.bounds))
+        monitorHostB.cacheDisplay(in: monitorHostB.bounds, to: monitorRepB)
+        #expect(monitorRepA.tiffRepresentation == monitorRepB.tiffRepresentation)
+
+        // Render Virtual Display tab in both languages across empty, online, and disabled states.
+        state.selectedSection = .virtualDisplay
         for lang in [AppLanguage.zhHans, .en] {
             reloaded.language = lang
-            let host = NSHostingView(
-                rootView: ControlCenterView(
-                    model: PlaybackModel(),
-                    monitor: systemMonitor,
-                    virtualDisplayMonitor: vdMonitor,
-                    preferences: reloaded,
-                    state: state
+            for scenario in 0..<3 {
+                switch scenario {
+                case 0:
+                    reloaded.enablesVirtualDisplayMonitor = true
+                    simulatedOnline = []
+                case 1:
+                    reloaded.enablesVirtualDisplayMonitor = true
+                    simulatedOnline = displays
+                default:
+                    reloaded.enablesVirtualDisplayMonitor = false
+                    simulatedOnline = []
+                }
+                vdMonitor.refreshDisplaysImmediately()
+                let host = NSHostingView(
+                    rootView: ControlCenterView(
+                        model: PlaybackModel(),
+                        monitor: systemMonitor,
+                        virtualDisplayMonitor: vdMonitor,
+                        preferences: reloaded,
+                        state: state
+                    )
                 )
-            )
-            host.frame = NSRect(origin: .zero, size: ControlCenterWindow.minWindowSize)
-            host.layoutSubtreeIfNeeded()
-            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: rep)
-            #expect(rep.pixelsWide >= Int(ControlCenterWindow.minWindowSize.width))
+                host.frame = NSRect(origin: .zero, size: ControlCenterWindow.minWindowSize)
+                host.layoutSubtreeIfNeeded()
+                let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                #expect(rep.pixelsWide >= Int(ControlCenterWindow.minWindowSize.width))
+            }
         }
     }
 

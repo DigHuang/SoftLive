@@ -50,7 +50,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             monitor: virtualDisplayMonitor,
             preferences: preferences,
             onOpenSettings: { [weak self] in
-                self?.controlCenterWindow?.show(section: .monitor)
+                self?.controlCenterWindow?.show(section: .virtualDisplay)
             }
         )
         virtualDisplayPreviewCoordinator = VirtualDisplayPreviewCoordinator(

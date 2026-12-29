@@ -7,9 +7,10 @@ enum ControlCenterSection: String, CaseIterable, Identifiable, Sendable {
     case monitor
     case cleaner
     case shot
+    case virtualDisplay
     case about
 
-    static let navigationTabs: [ControlCenterSection] = [.player, .monitor, .cleaner, .shot]
+    static let navigationTabs: [ControlCenterSection] = [.player, .monitor, .cleaner, .shot, .virtualDisplay]
 
     var id: String { rawValue }
 
@@ -19,6 +20,7 @@ enum ControlCenterSection: String, CaseIterable, Identifiable, Sendable {
         case .monitor: L10n.tr("监听", "Monitor")
         case .cleaner: L10n.tr("清理", "Cleaner")
         case .shot: "Shot"
+        case .virtualDisplay: L10n.tr("虚拟屏", "Virtual Display")
         case .about: L10n.tr("产品说明", "About")
         }
     }
@@ -29,6 +31,7 @@ enum ControlCenterSection: String, CaseIterable, Identifiable, Sendable {
         case .monitor: "waveform.path.ecg"
         case .cleaner: "internaldrive"
         case .shot: "camera.viewfinder"
+        case .virtualDisplay: "display"
         case .about: "info.circle"
         }
     }
@@ -47,7 +50,7 @@ final class ControlCenterState {
     var windowSize: NSSize = ControlCenterWindow.defaultSize
 }
 
-/// Unified macOS desktop configuration center with a clean left-right split layout (`播放器` / `监听` / `清理` / `Shot` + bottom brand entry for `产品说明`).
+/// Unified macOS desktop configuration center with a clean left-right split layout (`播放器` / `监听` / `清理` / `Shot` / `虚拟屏` + bottom brand entry for `产品说明`).
 /// Supports user window resizing with an enforced minimum size constraint (`740 × 640 pt`) and unloads its SwiftUI subtree when closed.
 final class ControlCenterWindow: NSWindow, NSWindowDelegate {
     static let defaultSize = NSSize(width: 780, height: 680)
@@ -354,6 +357,10 @@ struct ControlCenterView: View {
                 scrollableSection {
                     ShotPaneView(shot: shot, preferences: preferences)
                 }
+            case .virtualDisplay:
+                scrollableSection {
+                    VirtualDisplayPaneView(monitor: virtualDisplayMonitor, preferences: preferences)
+                }
             case .about:
                 scrollableSection { aboutProductView }
             }
@@ -514,59 +521,6 @@ struct ControlCenterView: View {
                     label: { $0.displayName }
                 )
             }
-
-            ControlCenterForm.group(title: L10n.tr("虚拟屏监控", "Virtual Display Monitor")) {
-                ControlCenterForm.toggleRow(
-                    L10n.tr("启用虚拟屏监测", "Detect Virtual Displays"),
-                    isOn: ControlCenterForm.binding(preferences, \.enablesVirtualDisplayMonitor)
-                )
-
-                ControlCenterForm.rowDivider
-
-                ControlCenterForm.toggleRow(
-                    L10n.tr("预览窗始终置顶", "Always Keep Preview on Top"),
-                    isOn: ControlCenterForm.binding(preferences, \.virtualDisplayAlwaysOnTop)
-                )
-                .disabled(!preferences.enablesVirtualDisplayMonitor)
-                .opacity(preferences.enablesVirtualDisplayMonitor ? 1 : 0.48)
-
-                ControlCenterForm.rowDivider
-
-                ControlCenterForm.row(L10n.tr("屏幕录制权限", "Screen Recording")) {
-                    let granted = virtualDisplayMonitor.hasScreenCapturePermission
-                    HStack(spacing: 8) {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(granted ? Color.green : SoftLiveTheme.warning)
-                                .frame(width: 7, height: 7)
-                            Text(granted ? L10n.tr("已授权", "Granted") : L10n.tr("未授权", "Not Granted"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(granted ? Color.secondary : SoftLiveTheme.warning)
-                                .lineLimit(1)
-                        }
-                        .fixedSize()
-
-                        ControlCenterForm.actionButton(
-                            L10n.tr("系统设置…", "Settings…"),
-                            role: granted ? .secondary : .prominent
-                        ) {
-                            virtualDisplayMonitor.openScreenRecordingSettings()
-                        }
-
-                        if !granted {
-                            ControlCenterForm.actionButton(
-                                L10n.tr("刷新", "Refresh"),
-                                role: .secondary
-                            ) {
-                                _ = virtualDisplayMonitor.refreshPermissionStatus()
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .onAppear {
-            _ = virtualDisplayMonitor.refreshPermissionStatus()
         }
     }
 
@@ -638,7 +592,7 @@ struct ControlCenterView: View {
                 ControlCenterForm.rowDivider
                 shortcutRow(
                     title: L10n.tr("切换配置分页", "Switch Control Center tab"),
-                    shortcut: "⌘1–5"
+                    shortcut: "⌘1–6"
                 )
                 ControlCenterForm.rowDivider
                 shortcutRow(

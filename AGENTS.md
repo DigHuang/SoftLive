@@ -21,7 +21,7 @@ SoftLive 是原生 macOS 歌词、系统监控、空间清理与 Shot 截图/录
 | `Sources/SoftLive/VirtualDisplay/` | 纯 macOS 原生事件驱动虚拟屏识别、状态机与按需 60fps `IOSurface` 零拷贝预览流 |
 | `Sources/SoftLive/Cleaner/` | 按需空间扫描、纯白名单规则校验与移入废纸篓编排 |
 | `Sources/SoftLive/Shot/` | 按需 `ScreenCaptureKit` 截屏、实时纵向滚动长截图拼接（`SCStream` + 鲁棒金字塔对齐 + 可选自动滚动）与 `SCStream`/`AVAssetWriter` 录屏、MP4/GIF 裁剪导出、坐标与像素取色、离屏标注与套壳渲染、`VisionKit` Live Text、全局快捷键与可选 `CGEventTap` 系统截屏拦截 |
-| `Sources/SoftLive/UI/` | 按 `StatusBar/`、`Overlay/`、`Karaoke/`、`ControlCenter/`、`Cleaner/`、`Shot/` 组织界面与渲染 |
+| `Sources/SoftLive/UI/` | 按 `StatusBar/`、`Overlay/`、`Karaoke/`、`ControlCenter/`、`Cleaner/`、`Shot/`、`VirtualDisplay/` 组织界面与渲染 |
 | `Sources/SoftLive/Support/` | 跨子系统复用的基础设施；模块专用 helper 留在所属模块 |
 | `Tests/SoftLiveTests/` | 按被测职责组织 Swift Testing 测试 |
 | `Resources/`、`Scripts/` | App 打包资源与开发脚本 |

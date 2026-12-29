@@ -45,6 +45,7 @@
 
 - **纯原生识别与事件驱动**：通过 `CGDisplayRegisterReconfigurationCallback` 与 `NSApplication.didChangeScreenParametersNotification`（`150 ms` 防抖）事件驱动探测，平时 0 轮询、0 CPU；使用 `CGDisplayIsBuiltin`、`CGDisplayIsOnline`、`CGDisplayMirrorsDisplay` 结合动态加载的 `CoreDisplay_DisplayCreateInfoDictionary`（`kCGDisplayIsVirtualDevice`、`kCGDisplayIsAirPlay`、`kCGDisplayIsDFR`、`CGDisplayCADeviceName`、`IODisplayLocation`）区分软件 `CGVirtualDisplay` 与内置屏、物理外接屏、AirPlay 及 Touch Bar，不依赖任何第三方驱动 CLI 或硬编码名称。
 - **按需 60fps 零拷贝流与自动省电**：检测到虚拟屏时绝不自动弹预览窗或申请录屏权限；用户手动打开预览窗时才按需检查/申请「屏幕录制」权限并启动 60 fps `SCStream`（复用 `ShotCaptureEngine.makeStreamConfiguration`、`completeScreenPixelBuffer` 与 `stopAndDetach`，原生 1:1 像素、`32BGRA`/`sRGB`/SDR、`showsCursor = true`、无音频、`queueDepth = 3`），通过 `OSAllocatedUnfairLock` 最新帧邮箱将底层 `IOSurface` 直接赋给 `CALayer.contents`（无 `IOSurface` 时回退 `VTCreateCGImageFromCVPixelBuffer`）。静态画面自动跳过 `.idle` 帧；窗口被完全遮挡或最小化超过 `2 s`、或系统锁屏时自动停流（熄灭紫色共享指示）并保留末帧，恢复可见后无感续流；全部虚拟屏销毁时由 `SCStreamDelegate.didStopWithError` 与系统屏幕移除回调双保险幂等清理，过滤正常销毁错误不误报。
+- **配置与入口**：配置中心拥有独立一级侧栏分页「虚拟屏」（[`VirtualDisplayPaneView`](../../Sources/SoftLive/UI/VirtualDisplay/VirtualDisplayPaneView.swift)，见 [界面与渲染](ui.md)），不与系统硬件监控「监听」分页混杂；动态状态栏与只读悬浮预览窗同样独立位于 `UI/VirtualDisplay/`。
 
 ## 验证
 
