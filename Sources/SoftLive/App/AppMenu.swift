@@ -301,39 +301,33 @@ final class AppMenu: NSObject, NSMenuDelegate {
         if let virtualDisplayMonitor, virtualDisplayMonitor.hasVirtualDisplays {
             menu.addItem(.separator())
             let displays = virtualDisplayMonitor.virtualDisplays
-            if displays.count == 1 {
+            if displays.count == 1, let only = displays.first {
                 menu.addItem(
                     item(
                         L10n.tr("虚拟屏预览", "Virtual Display Preview"),
-                        isOn: virtualDisplayMonitor.isPreviewOpen
+                        isOn: virtualDisplayMonitor.isPreviewOpen(for: only.id)
                     ) { [virtualDisplayMonitor] in
-                        virtualDisplayMonitor.togglePreview()
+                        virtualDisplayMonitor.togglePreview(for: only.id)
                     }
                 )
             } else {
                 let vdSubmenu = NSMenu()
                 vdSubmenu.autoenablesItems = false
-                vdSubmenu.addItem(
-                    item(
-                        virtualDisplayMonitor.isPreviewOpen
-                            ? L10n.tr("收起预览窗", "Hide Preview")
-                            : L10n.tr("打开预览窗", "Show Preview")
-                    ) { [virtualDisplayMonitor] in
-                        virtualDisplayMonitor.togglePreview()
-                    }
-                )
-                vdSubmenu.addItem(.separator())
-                let activeID = virtualDisplayMonitor.selectedDisplayID
                 for display in displays {
                     vdSubmenu.addItem(
                         item(
                             "\(display.name) (\(display.resolutionLabel))",
-                            isOn: display.id == activeID
+                            isOn: virtualDisplayMonitor.isPreviewOpen(for: display.id)
                         ) { [virtualDisplayMonitor] in
-                            virtualDisplayMonitor.selectDisplay(display.id)
-                            if !virtualDisplayMonitor.isPreviewOpen {
-                                virtualDisplayMonitor.openPreview()
-                            }
+                            virtualDisplayMonitor.togglePreview(for: display.id)
+                        }
+                    )
+                }
+                if virtualDisplayMonitor.hasOpenPreviews {
+                    vdSubmenu.addItem(.separator())
+                    vdSubmenu.addItem(
+                        item(L10n.tr("全部隐藏预览窗", "Hide All Preview Windows")) { [virtualDisplayMonitor] in
+                            virtualDisplayMonitor.closeAllPreviews()
                         }
                     )
                 }

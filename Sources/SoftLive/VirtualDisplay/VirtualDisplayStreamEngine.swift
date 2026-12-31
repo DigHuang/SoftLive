@@ -42,16 +42,18 @@ nonisolated enum VirtualDisplayStreamError: Error, Sendable {
     case displayUnavailable
 }
 
-/// On-demand 60 fps zero-copy `ScreenCaptureKit` stream engine for a single virtual display.
-/// Reuses `ShotCaptureEngine`'s stream configuration, complete-frame filtering, and off-actor teardown.
+/// On-demand zero-copy `ScreenCaptureKit` stream engine for a single virtual display.
+/// Supports both full-resolution 60 fps desktop preview and lightweight Popover thumbnail profiles,
+/// reusing `ShotCaptureEngine`'s stream configuration, complete-frame filtering, and off-actor teardown.
 final class VirtualDisplayStreamEngine {
-    static let targetFPS = 60
-    static let streamQueueDepth = 3
-
     var onFrame: ((VirtualDisplayFrame) -> Void)?
     var onStreamStopped: ((CGDirectDisplayID, any Error) -> Void)?
 
-    private var activeDisplayID: CGDirectDisplayID?
+    private(set) var activeDisplayID: CGDirectDisplayID?
+    private(set) var activeProfile: VirtualDisplayStreamProfile?
+    private(set) var activeCaptureWidth: Int = 0
+    private(set) var activeCaptureHeight: Int = 0
+
     private var stream: SCStream?
     private var session: VirtualDisplayStreamSession?
     private var startGeneration: UInt64 = 0
@@ -62,8 +64,15 @@ final class VirtualDisplayStreamEngine {
         stop()
     }
 
+    func matches(display: VirtualDisplayInfo, profile: VirtualDisplayStreamProfile) -> Bool {
+        guard isRunning, activeDisplayID == display.id, activeProfile == profile else { return false }
+        let dims = profile.captureDimensions(for: display)
+        return activeCaptureWidth == dims.width && activeCaptureHeight == dims.height
+    }
+
     func start(
         display: VirtualDisplayInfo,
+        profile: VirtualDisplayStreamProfile = .desktopFull,
         excludedWindowIDs: Set<CGWindowID> = []
     ) async throws {
         stop()
@@ -88,13 +97,14 @@ final class VirtualDisplayStreamEngine {
             : content.windows.filter { excludedWindowIDs.contains($0.windowID) }
         let filter = SCContentFilter(display: scDisplay, excludingWindows: excludedWindows)
 
+        let dims = profile.captureDimensions(for: display)
         let config = ShotCaptureEngine.makeStreamConfiguration(
-            width: max(1, display.pixelWidth),
-            height: max(1, display.pixelHeight),
-            fps: Self.targetFPS,
+            width: dims.width,
+            height: dims.height,
+            fps: profile.fps,
             sourceRect: nil,
             showsCursor: true,
-            queueDepth: Self.streamQueueDepth
+            queueDepth: profile.queueDepth
         )
         config.capturesAudio = false
 
@@ -133,6 +143,9 @@ final class VirtualDisplayStreamEngine {
         self.stream = scStream
         self.session = captureSession
         self.activeDisplayID = targetID
+        self.activeProfile = profile
+        self.activeCaptureWidth = dims.width
+        self.activeCaptureHeight = dims.height
     }
 
     /// Idempotently stops and detaches any running `SCStream` off the main actor.
@@ -143,6 +156,9 @@ final class VirtualDisplayStreamEngine {
         stream = nil
         session = nil
         activeDisplayID = nil
+        activeProfile = nil
+        activeCaptureWidth = 0
+        activeCaptureHeight = 0
         activeSession?.markStopped()
         if let activeStream {
             Task {
@@ -161,6 +177,9 @@ final class VirtualDisplayStreamEngine {
         stream = nil
         session = nil
         activeDisplayID = nil
+        activeProfile = nil
+        activeCaptureWidth = 0
+        activeCaptureHeight = 0
         activeSession?.markStopped()
         if let activeStream {
             Task {
@@ -175,9 +194,9 @@ final class VirtualDisplayStreamEngine {
 }
 
 /// Serialized `SCStreamOutput` / `SCStreamDelegate` bridge with latest-frame coalescing so
-/// `SCStream`'s `queueDepth = 3` IOSurface pool never backs up on main-thread spikes.
+/// `SCStream`'s IOSurface pool never backs up on main-thread spikes.
 private nonisolated final class VirtualDisplayStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    let captureQueue = DispatchQueue(label: "dev.softlive.virtualdisplay.stream", qos: .userInteractive)
+    let captureQueue: DispatchQueue
 
     private let displayID: CGDirectDisplayID
     private let onFrameOnMain: @MainActor @Sendable (VirtualDisplayFrame) -> Void
@@ -197,6 +216,7 @@ private nonisolated final class VirtualDisplayStreamSession: NSObject, SCStreamO
         onUnexpectedStopOnMain: @escaping @MainActor @Sendable (CGDirectDisplayID, any Error) -> Void
     ) {
         self.displayID = displayID
+        self.captureQueue = DispatchQueue(label: "dev.softlive.virtualdisplay.stream.\(displayID)", qos: .userInteractive)
         self.onFrameOnMain = onFrameOnMain
         self.onUnexpectedStopOnMain = onUnexpectedStopOnMain
         super.init()

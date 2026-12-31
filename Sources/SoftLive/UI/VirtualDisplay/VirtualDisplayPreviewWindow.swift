@@ -4,34 +4,39 @@ import Observation
 import QuartzCore
 import SwiftUI
 
-/// Coordinates on-demand creation and complete teardown of the floating virtual display preview panel.
-/// Zero windows, layers, or observers remain allocated when the preview is closed or no virtual displays exist.
+/// Coordinates parallel per-display floating preview panels (`[CGDirectDisplayID: VirtualDisplayPreviewPanel]`).
+/// Zero windows, layers, or observers remain allocated for any closed or removed virtual display.
 final class VirtualDisplayPreviewCoordinator {
     private let monitor: VirtualDisplayMonitor
     private let preferences: Preferences
 
-    private var panel: VirtualDisplayPreviewPanel?
+    private var panels: [CGDirectDisplayID: VirtualDisplayPreviewPanel] = [:]
+    private var lastAppliedPresets: [CGDirectDisplayID: VirtualDisplayPreviewPreset] = [:]
+    private var lastPixelSizes: [CGDirectDisplayID: CGSize] = [:]
     private var observeTask: Task<Void, Never>?
     private var screenObserver: (any NSObjectProtocol)?
-    private var lastAppliedPreset: VirtualDisplayPreviewPreset?
-    private var lastAspectDisplayID: CGDirectDisplayID?
-    private var lastAspectPixelSize: CGSize?
 
     init(monitor: VirtualDisplayMonitor, preferences: Preferences) {
         self.monitor = monitor
         self.preferences = preferences
-        self.lastAppliedPreset = preferences.virtualDisplayPreviewPreset
+
+        monitor.previewWindowIDsProvider = { [weak self] in
+            guard let self else { return [] }
+            return Set(self.panels.values.compactMap(\.shotWindowID))
+        }
+        monitor.onBringWindowToFront = { [weak self] displayID in
+            self?.panels[displayID]?.orderFrontRegardless()
+        }
+        monitor.onResetWindowPosition = { [weak self] displayID in
+            self?.panels[displayID]?.resetToDefaultPosition()
+        }
 
         observeTask = Task { [weak self] in
             for await _ in Observations({
                 (
-                    monitor.isPreviewOpen,
-                    monitor.selectedDisplay,
                     monitor.virtualDisplays,
-                    monitor.streamState,
-                    preferences.virtualDisplayAlwaysOnTop,
-                    preferences.virtualDisplayPreviewPreset,
-                    preferences.virtualDisplayPreviewOpacity,
+                    monitor.openWindows,
+                    monitor.cursorDisplayID,
                     L10n.resolved
                 )
             }) {
@@ -46,7 +51,10 @@ final class VirtualDisplayPreviewCoordinator {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.panel?.clampToPhysicalDisplays()
+                guard let self else { return }
+                for panel in self.panels.values {
+                    panel.clampToPhysicalDisplays()
+                }
             }
         }
     }
@@ -56,77 +64,90 @@ final class VirtualDisplayPreviewCoordinator {
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }
-        tearDownPanel()
+        monitor.previewWindowIDsProvider = nil
+        monitor.onBringWindowToFront = nil
+        monitor.onResetWindowPosition = nil
+        tearDownAllPanels()
     }
 
     private func reconcile() {
-        guard monitor.isPreviewOpen, let display = monitor.selectedDisplay else {
-            tearDownPanel()
-            return
+        let displaysByID = Dictionary(uniqueKeysWithValues: monitor.virtualDisplays.map { ($0.id, $0) })
+        let desiredIDs = Set(monitor.openWindows.keys).intersection(displaysByID.keys)
+
+        // 1. Tear down any panel whose window was closed or whose virtual display went offline.
+        for existingID in Array(panels.keys) where !desiredIDs.contains(existingID) {
+            tearDownPanel(for: existingID)
         }
 
-        let currentPanel: VirtualDisplayPreviewPanel
-        if let existing = panel {
-            currentPanel = existing
-        } else {
-            let created = VirtualDisplayPreviewPanel(
-                monitor: monitor,
-                preferences: preferences,
-                display: display
-            )
-            panel = created
-            lastAppliedPreset = preferences.virtualDisplayPreviewPreset
-            lastAspectDisplayID = display.id
-            lastAspectPixelSize = display.pixelSize
+        // 2. Create or update each open desktop preview window independently.
+        let orderedOpenDisplays = monitor.virtualDisplays.filter { desiredIDs.contains($0.id) }
+        for display in orderedOpenDisplays {
+            guard let session = monitor.openWindows[display.id] else { continue }
 
-            monitor.previewWindowIDProvider = { [weak created] in created?.shotWindowID }
-            monitor.onFrame = { [weak created] frame in created?.deliverFrame(frame) }
-            monitor.onClearFrame = { [weak created] in created?.clearFrame() }
-            created.orderFrontRegardless()
-            currentPanel = created
-        }
-
-        currentPanel.applyAlwaysOnTop(preferences.virtualDisplayAlwaysOnTop)
-        currentPanel.applyOpacity(preferences.virtualDisplayPreviewOpacity)
-
-        let displayChanged = lastAspectDisplayID != display.id || lastAspectPixelSize != display.pixelSize
-        let presetChanged = lastAppliedPreset != preferences.virtualDisplayPreviewPreset
-        if displayChanged {
-            if lastAspectDisplayID != display.id {
-                currentPanel.clearFrame()
+            let panel: VirtualDisplayPreviewPanel
+            if let existing = panels[display.id] {
+                panel = existing
+            } else {
+                let cascadeIndex = panels.count
+                let created = VirtualDisplayPreviewPanel(
+                    monitor: monitor,
+                    display: display,
+                    session: session,
+                    cascadeIndex: cascadeIndex
+                )
+                panels[display.id] = created
+                lastAppliedPresets[display.id] = session.preset
+                lastPixelSizes[display.id] = display.pixelSize
+                created.orderFrontRegardless()
+                panel = created
             }
-            lastAspectDisplayID = display.id
-            lastAspectPixelSize = display.pixelSize
-            currentPanel.updateDisplayGeometry(display, applyPreset: preferences.virtualDisplayPreviewPreset)
-        } else if presetChanged {
-            lastAppliedPreset = preferences.virtualDisplayPreviewPreset
-            currentPanel.applySizePreset(preferences.virtualDisplayPreviewPreset, for: display)
-        }
 
-        currentPanel.refreshChrome()
+            panel.applyAlwaysOnTop(session.alwaysOnTop)
+            panel.applyOpacity(session.opacity)
+            panel.applyCursorInside(monitor.cursorDisplayID == display.id)
+
+            let pixelSizeChanged = lastPixelSizes[display.id] != display.pixelSize
+            let presetChanged = lastAppliedPresets[display.id] != session.preset
+            if pixelSizeChanged {
+                lastPixelSizes[display.id] = display.pixelSize
+                lastAppliedPresets[display.id] = session.preset
+                panel.updateDisplayGeometry(display, applyPreset: session.preset)
+            } else if presetChanged {
+                lastAppliedPresets[display.id] = session.preset
+                panel.applySizePreset(session.preset, for: display)
+            }
+
+            panel.refreshChrome(display: display, session: session, isCursorInside: monitor.cursorDisplayID == display.id)
+        }
     }
 
-    private func tearDownPanel() {
-        monitor.onFrame = nil
-        monitor.onClearFrame = nil
-        monitor.previewWindowIDProvider = nil
-        guard let panel else { return }
-        self.panel = nil
-        lastAspectDisplayID = nil
-        lastAspectPixelSize = nil
+    private func tearDownPanel(for displayID: CGDirectDisplayID) {
+        lastAppliedPresets.removeValue(forKey: displayID)
+        lastPixelSizes.removeValue(forKey: displayID)
+        guard let panel = panels.removeValue(forKey: displayID) else { return }
         panel.tearDown()
+    }
+
+    private func tearDownAllPanels() {
+        for id in Array(panels.keys) {
+            tearDownPanel(for: id)
+        }
     }
 }
 
 /// Read-only borderless non-activating floating panel rendering a live 60 fps zero-copy
-/// `IOSurface` preview of a software virtual display. Strictly clamped to physical screens.
+/// `IOSurface` preview of one software virtual display. Supports Freeze Frame (`Space`),
+/// always-on corner identity badge, debounced hover controls, DeskPad-style cursor highlight,
+/// per-display remembered placement, and strict physical-screen clamping.
 final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
     private let monitor: VirtualDisplayMonitor
-    private let preferences: Preferences
     private var currentDisplay: VirtualDisplayInfo
+    private var currentSession: VirtualDisplayWindowSession
     private let canvasView: VirtualDisplayCanvasView
+    private let sinkID = UUID()
     private var enforcedMinSize: NSSize
     private var isAdjustingFrame = false
+    private var isTornDown = false
     private var occlusionObserver: (any NSObjectProtocol)?
     private var miniaturizeObserver: (any NSObjectProtocol)?
     private var deminiaturizeObserver: (any NSObjectProtocol)?
@@ -145,25 +166,27 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
 
     init(
         monitor: VirtualDisplayMonitor,
-        preferences: Preferences,
-        display: VirtualDisplayInfo
+        display: VirtualDisplayInfo,
+        session: VirtualDisplayWindowSession,
+        cascadeIndex: Int
     ) {
         self.monitor = monitor
-        self.preferences = preferences
         self.currentDisplay = display
+        self.currentSession = session
         self.enforcedMinSize = VirtualDisplayPreviewLayout.minimumSize(forAspectRatio: display.aspectRatio)
-        self.canvasView = VirtualDisplayCanvasView(monitor: monitor, preferences: preferences)
+        self.canvasView = VirtualDisplayCanvasView(monitor: monitor, display: display, session: session)
 
-        let targetScreen = Self.preferredPhysicalScreen(virtualIDs: Set(monitor.virtualDisplays.map(\.id)))
-        let initialSize = VirtualDisplayPreviewLayout.previewSize(
-            for: preferences.virtualDisplayPreviewPreset,
-            virtualPixelSize: display.pixelSize,
-            hostScaleFactor: targetScreen.backingScaleFactor,
-            physicalVisibleFrame: targetScreen.visibleFrame
-        )
-        let initialFrame = VirtualDisplayPreviewLayout.defaultFrame(
-            size: initialSize,
-            in: targetScreen.visibleFrame
+        let virtualIDs = Set(monitor.virtualDisplays.map(\.id))
+        let physicalDescriptors = Self.physicalScreenDescriptors(virtualIDs: virtualIDs)
+        let preferredPhysical = Self.preferredPhysicalScreen(from: physicalDescriptors)
+        let initialFrame = VirtualDisplayPreviewLayout.resolvedInitialFrame(
+            for: display,
+            savedFrame: monitor.savedFrame(for: display),
+            preset: session.preset,
+            hostScaleFactor: preferredPhysical.backingScaleFactor,
+            physicalVisibleFrames: physicalDescriptors.map(\.visibleFrame),
+            preferredPhysicalFrame: preferredPhysical.visibleFrame,
+            cascadeIndex: cascadeIndex
         )
 
         super.init(
@@ -174,12 +197,12 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
         )
 
         configureShotFloatingPanel(
-            level: preferences.virtualDisplayAlwaysOnTop ? .floating : .normal,
+            level: session.alwaysOnTop ? .floating : .normal,
             collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle],
             hasShadow: true
         )
         isMovableByWindowBackground = false
-        alphaValue = CGFloat(min(max(preferences.virtualDisplayPreviewOpacity, 0.4), 1.0))
+        alphaValue = CGFloat(min(max(session.opacity, 0.4), 1.0))
         contentAspectRatio = NSSize(width: max(1, display.pixelWidth), height: max(1, display.pixelHeight))
         super.minSize = enforcedMinSize
         super.contentMinSize = enforcedMinSize
@@ -192,22 +215,31 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
         setFrame(initialFrame, display: true)
 
         installVisibilityObservers()
+
+        monitor.registerFrameSink(
+            for: display.id,
+            id: sinkID,
+            onFrame: { [weak self] frame in
+                self?.canvasView.deliverFrame(frame)
+            },
+            onClear: { [weak self] in
+                self?.canvasView.clearFrame()
+            }
+        )
     }
 
     isolated deinit {
         tearDown()
     }
 
-    func deliverFrame(_ frame: VirtualDisplayFrame) {
-        canvasView.deliverFrame(frame)
-    }
-
-    func clearFrame() {
-        canvasView.clearFrame()
-    }
-
-    func refreshChrome() {
-        canvasView.refreshChrome()
+    func refreshChrome(
+        display: VirtualDisplayInfo,
+        session: VirtualDisplayWindowSession,
+        isCursorInside: Bool
+    ) {
+        currentDisplay = display
+        currentSession = session
+        canvasView.refreshChrome(display: display, session: session, isCursorInside: isCursorInside)
     }
 
     func applyAlwaysOnTop(_ alwaysOnTop: Bool) {
@@ -224,6 +256,10 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
         }
     }
 
+    func applyCursorInside(_ isInside: Bool) {
+        canvasView.setCursorInside(isInside)
+    }
+
     func updateDisplayGeometry(_ display: VirtualDisplayInfo, applyPreset preset: VirtualDisplayPreviewPreset) {
         currentDisplay = display
         enforcedMinSize = VirtualDisplayPreviewLayout.minimumSize(forAspectRatio: display.aspectRatio)
@@ -235,7 +271,8 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
 
     func applySizePreset(_ preset: VirtualDisplayPreviewPreset, for display: VirtualDisplayInfo) {
         let virtualIDs = Set(monitor.virtualDisplays.map(\.id))
-        let hostScreen = currentPhysicalScreenDescriptor(virtualIDs: virtualIDs)
+        let physical = Self.physicalScreenDescriptors(virtualIDs: virtualIDs)
+        let hostScreen = currentPhysicalScreenDescriptor(from: physical)
         let newSize = VirtualDisplayPreviewLayout.previewSize(
             for: preset,
             virtualPixelSize: display.pixelSize,
@@ -248,12 +285,29 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
             width: newSize.width,
             height: newSize.height
         )
-        let physicalFrames = Self.physicalScreenDescriptors(virtualIDs: virtualIDs).map(\.visibleFrame)
         let clamped = VirtualDisplayPreviewLayout.clampToPhysicalScreens(
             centered,
-            physicalVisibleFrames: physicalFrames
+            physicalVisibleFrames: physical.map(\.visibleFrame)
         )
         setClampedFrame(clamped)
+        monitor.saveFrame(clamped, for: display)
+    }
+
+    func resetToDefaultPosition() {
+        let virtualIDs = Set(monitor.virtualDisplays.map(\.id))
+        let physical = Self.physicalScreenDescriptors(virtualIDs: virtualIDs)
+        let preferred = Self.preferredPhysicalScreen(from: physical)
+        let targetFrame = VirtualDisplayPreviewLayout.resolvedInitialFrame(
+            for: currentDisplay,
+            savedFrame: nil,
+            preset: currentSession.preset,
+            hostScaleFactor: preferred.backingScaleFactor,
+            physicalVisibleFrames: physical.map(\.visibleFrame),
+            preferredPhysicalFrame: preferred.visibleFrame,
+            cascadeIndex: 0
+        )
+        setClampedFrame(targetFrame)
+        orderFrontRegardless()
     }
 
     func clampToPhysicalDisplays() {
@@ -275,28 +329,36 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
     }
 
     func tearDown() {
+        guard !isTornDown else { return }
+        isTornDown = true
+        monitor.unregisterFrameSink(for: currentDisplay.id, id: sinkID)
         removeVisibilityObservers()
         delegate = nil
-        canvasView.clearFrame()
+        canvasView.tearDown()
         orderOut(nil)
         contentView = nil
     }
 
-    // MARK: - Keyboard (Local Hide Only, Never Forwarded to Virtual Display)
+    // MARK: - Keyboard (Local Panel Controls Only, Never Forwarded to Virtual Display)
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {
-            monitor.closePreview()
+        switch event.keyCode {
+        case 53: // Esc
+            monitor.closePreview(for: currentDisplay.id)
             return
+        case 49: // Space -> Freeze Frame toggle
+            monitor.togglePause(for: currentDisplay.id)
+            return
+        default:
+            super.keyDown(with: event)
         }
-        super.keyDown(with: event)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if mods == .command && chars == "w" {
-            monitor.closePreview()
+            monitor.closePreview(for: currentDisplay.id)
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -313,10 +375,14 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
 
     func windowDidMove(_ notification: Notification) {
         clampToPhysicalDisplays()
+        if !isAdjustingFrame {
+            monitor.saveFrame(frame, for: currentDisplay)
+        }
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
         clampToPhysicalDisplays()
+        monitor.saveFrame(frame, for: currentDisplay)
     }
 
     // MARK: - Visibility & Occlusion Tracking
@@ -339,7 +405,8 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.monitor.setPreviewOccluded(true)
+                guard let self else { return }
+                self.monitor.setPreviewOccluded(true, for: self.currentDisplay.id)
             }
         }
         deminiaturizeObserver = center.addObserver(
@@ -371,7 +438,7 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
 
     private func reportVisibilityState() {
         let occluded = isMiniaturized || !occlusionState.contains(.visible)
-        monitor.setPreviewOccluded(occluded)
+        monitor.setPreviewOccluded(occluded, for: currentDisplay.id)
     }
 
     private func setClampedFrame(_ target: CGRect) {
@@ -383,15 +450,14 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
     // MARK: - Physical Screen Resolution (Anti-Hall-of-Mirrors)
 
     private func currentPhysicalScreenDescriptor(
-        virtualIDs: Set<CGDirectDisplayID>
+        from physical: [VirtualDisplayPreviewLayout.ScreenDescriptor]
     ) -> VirtualDisplayPreviewLayout.ScreenDescriptor {
-        let physical = Self.physicalScreenDescriptors(virtualIDs: virtualIDs)
         if let currentID = screen.flatMap(ShotCoordinateMath.screenDisplayID(for:)),
            let matched = physical.first(where: { $0.displayID == currentID })
         {
             return matched
         }
-        return Self.preferredPhysicalScreen(virtualIDs: virtualIDs)
+        return Self.preferredPhysicalScreen(from: physical)
     }
 
     private static func physicalScreenDescriptors(
@@ -419,9 +485,8 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
     }
 
     private static func preferredPhysicalScreen(
-        virtualIDs: Set<CGDirectDisplayID>
+        from physical: [VirtualDisplayPreviewLayout.ScreenDescriptor]
     ) -> VirtualDisplayPreviewLayout.ScreenDescriptor {
-        let physical = physicalScreenDescriptors(virtualIDs: virtualIDs)
         let mouse = NSEvent.mouseLocation
         if let underCursor = physical.first(where: { $0.visibleFrame.contains(mouse) }) {
             return underCursor
@@ -435,23 +500,39 @@ final class VirtualDisplayPreviewPanel: NSPanel, NSWindowDelegate {
     }
 }
 
-// MARK: - Zero-Copy CALayer Video Canvas & Dark Frost Hover Chrome
+// MARK: - Zero-Copy CALayer Video Canvas, Persistent Corner Badge & Debounced Hover Bar
+
+@Observable
+private final class VirtualDisplayCanvasState {
+    var display: VirtualDisplayInfo
+    var session: VirtualDisplayWindowSession
+    var isCursorInside = false
+
+    init(display: VirtualDisplayInfo, session: VirtualDisplayWindowSession) {
+        self.display = display
+        self.session = session
+    }
+}
 
 private final class VirtualDisplayCanvasView: NSView {
     private static let cornerRadius: CGFloat = 10
-    private static let topBarInset: CGFloat = 10
+    private static let chromeInset: CGFloat = 10
+    private static let hoverExitDebounce: Duration = .milliseconds(200)
 
     weak var owner: VirtualDisplayPreviewPanel?
 
     private let monitor: VirtualDisplayMonitor
-    private let preferences: Preferences
+    private let chromeState: VirtualDisplayCanvasState
     private let videoLayer = CALayer()
     private let borderLayer = CALayer()
+    private var cornerBadgeHost: FirstMouseHostingView<VirtualDisplayCornerBadgeView>?
     private var topBarHost: FirstMouseHostingView<VirtualDisplayTopBarView>?
     private var statusHost: FirstMouseHostingView<VirtualDisplayStatusOverlayView>?
     private var trackingArea: NSTrackingArea?
+    private var hoverExitTask: Task<Void, Never>?
     private var pendingDragEvent: NSEvent?
     private var hasReceivedFrame = false
+    private var isMenuOpen = false
 
     private var isHovered = false {
         didSet {
@@ -461,9 +542,13 @@ private final class VirtualDisplayCanvasView: NSView {
         }
     }
 
-    init(monitor: VirtualDisplayMonitor, preferences: Preferences) {
+    init(
+        monitor: VirtualDisplayMonitor,
+        display: VirtualDisplayInfo,
+        session: VirtualDisplayWindowSession
+    ) {
         self.monitor = monitor
-        self.preferences = preferences
+        self.chromeState = VirtualDisplayCanvasState(display: display, session: session)
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -484,12 +569,31 @@ private final class VirtualDisplayCanvasView: NSView {
         borderLayer.backgroundColor = NSColor.clear.cgColor
         layer?.addSublayer(borderLayer)
 
+        let badgeHost = FirstMouseHostingView(
+            rootView: VirtualDisplayCornerBadgeView(state: chromeState),
+            sizingOptions: []
+        )
+        addSubview(badgeHost)
+        self.cornerBadgeHost = badgeHost
+
         let topBar = FirstMouseHostingView(
             rootView: VirtualDisplayTopBarView(
-                monitor: monitor,
-                preferences: preferences,
-                onSelectDisplayMenu: { [weak self] in self?.presentDisplaySwitcherMenu() },
-                onClose: { [weak self] in self?.monitor.closePreview() }
+                state: chromeState,
+                onTogglePause: { [weak self] in
+                    guard let self else { return }
+                    self.monitor.togglePause(for: self.chromeState.display.id)
+                },
+                onOpenSizeMenu: { [weak self] in
+                    self?.presentDisplaySettingsMenu()
+                },
+                onTogglePin: { [weak self] in
+                    guard let self else { return }
+                    self.monitor.setAlwaysOnTop(!self.chromeState.session.alwaysOnTop, for: self.chromeState.display.id)
+                },
+                onClose: { [weak self] in
+                    guard let self else { return }
+                    self.monitor.closePreview(for: self.chromeState.display.id)
+                }
             ),
             sizingOptions: []
         )
@@ -498,14 +602,21 @@ private final class VirtualDisplayCanvasView: NSView {
         self.topBarHost = topBar
 
         let statusOverlay = FirstMouseHostingView(
-            rootView: VirtualDisplayStatusOverlayView(monitor: monitor),
+            rootView: VirtualDisplayStatusOverlayView(
+                state: chromeState,
+                onOpenSettings: { [weak monitor] in monitor?.openScreenRecordingSettings() },
+                onRetry: { [weak self] in
+                    guard let self else { return }
+                    self.monitor.retryStream(for: self.chromeState.display.id)
+                }
+            ),
             sizingOptions: []
         )
         statusOverlay.isHidden = true
         addSubview(statusOverlay)
         self.statusHost = statusOverlay
 
-        refreshChrome()
+        refreshChrome(display: display, session: session, isCursorInside: false)
     }
 
     @available(*, unavailable)
@@ -534,9 +645,30 @@ private final class VirtualDisplayCanvasView: NSView {
         updateChromeVisibility()
     }
 
-    func refreshChrome() {
-        updateChromeVisibility()
+    func setCursorInside(_ isInside: Bool) {
+        guard chromeState.isCursorInside != isInside else { return }
+        chromeState.isCursorInside = isInside
+        updateBorderAppearance()
         layoutOverlays()
+    }
+
+    func refreshChrome(
+        display: VirtualDisplayInfo,
+        session: VirtualDisplayWindowSession,
+        isCursorInside: Bool
+    ) {
+        if chromeState.display != display { chromeState.display = display }
+        if chromeState.session != session { chromeState.session = session }
+        if chromeState.isCursorInside != isCursorInside { chromeState.isCursorInside = isCursorInside }
+        updateChromeVisibility()
+        updateBorderAppearance()
+        layoutOverlays()
+    }
+
+    func tearDown() {
+        hoverExitTask?.cancel()
+        hoverExitTask = nil
+        clearFrame()
     }
 
     override func updateTrackingAreas() {
@@ -563,15 +695,24 @@ private final class VirtualDisplayCanvasView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        hoverExitTask?.cancel()
+        hoverExitTask = nil
         isHovered = true
     }
 
     override func mouseExited(with event: NSEvent) {
-        isHovered = false
+        guard !isMenuOpen else { return }
+        hoverExitTask?.cancel()
+        hoverExitTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.hoverExitDebounce)
+            guard let self, !Task.isCancelled, !self.isMenuOpen else { return }
+            self.isHovered = false
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
-        // Read-only preview: clicks on canvas never forward to the virtual display; only enable window dragging.
+        // Read-only preview: clicks on canvas never forward to the virtual display; allow focus (Space/⌘W) and drag.
+        window?.makeKey()
         pendingDragEvent = event
     }
 
@@ -589,15 +730,32 @@ private final class VirtualDisplayCanvasView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        let currentPreset = preferences.virtualDisplayPreviewPreset
-        let currentOpacity = Int((preferences.virtualDisplayPreviewOpacity * 100).rounded())
+        let menu = buildContextMenu()
+        isMenuOpen = true
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+        isMenuOpen = false
+        syncHoverAfterMenu()
+    }
 
-        var entries: [FrostMenuEntry] = [
+    private func buildContextMenu() -> NSMenu {
+        let displayID = chromeState.display.id
+        let session = chromeState.session
+        let currentOpacity = Int((session.opacity * 100).rounded())
+
+        let entries: [FrostMenuEntry] = [
+            .item(
+                title: session.isUserPaused
+                    ? L10n.tr("继续实时预览 (Space)", "Resume Live Preview (Space)")
+                    : L10n.tr("暂停定格 (Space)", "Freeze Frame (Space)")
+            ) { [weak self] in
+                self?.monitor.togglePause(for: displayID)
+            },
+            .separator,
             .submenu(
                 title: L10n.tr("窗口尺寸", "Window Size"),
                 entries: VirtualDisplayPreviewPreset.allCases.map { preset in
-                    .item(title: preset.displayName, isSelected: preset == currentPreset) { [weak self] in
-                        self?.preferences.virtualDisplayPreviewPreset = preset
+                    .item(title: preset.displayName, isSelected: preset == session.preset) { [weak self] in
+                        self?.monitor.setPreset(preset, for: displayID)
                     }
                 }
             ),
@@ -605,100 +763,129 @@ private final class VirtualDisplayCanvasView: NSView {
                 title: L10n.tr("透明度", "Opacity"),
                 entries: VirtualDisplayPreviewLayout.opacityOptions.map { percent in
                     .item(title: "\(percent)%", isSelected: currentOpacity == percent) { [weak self] in
-                        self?.preferences.virtualDisplayPreviewOpacity = Double(percent) / 100.0
+                        self?.monitor.setOpacity(Double(percent) / 100.0, for: displayID)
                     }
                 }
             ),
-            .separator,
             .item(
                 title: L10n.tr("始终置顶", "Always on Top"),
-                isSelected: preferences.virtualDisplayAlwaysOnTop
+                isSelected: session.alwaysOnTop
             ) { [weak self] in
-                self?.preferences.virtualDisplayAlwaysOnTop.toggle()
+                self?.monitor.setAlwaysOnTop(!session.alwaysOnTop, for: displayID)
+            },
+            .item(title: L10n.tr("归位到主屏", "Reset Position")) { [weak self] in
+                self?.monitor.recenterPreview(for: displayID)
+            },
+            .separator,
+            .item(title: L10n.tr("隐藏预览窗 (⌘W)", "Hide Preview (⌘W)")) { [weak self] in
+                self?.monitor.closePreview(for: displayID)
             },
         ]
+        return FrostDropdownLayout.buildMenu(entries: entries, font: nil)
+    }
 
-        if monitor.virtualDisplays.count >= 2 {
-            let activeID = monitor.selectedDisplayID
-            entries.append(
-                .submenu(
-                    title: L10n.tr("切换虚拟屏", "Switch Display"),
-                    entries: monitor.virtualDisplays.map { display in
-                        .item(
-                            title: "\(display.name) (\(display.resolutionLabel))",
-                            isSelected: display.id == activeID
-                        ) { [weak self] in
-                            self?.monitor.selectDisplay(display.id)
-                        }
-                    }
-                )
-            )
+    private func presentDisplaySettingsMenu() {
+        let displayID = chromeState.display.id
+        let session = chromeState.session
+        let currentOpacity = Int((session.opacity * 100).rounded())
+
+        var entries: [FrostMenuEntry] = VirtualDisplayPreviewPreset.allCases.map { preset in
+            .item(title: preset.displayName, isSelected: preset == session.preset) { [weak self] in
+                self?.monitor.setPreset(preset, for: displayID)
+            }
         }
-
         entries.append(contentsOf: [
             .separator,
-            .item(title: L10n.tr("隐藏预览窗", "Hide Preview")) { [weak self] in
-                self?.monitor.closePreview()
+            .submenu(
+                title: L10n.tr("透明度", "Opacity"),
+                entries: VirtualDisplayPreviewLayout.opacityOptions.map { percent in
+                    .item(title: "\(percent)%", isSelected: currentOpacity == percent) { [weak self] in
+                        self?.monitor.setOpacity(Double(percent) / 100.0, for: displayID)
+                    }
+                }
+            ),
+            .item(title: L10n.tr("归位到主屏", "Reset Position")) { [weak self] in
+                self?.monitor.recenterPreview(for: displayID)
             },
         ])
 
         let menu = FrostDropdownLayout.buildMenu(entries: entries, font: nil)
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
-    }
-
-    private func presentDisplaySwitcherMenu() {
-        guard monitor.virtualDisplays.count >= 2 else { return }
-        let activeID = monitor.selectedDisplayID
-        let entries: [FrostMenuEntry] = monitor.virtualDisplays.map { display in
-            .item(
-                title: "\(display.name) (\(display.resolutionLabel))",
-                isSelected: display.id == activeID
-            ) { [weak self] in
-                self?.monitor.selectDisplay(display.id)
-            }
-        }
-        let menu = FrostDropdownLayout.buildMenu(entries: entries, font: nil)
+        isMenuOpen = true
         if let bar = topBarHost {
-            let anchor = NSPoint(x: bar.frame.minX + 12, y: bar.frame.minY - 6)
+            let anchor = NSPoint(x: bar.frame.midX - 50, y: bar.frame.minY - 6)
             menu.popUp(positioning: nil, at: anchor, in: self)
         } else {
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         }
+        isMenuOpen = false
+        syncHoverAfterMenu()
+    }
+
+    private func syncHoverAfterMenu() {
+        guard let window else {
+            isHovered = false
+            return
+        }
+        let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        isHovered = bounds.contains(local)
     }
 
     private func updateChromeVisibility() {
         let shouldShowStatus: Bool
-        switch monitor.streamState {
+        switch chromeState.session.streamState {
         case .needsPermission, .error:
             shouldShowStatus = true
         case .starting:
             shouldShowStatus = !hasReceivedFrame
-        case .idle, .streaming, .pausedForOcclusion:
+        case .idle, .streaming, .pausedByUser, .pausedForOcclusion:
             shouldShowStatus = false
         }
+        let showExpandedBar = isHovered || shouldShowStatus
         statusHost?.isHidden = !shouldShowStatus
-        topBarHost?.isHidden = !(isHovered || shouldShowStatus)
+        topBarHost?.isHidden = !showExpandedBar
+        cornerBadgeHost?.isHidden = showExpandedBar
     }
 
     private func updateBorderAppearance() {
+        let isCursorIn = chromeState.isCursorInside
         CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        borderLayer.borderWidth = isHovered ? 1.5 : 1.0
-        borderLayer.borderColor = isHovered
-            ? SoftLiveTheme.accentNSColor.withAlphaComponent(0.75).cgColor
-            : NSColor.white.withAlphaComponent(0.24).cgColor
+        CATransaction.setAnimationDuration(0.14)
+        if isCursorIn {
+            // DeskPad-style vivid system accent border when the hardware pointer enters this virtual display.
+            borderLayer.borderWidth = 2.75
+            borderLayer.borderColor = NSColor.controlAccentColor.cgColor
+        } else if isHovered {
+            borderLayer.borderWidth = 1.5
+            borderLayer.borderColor = SoftLiveTheme.accentNSColor.withAlphaComponent(0.68).cgColor
+        } else {
+            borderLayer.borderWidth = 1.0
+            borderLayer.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+        }
         CATransaction.commit()
     }
 
     private func layoutOverlays() {
+        if let cornerBadgeHost {
+            let fitted = cornerBadgeHost.measureFittingSize()
+            let maxWidth = max(80, bounds.width - Self.chromeInset * 2)
+            let width = min(ceil(fitted.width), maxWidth)
+            let height = max(22, ceil(fitted.height))
+            cornerBadgeHost.frame = NSRect(
+                x: Self.chromeInset,
+                y: max(Self.chromeInset, bounds.height - height - Self.chromeInset),
+                width: width,
+                height: height
+            )
+        }
+
         if let topBarHost {
             let fitted = topBarHost.measureFittingSize()
-            let maxWidth = max(120, bounds.width - Self.topBarInset * 2)
+            let maxWidth = max(140, bounds.width - Self.chromeInset * 2)
             let width = min(ceil(fitted.width), maxWidth)
             let height = max(32, ceil(fitted.height))
             topBarHost.frame = NSRect(
                 x: round((bounds.width - width) / 2),
-                y: max(Self.topBarInset, bounds.height - height - Self.topBarInset),
+                y: max(Self.chromeInset, bounds.height - height - Self.chromeInset),
                 width: width,
                 height: height
             )
@@ -718,86 +905,154 @@ private final class VirtualDisplayCanvasView: NSView {
     }
 }
 
-// MARK: - Dark Frost Hover Bar & Inline Status Card (Never Uses `.glassEffect` Over Video Canvas)
+// MARK: - Dark Frost Corner Identity Badge, Expanded Hover Bar & Inline Status Card
+// Strictly avoids `.glassEffect` inside opaque video canvases (see `LESSONS.md`).
+
+private struct VirtualDisplayCornerBadgeView: View {
+    let state: VirtualDisplayCanvasState
+
+    private var isPaused: Bool {
+        state.session.isUserPaused || state.session.streamState.isPaused
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if isPaused {
+                Image(systemName: "pause.fill")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(SoftLiveTheme.warning)
+            } else {
+                Circle()
+                    .fill(state.session.streamState == .streaming ? Color.green : SoftLiveTheme.warning)
+                    .frame(width: 6, height: 6)
+            }
+
+            Text(state.display.name)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.92))
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if state.isCursorInside {
+                Image(systemName: "cursorarrow")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(SoftLiveTheme.accent)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(ShotSharedPalette.darkFrostPillSurface.opacity(0.82), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(
+                state.isCursorInside ? SoftLiveTheme.accent.opacity(0.75) : ShotSharedPalette.darkFrostBorder,
+                lineWidth: state.isCursorInside ? 0.75 : 0.5
+            )
+        }
+        .allowsHitTesting(false)
+    }
+}
 
 private struct VirtualDisplayTopBarView: View {
-    let monitor: VirtualDisplayMonitor
-    let preferences: Preferences
-    let onSelectDisplayMenu: () -> Void
+    let state: VirtualDisplayCanvasState
+    let onTogglePause: () -> Void
+    let onOpenSizeMenu: () -> Void
+    let onTogglePin: () -> Void
     let onClose: () -> Void
 
     @State private var hoveredID: String?
 
+    private var isPaused: Bool {
+        state.session.isUserPaused
+    }
+
     private var statusDotColor: Color {
-        switch monitor.streamState {
+        switch state.session.streamState {
         case .streaming: .green
-        case .starting, .pausedForOcclusion: SoftLiveTheme.warning
+        case .starting, .pausedByUser, .pausedForOcclusion: SoftLiveTheme.warning
         case .needsPermission, .error: ShotSharedPalette.recordCrimson
         case .idle: Color.white.opacity(0.45)
         }
     }
 
     var body: some View {
-        let display = monitor.selectedDisplay
-        let titleText = display?.name ?? L10n.tr("虚拟屏", "Virtual Display")
-        let resolutionText = display?.resolutionLabel ?? ""
-
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 6.5, height: 6.5)
+                if isPaused {
+                    Image(systemName: "pause.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(SoftLiveTheme.warning)
+                } else {
+                    Circle()
+                        .fill(statusDotColor)
+                        .frame(width: 6.5, height: 6.5)
+                }
 
-                Text(titleText)
+                Text(state.display.name)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.94))
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                if !resolutionText.isEmpty {
-                    Text(resolutionText)
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.65))
-                        .lineLimit(1)
-                        .fixedSize()
+                Text(state.display.resolutionLabel)
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.65))
+                    .lineLimit(1)
+                    .fixedSize()
+
+                if state.isCursorInside {
+                    Image(systemName: "cursorarrow")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(SoftLiveTheme.accent)
                 }
             }
             .padding(.leading, 8)
             .padding(.trailing, 2)
 
-            if monitor.virtualDisplays.count >= 2 {
-                ShotDarkFrostDivider(height: 14, horizontalPadding: 1)
-
-                ShotDarkFrostIconButton(
-                    id: "switch",
-                    hoveredID: $hoveredID,
-                    symbol: "display.2",
-                    symbolSize: 12.0,
-                    diameter: 24,
-                    idleOpacity: 0.90,
-                    brightenOnHover: true,
-                    help: L10n.tr("切换虚拟屏", "Switch Virtual Display"),
-                    action: onSelectDisplayMenu
-                )
-            }
-
             ShotDarkFrostDivider(height: 14, horizontalPadding: 1)
 
             ShotDarkFrostIconButton(
-                id: "pin",
+                id: "pause",
                 hoveredID: $hoveredID,
-                symbol: preferences.virtualDisplayAlwaysOnTop ? "pin.fill" : "pin",
+                symbol: isPaused ? "play.fill" : "pause.fill",
+                symbolSize: 10.5,
+                diameter: 24,
+                xOffset: isPaused ? 0.5 : 0,
+                idleOpacity: 0.92,
+                brightenOnHover: true,
+                tone: isPaused ? .active : .standard(hoverOpacity: 0.14),
+                help: isPaused
+                    ? L10n.tr("继续实时预览 (Space)", "Resume Live Preview (Space)")
+                    : L10n.tr("暂停定格 (Space)", "Freeze Frame (Space)"),
+                action: onTogglePause
+            )
+
+            ShotDarkFrostIconButton(
+                id: "size",
+                hoveredID: $hoveredID,
+                symbol: "aspectratio",
                 symbolSize: 11.5,
                 diameter: 24,
                 idleOpacity: 0.90,
                 brightenOnHover: true,
-                tone: preferences.virtualDisplayAlwaysOnTop ? .active : .standard(hoverOpacity: 0.14),
-                help: preferences.virtualDisplayAlwaysOnTop
+                tone: .standard(hoverOpacity: 0.14),
+                help: L10n.tr("尺寸预设与透明度", "Size Preset & Opacity"),
+                action: onOpenSizeMenu
+            )
+
+            ShotDarkFrostIconButton(
+                id: "pin",
+                hoveredID: $hoveredID,
+                symbol: state.session.alwaysOnTop ? "pin.fill" : "pin",
+                symbolSize: 11.5,
+                diameter: 24,
+                idleOpacity: 0.90,
+                brightenOnHover: true,
+                tone: state.session.alwaysOnTop ? .active : .standard(hoverOpacity: 0.14),
+                help: state.session.alwaysOnTop
                     ? L10n.tr("取消置顶", "Disable Always on Top")
-                    : L10n.tr("始终置顶", "Always on Top")
-            ) {
-                preferences.virtualDisplayAlwaysOnTop.toggle()
-            }
+                    : L10n.tr("始终置顶", "Always on Top"),
+                action: onTogglePin
+            )
 
             ShotDarkFrostIconButton(
                 id: "close",
@@ -808,7 +1063,7 @@ private struct VirtualDisplayTopBarView: View {
                 idleOpacity: 0.90,
                 brightenOnHover: true,
                 tone: .standard(hoverOpacity: 0.14),
-                help: L10n.tr("隐藏预览 (Esc)", "Hide Preview (Esc)"),
+                help: L10n.tr("隐藏预览 (⌘W / Esc)", "Hide Preview (⌘W / Esc)"),
                 action: onClose
             )
         }
@@ -821,13 +1076,15 @@ private struct VirtualDisplayTopBarView: View {
 }
 
 private struct VirtualDisplayStatusOverlayView: View {
-    let monitor: VirtualDisplayMonitor
+    let state: VirtualDisplayCanvasState
+    let onOpenSettings: () -> Void
+    let onRetry: () -> Void
 
     @State private var hoveredAction: String?
 
     var body: some View {
         Group {
-            switch monitor.streamState {
+            switch state.session.streamState {
             case .needsPermission:
                 VStack(spacing: 10) {
                     HStack(spacing: 6) {
@@ -844,18 +1101,16 @@ private struct VirtualDisplayStatusOverlayView: View {
                         pillAction(
                             id: "settings",
                             title: L10n.tr("打开系统设置", "Open Settings"),
-                            prominent: true
-                        ) {
-                            monitor.openScreenRecordingSettings()
-                        }
+                            prominent: true,
+                            action: onOpenSettings
+                        )
 
                         pillAction(
                             id: "retry",
                             title: L10n.tr("重试", "Retry"),
-                            prominent: false
-                        ) {
-                            monitor.retryStream()
-                        }
+                            prominent: false,
+                            action: onRetry
+                        )
                     }
                 }
                 .padding(.horizontal, 16)
@@ -877,10 +1132,9 @@ private struct VirtualDisplayStatusOverlayView: View {
                     pillAction(
                         id: "retry-error",
                         title: L10n.tr("重新连接", "Reconnect"),
-                        prominent: true
-                    ) {
-                        monitor.retryStream()
-                    }
+                        prominent: true,
+                        action: onRetry
+                    )
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -907,7 +1161,7 @@ private struct VirtualDisplayStatusOverlayView: View {
                     Capsule().strokeBorder(ShotSharedPalette.darkFrostBorder, lineWidth: 0.75)
                 }
 
-            case .idle, .streaming, .pausedForOcclusion:
+            case .idle, .streaming, .pausedByUser, .pausedForOcclusion:
                 EmptyView()
             }
         }

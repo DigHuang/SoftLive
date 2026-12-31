@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Control Center `Virtual Display` (`虚拟屏`) top-level tab:
-/// live online virtual display status with one-click preview toggle, monitoring & window defaults,
-/// and read-only Screen Recording permission status with System Settings shortcut.
+/// live parallel multi-window virtual display list with per-display preview/hide/recenter controls,
+/// monitoring & default window preferences, and read-only Screen Recording permission status.
 struct VirtualDisplayPaneView: View {
     let monitor: VirtualDisplayMonitor
     let preferences: Preferences
@@ -61,7 +61,7 @@ struct VirtualDisplayPaneView: View {
         }
     }
 
-    // MARK: - Online Virtual Displays
+    // MARK: - Online Virtual Displays (Multi-Window Parallel Status)
 
     @ViewBuilder
     private func onlineDisplaysGroup(monitoringEnabled: Bool) -> some View {
@@ -70,9 +70,18 @@ struct VirtualDisplayPaneView: View {
             title: L10n.tr("在线虚拟屏", "Online Virtual Displays"),
             trailing: {
                 if monitoringEnabled && !displays.isEmpty {
-                    Text(L10n.tr("\(displays.count) 块在线", "\(displays.count) Online"))
-                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        if monitor.hasOpenPreviews {
+                            Button(L10n.tr("全部隐藏", "Hide All")) {
+                                monitor.closeAllPreviews()
+                            }
+                            .buttonStyle(FrostTextButtonStyle(size: .regular))
+                        }
+
+                        Text(L10n.tr("\(displays.count) 块在线", "\(displays.count) Online"))
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         ) {
@@ -106,12 +115,23 @@ struct VirtualDisplayPaneView: View {
     }
 
     private func onlineDisplayRow(_ display: VirtualDisplayInfo) -> some View {
-        let isActivePreview = monitor.isPreviewOpen && monitor.selectedDisplayID == display.id
-        let isStreamingThis = isActivePreview && monitor.streamState == .streaming
+        let session = monitor.windowSession(for: display.id)
+        let isOpen = session != nil
+        let isPaused = session?.isUserPaused == true || session?.streamState.isPaused == true
+        let dotColor: Color = if isOpen {
+            isPaused ? SoftLiveTheme.warning : .green
+        } else {
+            Color.secondary.opacity(0.45)
+        }
+        let statusText: String = if isOpen {
+            isPaused ? L10n.tr("暂停中", "Paused") : L10n.tr("预览中", "Live")
+        } else {
+            L10n.tr("在线", "Online")
+        }
 
-        return HStack(spacing: 12) {
+        return HStack(spacing: 10) {
             Circle()
-                .fill(isStreamingThis ? Color.green : (isActivePreview ? SoftLiveTheme.accent : Color.secondary.opacity(0.45)))
+                .fill(dotColor)
                 .frame(width: 7, height: 7)
 
             Text(display.name)
@@ -126,21 +146,32 @@ struct VirtualDisplayPaneView: View {
                 .lineLimit(1)
                 .fixedSize()
 
+            Text(statusText)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isOpen ? (isPaused ? SoftLiveTheme.warning : SoftLiveTheme.accent) : .secondary)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2)
+                .background(
+                    (isOpen ? (isPaused ? SoftLiveTheme.warning : SoftLiveTheme.accent) : Color.secondary)
+                        .opacity(isOpen ? 0.14 : 0.10),
+                    in: Capsule()
+                )
+                .lineLimit(1)
+                .fixedSize()
+
             Spacer(minLength: 8)
 
-            ControlCenterForm.actionButton(
-                isActivePreview
-                    ? L10n.tr("收起预览", "Hide Preview")
-                    : L10n.tr("打开预览", "Preview"),
-                role: isActivePreview ? .secondary : .prominent
-            ) {
-                if isActivePreview {
-                    monitor.closePreview()
-                } else {
-                    monitor.selectDisplay(display.id)
-                    if !monitor.isPreviewOpen {
-                        monitor.openPreview()
-                    }
+            if isOpen {
+                ControlCenterForm.actionButton(L10n.tr("归位", "Recenter"), role: .secondary) {
+                    monitor.recenterPreview(for: display.id)
+                }
+
+                ControlCenterForm.actionButton(L10n.tr("收起", "Hide"), role: .secondary) {
+                    monitor.closePreview(for: display.id)
+                }
+            } else {
+                ControlCenterForm.actionButton(L10n.tr("预览", "Preview"), role: .prominent) {
+                    monitor.openPreview(for: display.id)
                 }
             }
         }

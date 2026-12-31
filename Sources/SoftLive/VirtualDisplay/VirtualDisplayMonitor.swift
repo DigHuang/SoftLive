@@ -60,78 +60,86 @@ private nonisolated func softLiveDisplayReconfigurationCallback(
     trampoline.notify()
 }
 
-/// Event-driven native macOS virtual display detector and live preview stream controller.
-/// Uses `CGDisplayRegisterReconfigurationCallback` + `NSApplication.didChangeScreenParametersNotification`
-/// with 150 ms debouncing (zero polling, zero CPU when idle) and never auto-opens preview windows or
-/// prompts for Screen Recording permission on detection.
+/// Event-driven native macOS virtual display detector, multi-window preview coordinator,
+/// shared zero-copy stream manager, and active-window cursor tracker.
 @Observable
 final class VirtualDisplayMonitor {
     static let reconfigurationDebounce: Duration = .milliseconds(150)
     static let occlusionPauseDelay: Duration = .seconds(2)
 
     private(set) var virtualDisplays: [VirtualDisplayInfo] = []
-    private(set) var selectedDisplayID: CGDirectDisplayID?
-    private(set) var isPreviewOpen = false
-    private(set) var streamState: VirtualDisplayStreamState = .idle
+    private(set) var openWindows: [CGDirectDisplayID: VirtualDisplayWindowSession] = [:]
+    private(set) var popoverStreamStates: [CGDirectDisplayID: VirtualDisplayStreamState] = [:]
+    private(set) var isPopoverOpen = false
+    private(set) var cursorDisplayID: CGDirectDisplayID?
     private(set) var hasScreenCapturePermission: Bool = ShotCaptureEngine.hasPermission()
 
     var hasVirtualDisplays: Bool { !virtualDisplays.isEmpty }
+    var hasOpenPreviews: Bool { !openWindows.isEmpty }
 
-    var selectedDisplay: VirtualDisplayInfo? {
-        guard let selectedDisplayID else { return virtualDisplays.first }
-        return virtualDisplays.first { $0.id == selectedDisplayID } ?? virtualDisplays.first
+    func isPreviewOpen(for displayID: CGDirectDisplayID) -> Bool {
+        openWindows[displayID] != nil
     }
 
-    /// Direct GPU-frame delivery sink registered by the preview window (never goes through `@Observable`).
-    @ObservationIgnored var onFrame: ((VirtualDisplayFrame) -> Void)?
-    /// Direct clear-frame callback invoked on close/teardown to release `CALayer.contents = nil`.
-    @ObservationIgnored var onClearFrame: (() -> Void)?
-    /// Optional provider returning the preview panel's `CGWindowID` to exclude from capture.
-    @ObservationIgnored var previewWindowIDProvider: (() -> CGWindowID?)?
+    func windowSession(for displayID: CGDirectDisplayID) -> VirtualDisplayWindowSession? {
+        openWindows[displayID]
+    }
+
+    func streamState(for displayID: CGDirectDisplayID) -> VirtualDisplayStreamState {
+        if let window = openWindows[displayID] {
+            return window.streamState
+        }
+        return popoverStreamStates[displayID] ?? .idle
+    }
+
+    /// Optional provider returning all open preview panel `CGWindowID`s to exclude from capture.
+    @ObservationIgnored var previewWindowIDsProvider: (() -> Set<CGWindowID>)?
+    /// Callback invoked when the user clicks an already-open display card to bring its window to the front.
+    @ObservationIgnored var onBringWindowToFront: ((CGDirectDisplayID) -> Void)?
+    /// Callback invoked when the user requests recentering an open preview window onto the main physical screen.
+    @ObservationIgnored var onResetWindowPosition: ((CGDirectDisplayID) -> Void)?
 
     @ObservationIgnored private let preferences: Preferences
-    @ObservationIgnored private let engine = VirtualDisplayStreamEngine()
+    @ObservationIgnored private let frameStore: VirtualDisplayFrameStore
     @ObservationIgnored private let probeDisplays: () -> [VirtualDisplayInfo]
     @ObservationIgnored private let permissionChecker: () -> Bool
     @ObservationIgnored private let permissionRequester: () -> Bool
-    @ObservationIgnored private var transition = VirtualDisplayStateTransition()
+    @ObservationIgnored private var machine = VirtualDisplayMultiStateMachine()
+
+    @ObservationIgnored private var engines: [CGDirectDisplayID: VirtualDisplayStreamEngine] = [:]
+    @ObservationIgnored private var streamTasks: [CGDirectDisplayID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var occlusionTasks: [CGDirectDisplayID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var intentionalStops: Set<CGDirectDisplayID> = []
+
+    /// Shared GPU frame cache & multi-sink broadcaster (never touches `@Observable` at 60 fps).
+    @ObservationIgnored private var latestFrames: [CGDirectDisplayID: VirtualDisplayFrame] = [:]
+    @ObservationIgnored private var frameSinks: [CGDirectDisplayID: [UUID: (VirtualDisplayFrame) -> Void]] = [:]
+    @ObservationIgnored private var clearSinks: [CGDirectDisplayID: [UUID: () -> Void]] = [:]
 
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var isMonitoringEvents = false
-    @ObservationIgnored private var isIntentionalStop = false
-    @ObservationIgnored private var lastStreamedDisplayID: CGDirectDisplayID?
     @ObservationIgnored private var reconfigurationTrampoline: DisplayReconfigurationTrampoline?
     @ObservationIgnored private var screenParamsObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var screenLockObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var screenUnlockObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var cursorGlobalMonitor: Any?
+    @ObservationIgnored private var cursorLocalMonitor: Any?
     @ObservationIgnored private var preferencesTask: Task<Void, Never>?
     @ObservationIgnored private var debounceTask: Task<Void, Never>?
-    @ObservationIgnored private var occlusionTask: Task<Void, Never>?
-    @ObservationIgnored private var streamTask: Task<Void, Never>?
 
     init(
         preferences: Preferences,
+        frameStore: VirtualDisplayFrameStore = VirtualDisplayFrameStore(),
         probeDisplays: @escaping () -> [VirtualDisplayInfo] = { VirtualDisplayMonitor.probeOnlineVirtualDisplays() },
         permissionChecker: @escaping () -> Bool = { ShotCaptureEngine.hasPermission() },
         permissionRequester: @escaping () -> Bool = { ShotCaptureEngine.requestPermission() }
     ) {
         self.preferences = preferences
+        self.frameStore = frameStore
         self.probeDisplays = probeDisplays
         self.permissionChecker = permissionChecker
         self.permissionRequester = permissionRequester
         self.hasScreenCapturePermission = permissionChecker()
-
-        engine.onFrame = { [weak self] frame in
-            guard let self else { return }
-            if self.transition.streamState != .streaming {
-                self.transition.streamState = .streaming
-                self.publishState()
-            }
-            self.onFrame?(frame)
-        }
-        engine.onStreamStopped = { [weak self] stoppedID, error in
-            self?.handleEngineUnexpectedStop(displayID: stoppedID, error: error)
-        }
     }
 
     isolated deinit {
@@ -155,83 +163,213 @@ final class VirtualDisplayMonitor {
         }
     }
 
-    /// Tears down all event observers, pending tasks, and active capture streams.
+    /// Tears down all event observers, cursor monitors, pending tasks, and active capture streams.
     func stop() {
         isStarted = false
         preferencesTask?.cancel()
         preferencesTask = nil
         stopEventMonitoring()
-        cancelRuntimeTasks()
-        isIntentionalStop = true
-        engine.stop()
-        isIntentionalStop = false
-        _ = transition.disableAll()
-        onClearFrame?()
+        stopCursorMonitoring()
+        debounceTask?.cancel()
+        debounceTask = nil
+
+        let removed = machine.disableAll()
+        stopAllStreamsAndClear(displayIDs: removed)
         publishState()
+    }
+
+    // MARK: - Shared Zero-Copy Frame Sinks
+
+    func latestFrame(for displayID: CGDirectDisplayID) -> VirtualDisplayFrame? {
+        latestFrames[displayID]
+    }
+
+    func registerFrameSink(
+        for displayID: CGDirectDisplayID,
+        id: UUID,
+        onFrame: @escaping (VirtualDisplayFrame) -> Void,
+        onClear: (() -> Void)? = nil
+    ) {
+        frameSinks[displayID, default: [:]][id] = onFrame
+        if let onClear {
+            clearSinks[displayID, default: [:]][id] = onClear
+        }
+        if let cached = latestFrames[displayID] {
+            onFrame(cached)
+        }
+    }
+
+    func unregisterFrameSink(for displayID: CGDirectDisplayID, id: UUID) {
+        frameSinks[displayID]?[id] = nil
+        if frameSinks[displayID]?.isEmpty == true {
+            frameSinks.removeValue(forKey: displayID)
+        }
+        clearSinks[displayID]?[id] = nil
+        if clearSinks[displayID]?.isEmpty == true {
+            clearSinks.removeValue(forKey: displayID)
+        }
+    }
+
+    // MARK: - Per-Display Frame Persistence
+
+    func savedFrame(for display: VirtualDisplayInfo) -> VirtualDisplaySavedFrame? {
+        frameStore.savedFrame(forKey: display.storageKey)
+    }
+
+    func saveFrame(_ rect: CGRect, for display: VirtualDisplayInfo) {
+        frameStore.saveFrame(rect, forKey: display.storageKey)
+    }
+
+    func recenterPreview(for displayID: CGDirectDisplayID) {
+        guard let display = virtualDisplays.first(where: { $0.id == displayID }) else { return }
+        frameStore.removeFrame(forKey: display.storageKey)
+        onResetWindowPosition?(displayID)
     }
 
     // MARK: - User Actions (Never Auto-Triggered)
 
-    func togglePreview() {
-        if isPreviewOpen {
-            closePreview()
-        } else {
-            openPreview()
+    /// Opens or closes the status bar live-thumbnail Popover without triggering a TCC prompt.
+    func setPopoverOpen(_ open: Bool) {
+        if open {
+            guard preferences.enablesVirtualDisplayMonitor else { return }
+            refreshDisplaysImmediately()
+            guard machine.hasVirtualDisplays else { return }
+        }
+        let granted = refreshPermissionStatus()
+        machine.setPopoverOpen(open, hasPermission: granted)
+        publishState()
+        reconcileStreams()
+        if !open {
+            pruneUnusedFrames()
         }
     }
 
-    func openPreview() {
+    /// Opens (or brings to front) the independent 60 fps desktop preview window for `displayID`.
+    func openPreview(for displayID: CGDirectDisplayID) {
         guard preferences.enablesVirtualDisplayMonitor else { return }
         refreshDisplaysImmediately()
-        guard transition.hasVirtualDisplays else { return }
+        guard machine.displays.contains(where: { $0.id == displayID }) else { return }
 
         var granted = refreshPermissionStatus()
         if !granted {
             _ = permissionRequester()
             granted = refreshPermissionStatus()
         }
-        let effect = transition.openPreview(hasPermission: granted)
+
+        let alreadyOpen = machine.openWindow(
+            for: displayID,
+            defaultAlwaysOnTop: preferences.virtualDisplayAlwaysOnTop,
+            defaultPreset: preferences.virtualDisplayPreviewPreset,
+            defaultOpacity: preferences.virtualDisplayPreviewOpacity,
+            hasPermission: granted
+        )
         publishState()
-        execute(effect)
+        syncCursorMonitoring()
+        reconcileStreams()
+
+        if alreadyOpen {
+            onBringWindowToFront?(displayID)
+        }
     }
 
-    func closePreview() {
-        occlusionTask?.cancel()
-        occlusionTask = nil
-        let effect = transition.closePreview()
+    func closePreview(for displayID: CGDirectDisplayID) {
+        occlusionTasks[displayID]?.cancel()
+        occlusionTasks.removeValue(forKey: displayID)
+        machine.closeWindow(for: displayID)
         publishState()
-        execute(effect)
+        syncCursorMonitoring()
+        reconcileStreams()
+        if !machine.isPopoverOpen {
+            clearCachedFrame(for: displayID)
+        }
     }
 
-    func selectDisplay(_ id: CGDirectDisplayID) {
+    func closeAllPreviews() {
+        for task in occlusionTasks.values { task.cancel() }
+        occlusionTasks.removeAll()
+        let closedIDs = Array(machine.openWindows.keys)
+        machine.closeAllWindows()
+        publishState()
+        syncCursorMonitoring()
+        reconcileStreams()
+        if !machine.isPopoverOpen {
+            for id in closedIDs {
+                clearCachedFrame(for: id)
+            }
+        }
+    }
+
+    func togglePreview(for displayID: CGDirectDisplayID) {
+        if isPreviewOpen(for: displayID) {
+            closePreview(for: displayID)
+        } else {
+            openPreview(for: displayID)
+        }
+    }
+
+    /// Toggles Freeze Frame pause/resume for a single desktop preview window while retaining its last `IOSurface`.
+    func togglePause(for displayID: CGDirectDisplayID) {
+        guard machine.openWindows[displayID] != nil else { return }
+        occlusionTasks[displayID]?.cancel()
+        occlusionTasks.removeValue(forKey: displayID)
         let granted = refreshPermissionStatus()
-        let effect = transition.selectDisplay(id, hasPermission: granted)
+        machine.toggleUserPause(for: displayID, hasPermission: granted)
         publishState()
-        execute(effect)
+        reconcileStreams()
     }
 
-    func cycleNextDisplay() {
-        guard virtualDisplays.count >= 2 else { return }
-        if let current = selectedDisplayID,
-           let idx = virtualDisplays.firstIndex(where: { $0.id == current })
-        {
-            let next = virtualDisplays[(idx + 1) % virtualDisplays.count]
-            selectDisplay(next.id)
-        } else if let first = virtualDisplays.first {
-            selectDisplay(first.id)
-        }
+    func setAlwaysOnTop(_ alwaysOnTop: Bool, for displayID: CGDirectDisplayID) {
+        machine.setAlwaysOnTop(alwaysOnTop, for: displayID)
+        publishState()
     }
 
-    func retryStream() {
-        guard isPreviewOpen else { return }
+    func setPreset(_ preset: VirtualDisplayPreviewPreset, for displayID: CGDirectDisplayID) {
+        machine.setPreset(preset, for: displayID)
+        publishState()
+    }
+
+    func setOpacity(_ opacity: Double, for displayID: CGDirectDisplayID) {
+        machine.setOpacity(opacity, for: displayID)
+        publishState()
+    }
+
+    func retryStream(for displayID: CGDirectDisplayID) {
         var granted = refreshPermissionStatus()
         if !granted {
             _ = permissionRequester()
             granted = refreshPermissionStatus()
         }
-        let effect = transition.openPreview(hasPermission: granted)
+        if var session = machine.openWindows[displayID] {
+            session.isUserPaused = false
+            session.streamState = granted ? .starting : .needsPermission
+            machine.openWindows[displayID] = session
+        } else if machine.isPopoverOpen {
+            machine.popoverStreamStates[displayID] = granted ? .starting : .needsPermission
+        }
         publishState()
-        execute(effect)
+        reconcileStreams()
+    }
+
+    func requestScreenCapturePermissionAndRefresh() {
+        var granted = refreshPermissionStatus()
+        if !granted {
+            _ = permissionRequester()
+            granted = refreshPermissionStatus()
+        }
+        if !granted {
+            openScreenRecordingSettings()
+        }
+        if machine.isPopoverOpen {
+            machine.setPopoverOpen(true, hasPermission: granted)
+        }
+        for id in machine.openWindows.keys {
+            if var session = machine.openWindows[id], session.streamState == .needsPermission, granted {
+                session.streamState = session.isUserPaused ? .pausedByUser : .starting
+                machine.openWindows[id] = session
+            }
+        }
+        publishState()
+        reconcileStreams()
     }
 
     @discardableResult
@@ -247,54 +385,48 @@ final class VirtualDisplayMonitor {
         ShotCaptureEngine.openScreenRecordingSettings()
     }
 
-    /// Updates preview occlusion / miniaturization state for automatic 2-second stream pause.
-    func setPreviewOccluded(_ occluded: Bool) {
-        guard isPreviewOpen else { return }
+    /// Updates occlusion / miniaturization state for a single desktop preview window (2-second auto-pause).
+    func setPreviewOccluded(_ occluded: Bool, for displayID: CGDirectDisplayID) {
+        guard var session = machine.openWindows[displayID] else { return }
         if occluded {
-            guard !transition.isOccluded else { return }
-            transition.isOccluded = true
-            occlusionTask?.cancel()
-            occlusionTask = Task { [weak self] in
+            guard !session.isOccluded else { return }
+            session.isOccluded = true
+            machine.openWindows[displayID] = session
+            occlusionTasks[displayID]?.cancel()
+            occlusionTasks[displayID] = Task { [weak self] in
                 try? await Task.sleep(for: Self.occlusionPauseDelay)
                 guard let self, !Task.isCancelled else { return }
-                let effect = self.transition.handleOcclusionTimeout()
+                self.machine.handleOcclusionTimeout(for: displayID)
                 self.publishState()
-                self.execute(effect)
+                self.reconcileStreams()
             }
         } else {
-            occlusionTask?.cancel()
-            occlusionTask = nil
+            occlusionTasks[displayID]?.cancel()
+            occlusionTasks.removeValue(forKey: displayID)
             let granted = refreshPermissionStatus()
-            let effect = transition.handleBecameVisible(hasPermission: granted)
+            machine.handleWindowBecameVisible(for: displayID, hasPermission: granted)
             publishState()
-            execute(effect)
+            reconcileStreams()
         }
     }
 
-    /// Immediately re-probes online virtual displays (used on startup, open, and stream stop).
+    /// Immediately re-probes online virtual displays and reconciles open windows and active streams.
     func refreshDisplaysImmediately() {
         debounceTask?.cancel()
         debounceTask = nil
-        let previousInfo = transition.selectedDisplay
+
         let detected = preferences.enablesVirtualDisplayMonitor ? probeDisplays() : []
-        let effect = transition.syncDisplays(detected, isEnabled: preferences.enablesVirtualDisplayMonitor)
+        let removed = machine.syncDisplays(detected, isEnabled: preferences.enablesVirtualDisplayMonitor)
+        if !removed.isEmpty {
+            stopAllStreamsAndClear(displayIDs: removed)
+        }
+        if machine.isPopoverOpen {
+            machine.setPopoverOpen(true, hasPermission: refreshPermissionStatus())
+        }
         publishState()
-
-        if effect != .none {
-            execute(effect)
-            return
-        }
-
-        // If the streamed virtual display changed resolution in place, restart the stream at the new 1:1 size.
-        if transition.isPreviewOpen,
-           transition.streamState == .streaming || transition.streamState == .starting,
-           let prev = previousInfo,
-           let current = transition.selectedDisplay,
-           prev.id == current.id,
-           (prev.pixelWidth != current.pixelWidth || prev.pixelHeight != current.pixelHeight)
-        {
-            execute(.startStream(current.id))
-        }
+        syncCursorMonitoring()
+        reconcileStreams()
+        updateCursorDisplay(at: NSEvent.mouseLocation)
     }
 
     // MARK: - Native Virtual Display Detection
@@ -312,6 +444,7 @@ final class VirtualDisplayMonitor {
         }
         let onlineIDs = Array(displayIDs.prefix(Int(displayCount)))
         let screens = NSScreen.screens
+        let primaryHeight = ShotCoordinateMath.primaryScreenHeight(from: screens)
 
         var results: [VirtualDisplayInfo] = []
         for displayID in onlineIDs {
@@ -335,6 +468,11 @@ final class VirtualDisplayMonitor {
                 scaleFactor = 1
             }
 
+            let appKitFrame = screen?.frame ?? ShotCoordinateMath.quartzToAppKit(
+                rect: CGDisplayBounds(displayID),
+                primaryScreenHeight: primaryHeight
+            )
+
             let localizedProductNames = infoDict?["DisplayProductName"] as? [String: String]
             let resolvedName = screen?.localizedName
                 ?? VirtualDisplayClassifier.resolveProductName(from: localizedProductNames)
@@ -349,7 +487,8 @@ final class VirtualDisplayMonitor {
                     logicalWidth: max(1, logicalWidth),
                     logicalHeight: max(1, logicalHeight),
                     scaleFactor: scaleFactor,
-                    refreshRate: mode?.refreshRate ?? 60
+                    refreshRate: mode?.refreshRate ?? 60,
+                    frame: appKitFrame
                 )
             )
         }
@@ -386,7 +525,7 @@ final class VirtualDisplayMonitor {
         return nil
     }
 
-    // MARK: - Event Subscriptions & Debouncing
+    // MARK: - Event Subscriptions & Cursor Tracking
 
     private func applyEnabledState(_ enabled: Bool) {
         if enabled {
@@ -394,13 +533,12 @@ final class VirtualDisplayMonitor {
             refreshDisplaysImmediately()
         } else {
             stopEventMonitoring()
-            cancelRuntimeTasks()
-            isIntentionalStop = true
-            engine.stop()
-            isIntentionalStop = false
-            let effect = transition.disableAll()
+            stopCursorMonitoring()
+            debounceTask?.cancel()
+            debounceTask = nil
+            let removed = machine.disableAll()
+            stopAllStreamsAndClear(displayIDs: removed)
             publishState()
-            execute(effect)
         }
     }
 
@@ -477,6 +615,66 @@ final class VirtualDisplayMonitor {
         }
     }
 
+    /// Installs lightweight cursor-movement monitors ONLY while at least one desktop preview window is open.
+    private func syncCursorMonitoring() {
+        if machine.hasOpenWindows {
+            startCursorMonitoringIfNeeded()
+            updateCursorDisplay(at: NSEvent.mouseLocation)
+        } else {
+            stopCursorMonitoring()
+        }
+    }
+
+    private func startCursorMonitoringIfNeeded() {
+        guard cursorGlobalMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        cursorGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            self?.updateCursorDisplay(at: NSEvent.mouseLocation)
+        }
+        cursorLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.updateCursorDisplay(at: NSEvent.mouseLocation)
+            return event
+        }
+    }
+
+    private func stopCursorMonitoring() {
+        if let monitor = cursorGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            cursorGlobalMonitor = nil
+        }
+        if let monitor = cursorLocalMonitor {
+            NSEvent.removeMonitor(monitor)
+            cursorLocalMonitor = nil
+        }
+        if cursorDisplayID != nil {
+            cursorDisplayID = nil
+        }
+    }
+
+    private func updateCursorDisplay(at point: CGPoint) {
+        guard machine.hasOpenWindows else {
+            if cursorDisplayID != nil {
+                cursorDisplayID = nil
+            }
+            return
+        }
+        let virtualIDs = Set(machine.displays.map(\.id))
+        let physicalFrames: [CGRect] = NSScreen.screens.compactMap { screen in
+            guard let id = ShotCoordinateMath.screenDisplayID(for: screen),
+                  !virtualIDs.contains(id)
+            else { return nil }
+            return screen.frame
+        }
+        let hit = VirtualDisplayCursorHitTest.displayID(
+            containing: point,
+            virtualDisplays: machine.displays,
+            physicalFrames: physicalFrames
+        )
+        if cursorDisplayID != hit {
+            cursorDisplayID = hit
+        }
+    }
+
     private func scheduleDebouncedRefresh() {
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
@@ -487,82 +685,81 @@ final class VirtualDisplayMonitor {
     }
 
     private func handleScreenLocked() {
-        occlusionTask?.cancel()
-        occlusionTask = nil
-        let effect = transition.handleScreenLocked()
+        for task in occlusionTasks.values { task.cancel() }
+        occlusionTasks.removeAll()
+        machine.handleScreenLocked()
         publishState()
-        execute(effect)
+        reconcileStreams()
     }
 
     private func handleScreenUnlocked() {
         let granted = refreshPermissionStatus()
-        let effect = transition.handleScreenUnlocked(hasPermission: granted)
+        machine.handleScreenUnlocked(hasPermission: granted)
         publishState()
-        execute(effect)
+        reconcileStreams()
     }
 
-    // MARK: - Stream Execution & Dual-Insurance Teardown
+    // MARK: - Declarative Stream Reconciliation
 
-    private func execute(_ effect: VirtualDisplayStateTransition.Effect) {
-        switch effect {
-        case .none:
-            break
+    private func reconcileStreams() {
+        let granted = refreshPermissionStatus()
+        let desired = machine.desiredStreams(hasPermission: granted)
 
-        case .startStream(let displayID):
-            startStream(for: displayID)
+        // 1. Stop any running/starting stream no longer desired.
+        let runningIDs = Set(engines.keys).union(streamTasks.keys)
+        for displayID in runningIDs where desired[displayID] == nil {
+            stopStream(for: displayID)
+        }
 
-        case .pauseStreamKeepFrame:
-            streamTask?.cancel()
-            streamTask = nil
-            isIntentionalStop = true
-            engine.stop()
-            isIntentionalStop = false
-
-        case .stopStreamAndClearFrame, .closePreviewAndClearAll:
-            occlusionTask?.cancel()
-            occlusionTask = nil
-            streamTask?.cancel()
-            streamTask = nil
-            lastStreamedDisplayID = nil
-            isIntentionalStop = true
-            engine.stop()
-            isIntentionalStop = false
-            onClearFrame?()
+        // 2. Start or upgrade/downgrade streams to match exact desired profile & resolution.
+        for (displayID, profile) in desired {
+            guard let display = machine.displays.first(where: { $0.id == displayID }) else { continue }
+            if let existing = engines[displayID], existing.matches(display: display, profile: profile) {
+                continue
+            }
+            startStream(for: display, profile: profile)
         }
     }
 
-    private func startStream(for displayID: CGDirectDisplayID) {
-        streamTask?.cancel()
-        streamTask = nil
+    private func startStream(for display: VirtualDisplayInfo, profile: VirtualDisplayStreamProfile) {
+        let displayID = display.id
+        streamTasks[displayID]?.cancel()
+        streamTasks.removeValue(forKey: displayID)
 
-        if let lastStreamedDisplayID, lastStreamedDisplayID != displayID {
-            onClearFrame?()
+        let engine: VirtualDisplayStreamEngine
+        if let existing = engines[displayID] {
+            engine = existing
+        } else {
+            let created = VirtualDisplayStreamEngine()
+            created.onFrame = { [weak self] frame in
+                self?.handleIncomingFrame(frame, for: displayID)
+            }
+            created.onStreamStopped = { [weak self] stoppedID, error in
+                self?.handleEngineUnexpectedStop(displayID: stoppedID, error: error)
+            }
+            engines[displayID] = created
+            engine = created
         }
-        lastStreamedDisplayID = displayID
 
-        guard let target = virtualDisplays.first(where: { $0.id == displayID }) else {
-            refreshDisplaysImmediately()
-            return
-        }
-
-        streamTask = Task { [weak self] in
+        streamTasks[displayID] = Task { [weak self] in
             guard let self else { return }
-            let excludedIDs: Set<CGWindowID> = self.previewWindowIDProvider?().map { [$0] } ?? []
+            let excludedIDs = self.previewWindowIDsProvider?() ?? []
             do {
-                try await self.engine.start(display: target, excludedWindowIDs: excludedIDs)
+                try await engine.start(display: display, profile: profile, excludedWindowIDs: excludedIDs)
                 guard !Task.isCancelled else { return }
-                if self.transition.isPreviewOpen, self.transition.selectedDisplayID == displayID {
-                    if self.transition.streamState == .starting {
-                        self.transition.streamState = .streaming
-                        self.publishState()
-                    }
+                let desired = self.machine.desiredStreams(hasPermission: self.hasScreenCapturePermission)
+                guard desired[displayID] == profile else {
+                    self.stopStream(for: displayID)
+                    return
                 }
+                self.machine.markStreaming(for: displayID)
+                self.publishState()
             } catch is CancellationError {
                 return
             } catch VirtualDisplayStreamError.permissionDenied {
                 guard !Task.isCancelled else { return }
                 self.hasScreenCapturePermission = false
-                self.transition.streamState = .needsPermission
+                self.machine.markNeedsPermission(for: displayID)
                 self.publishState()
             } catch VirtualDisplayStreamError.displayUnavailable {
                 guard !Task.isCancelled else { return }
@@ -570,61 +767,102 @@ final class VirtualDisplayMonitor {
             } catch {
                 guard !Task.isCancelled else { return }
                 let remaining = Set(self.probeDisplays().map(\.id))
-                if VirtualDisplayStateTransition.isExpectedTeardownStop(
+                let desiredIDs = Set(self.machine.desiredStreams(hasPermission: self.hasScreenCapturePermission).keys)
+                if VirtualDisplayMultiStateMachine.isExpectedTeardownStop(
                     stoppedDisplayID: displayID,
                     remainingOnlineVirtualIDs: remaining,
-                    isPreviewOpen: self.transition.isPreviewOpen,
-                    isIntentionalStop: self.isIntentionalStop
+                    desiredStreamIDs: desiredIDs,
+                    isIntentionalStop: self.intentionalStops.contains(displayID)
                 ) {
                     self.refreshDisplaysImmediately()
                     return
                 }
-                self.transition.streamState = .error(error.localizedDescription)
+                self.machine.markStreamError(error.localizedDescription, for: displayID)
                 self.publishState()
             }
         }
     }
 
+    private func stopStream(for displayID: CGDirectDisplayID) {
+        streamTasks[displayID]?.cancel()
+        streamTasks.removeValue(forKey: displayID)
+        intentionalStops.insert(displayID)
+        engines[displayID]?.stop()
+        engines.removeValue(forKey: displayID)
+        intentionalStops.remove(displayID)
+    }
+
+    private func stopAllStreamsAndClear(displayIDs: Set<CGDirectDisplayID>) {
+        for displayID in displayIDs {
+            occlusionTasks[displayID]?.cancel()
+            occlusionTasks.removeValue(forKey: displayID)
+            stopStream(for: displayID)
+            clearCachedFrame(for: displayID)
+        }
+    }
+
+    private func handleIncomingFrame(_ frame: VirtualDisplayFrame, for displayID: CGDirectDisplayID) {
+        latestFrames[displayID] = frame
+        if let session = machine.openWindows[displayID], session.streamState != .streaming, !session.isUserPaused {
+            machine.markStreaming(for: displayID)
+            publishState()
+        } else if machine.isPopoverOpen, machine.popoverStreamStates[displayID] != .streaming {
+            machine.markStreaming(for: displayID)
+            publishState()
+        }
+        if let sinks = frameSinks[displayID] {
+            for sink in sinks.values {
+                sink(frame)
+            }
+        }
+    }
+
+    private func clearCachedFrame(for displayID: CGDirectDisplayID) {
+        latestFrames.removeValue(forKey: displayID)
+        if let sinks = clearSinks[displayID] {
+            for sink in sinks.values {
+                sink()
+            }
+        }
+    }
+
+    private func pruneUnusedFrames() {
+        let keepIDs = Set(machine.openWindows.keys)
+        for id in Array(latestFrames.keys) where !keepIDs.contains(id) {
+            clearCachedFrame(for: id)
+        }
+    }
+
     private func handleEngineUnexpectedStop(displayID: CGDirectDisplayID, error: any Error) {
         let remaining = Set(probeDisplays().map(\.id))
-        if VirtualDisplayStateTransition.isExpectedTeardownStop(
+        let desiredIDs = Set(machine.desiredStreams(hasPermission: hasScreenCapturePermission).keys)
+        if VirtualDisplayMultiStateMachine.isExpectedTeardownStop(
             stoppedDisplayID: displayID,
             remainingOnlineVirtualIDs: remaining,
-            isPreviewOpen: transition.isPreviewOpen,
-            isIntentionalStop: isIntentionalStop
+            desiredStreamIDs: desiredIDs,
+            isIntentionalStop: intentionalStops.contains(displayID)
         ) {
-            // Dual-insurance idempotent teardown: virtual display was destroyed or preview closed.
             refreshDisplaysImmediately()
             return
         }
 
-        // Unexpected stop while the virtual display is still online: surface non-intrusive inline state.
-        onClearFrame?()
-        transition.streamState = .error(error.localizedDescription)
+        clearCachedFrame(for: displayID)
+        machine.markStreamError(error.localizedDescription, for: displayID)
         publishState()
     }
 
-    private func cancelRuntimeTasks() {
-        debounceTask?.cancel()
-        debounceTask = nil
-        occlusionTask?.cancel()
-        occlusionTask = nil
-        streamTask?.cancel()
-        streamTask = nil
-    }
-
     private func publishState() {
-        if virtualDisplays != transition.displays {
-            virtualDisplays = transition.displays
+        if virtualDisplays != machine.displays {
+            virtualDisplays = machine.displays
         }
-        if selectedDisplayID != transition.selectedDisplayID {
-            selectedDisplayID = transition.selectedDisplayID
+        if openWindows != machine.openWindows {
+            openWindows = machine.openWindows
         }
-        if isPreviewOpen != transition.isPreviewOpen {
-            isPreviewOpen = transition.isPreviewOpen
+        if popoverStreamStates != machine.popoverStreamStates {
+            popoverStreamStates = machine.popoverStreamStates
         }
-        if streamState != transition.streamState {
-            streamState = transition.streamState
+        if isPopoverOpen != machine.isPopoverOpen {
+            isPopoverOpen = machine.isPopoverOpen
         }
     }
 }

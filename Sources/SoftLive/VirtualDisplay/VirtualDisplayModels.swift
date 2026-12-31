@@ -11,6 +11,30 @@ nonisolated struct VirtualDisplayInfo: Identifiable, Equatable, Sendable {
     let logicalHeight: CGFloat
     let scaleFactor: CGFloat
     let refreshRate: Double
+    /// Global AppKit screen frame (bottom-left origin of primary display) used for cursor-in-display detection.
+    let frame: CGRect
+
+    init(
+        id: CGDirectDisplayID,
+        name: String,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        logicalWidth: CGFloat,
+        logicalHeight: CGFloat,
+        scaleFactor: CGFloat,
+        refreshRate: Double,
+        frame: CGRect = .zero
+    ) {
+        self.id = id
+        self.name = name
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.logicalWidth = logicalWidth
+        self.logicalHeight = logicalHeight
+        self.scaleFactor = scaleFactor
+        self.refreshRate = refreshRate
+        self.frame = frame
+    }
 
     var pixelSize: CGSize {
         CGSize(width: max(1, pixelWidth), height: max(1, pixelHeight))
@@ -22,6 +46,12 @@ nonisolated struct VirtualDisplayInfo: Identifiable, Equatable, Sendable {
 
     var resolutionLabel: String {
         "\(pixelWidth)×\(pixelHeight)"
+    }
+
+    /// Stable persistence key for remembering per-display window position and size.
+    var storageKey: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "display-\(id)" : trimmed
     }
 }
 
@@ -151,7 +181,7 @@ nonisolated enum VirtualDisplayClassifier {
     }
 }
 
-/// Window sizing presets for the floating virtual display preview window.
+/// Window sizing presets for floating virtual display preview windows.
 enum VirtualDisplayPreviewPreset: String, CaseIterable, Sendable {
     case compact
     case standard
@@ -166,25 +196,176 @@ enum VirtualDisplayPreviewPreset: String, CaseIterable, Sendable {
     }
 }
 
-/// Lifecycle state of the virtual display preview capture stream.
+/// Capture profile distinguishing full-resolution 60 fps desktop windows from lightweight Popover thumbnails.
+nonisolated enum VirtualDisplayStreamProfile: Equatable, Sendable {
+    case desktopFull
+    case popoverThumbnail
+
+    static let thumbnailMaxWidth = 640
+
+    var fps: Int {
+        switch self {
+        case .desktopFull: 60
+        case .popoverThumbnail: 18
+        }
+    }
+
+    var queueDepth: Int {
+        switch self {
+        case .desktopFull: 3
+        case .popoverThumbnail: 2
+        }
+    }
+
+    func captureDimensions(for display: VirtualDisplayInfo) -> (width: Int, height: Int) {
+        let nativeW = max(2, display.pixelWidth)
+        let nativeH = max(2, display.pixelHeight)
+        switch self {
+        case .desktopFull:
+            return (nativeW, nativeH)
+        case .popoverThumbnail:
+            let targetW = min(nativeW, Self.thumbnailMaxWidth)
+            let scale = Double(targetW) / Double(nativeW)
+            let rawH = max(2, Int((Double(nativeH) * scale).rounded()))
+            let evenW = max(2, targetW - (targetW % 2))
+            let evenH = max(2, rawH - (rawH % 2))
+            return (evenW, evenH)
+        }
+    }
+}
+
+/// Lifecycle state of an individual virtual display capture stream.
 nonisolated enum VirtualDisplayStreamState: Equatable, Sendable {
     case idle
     case needsPermission
     case starting
     case streaming
+    case pausedByUser
     case pausedForOcclusion
     case error(String)
 
     var isStreaming: Bool {
         self == .streaming
     }
+
+    var isPaused: Bool {
+        self == .pausedByUser || self == .pausedForOcclusion
+    }
+}
+
+/// Independent desktop preview window session state for a single virtual display.
+nonisolated struct VirtualDisplayWindowSession: Identifiable, Equatable, Sendable {
+    var id: CGDirectDisplayID { displayID }
+    let displayID: CGDirectDisplayID
+    var isUserPaused: Bool
+    var isOccluded: Bool
+    var streamState: VirtualDisplayStreamState
+    var alwaysOnTop: Bool
+    var preset: VirtualDisplayPreviewPreset
+    var opacity: Double
+
+    init(
+        displayID: CGDirectDisplayID,
+        isUserPaused: Bool = false,
+        isOccluded: Bool = false,
+        streamState: VirtualDisplayStreamState = .idle,
+        alwaysOnTop: Bool = true,
+        preset: VirtualDisplayPreviewPreset = .standard,
+        opacity: Double = 1.0
+    ) {
+        self.displayID = displayID
+        self.isUserPaused = isUserPaused
+        self.isOccluded = isOccluded
+        self.streamState = streamState
+        self.alwaysOnTop = alwaysOnTop
+        self.preset = preset
+        self.opacity = min(max(opacity, 0.4), 1.0)
+    }
+}
+
+/// Persisted per-display window frame in global AppKit coordinates.
+nonisolated struct VirtualDisplaySavedFrame: Codable, Equatable, Sendable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    init(rect: CGRect) {
+        self.x = Double(rect.origin.x)
+        self.y = Double(rect.origin.y)
+        self.width = Double(rect.size.width)
+        self.height = Double(rect.size.height)
+    }
+
+    var cgRect: CGRect {
+        CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
+/// Lightweight `UserDefaults` persistence store for per-virtual-display preview window frames.
+final class VirtualDisplayFrameStore {
+    private static let defaultsKey = "virtualDisplaySavedFrames"
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func savedFrame(forKey key: String) -> VirtualDisplaySavedFrame? {
+        loadAll()[key]
+    }
+
+    func saveFrame(_ rect: CGRect, forKey key: String) {
+        guard rect.width >= 100, rect.height >= 60 else { return }
+        var map = loadAll()
+        map[key] = VirtualDisplaySavedFrame(rect: rect)
+        persist(map)
+    }
+
+    func removeFrame(forKey key: String) {
+        var map = loadAll()
+        guard map.removeValue(forKey: key) != nil else { return }
+        persist(map)
+    }
+
+    private func loadAll() -> [String: VirtualDisplaySavedFrame] {
+        guard let data = defaults.data(forKey: Self.defaultsKey),
+              let decoded = try? JSONDecoder().decode([String: VirtualDisplaySavedFrame].self, from: data)
+        else { return [:] }
+        return decoded
+    }
+
+    private func persist(_ map: [String: VirtualDisplaySavedFrame]) {
+        guard let data = try? JSONEncoder().encode(map) else { return }
+        defaults.set(data, forKey: Self.defaultsKey)
+    }
+}
+
+/// Pure geometric cursor hit-testing determining which online virtual display (if any)
+/// currently contains the global AppKit cursor point.
+nonisolated enum VirtualDisplayCursorHitTest {
+    static func displayID(
+        containing point: CGPoint,
+        virtualDisplays: [VirtualDisplayInfo],
+        physicalFrames: [CGRect] = []
+    ) -> CGDirectDisplayID? {
+        if physicalFrames.contains(where: { $0.width > 0 && $0.height > 0 && $0.contains(point) }) {
+            return nil
+        }
+        return virtualDisplays.first { display in
+            display.frame.width > 0 && display.frame.height > 0 && display.frame.contains(point)
+        }?.id
+    }
 }
 
 /// Pure display-topology and window-placement math enforcing aspect-ratio locking,
-/// 1:1 physical-pixel sizing, and strict physical-screen clamping (preventing hall-of-mirrors recursion).
+/// 1:1 physical-pixel sizing, multi-window cascade offsets, saved-frame restoration,
+/// and strict physical-screen clamping (preventing hall-of-mirrors recursion).
 nonisolated enum VirtualDisplayPreviewLayout {
     static let minimumWidth: CGFloat = 320
     static let defaultDockMargin: CGFloat = 24
+    static let cascadeStepX: CGFloat = 44
+    static let cascadeStepY: CGFloat = 44
     static let opacityOptions: [Int] = [100, 85, 70, 50]
 
     struct ScreenDescriptor: Equatable, Sendable {
@@ -193,7 +374,7 @@ nonisolated enum VirtualDisplayPreviewLayout {
         let backingScaleFactor: CGFloat
     }
 
-    /// Returns only physical screens' visible frames by excluding every known virtual display ID.
+    /// Returns only physical screens by excluding every known virtual display ID.
     static func physicalScreens(
         from screens: [ScreenDescriptor],
         virtualDisplayIDs: Set<CGDirectDisplayID>
@@ -258,17 +439,58 @@ nonisolated enum VirtualDisplayPreviewLayout {
         return CGSize(width: width, height: height)
     }
 
-    /// Computes the default docked frame in the lower-right corner of the target physical display.
+    /// Computes the default docked frame in the lower-right corner of the target physical display,
+    /// staggering additional simultaneous windows diagonally so they do not completely overlap.
     static func defaultFrame(
         size: CGSize,
         in physicalVisibleFrame: CGRect,
+        cascadeIndex: Int = 0,
         margin: CGFloat = defaultDockMargin
     ) -> CGRect {
         let width = min(size.width, max(1, physicalVisibleFrame.width))
         let height = min(size.height, max(1, physicalVisibleFrame.height))
-        let x = max(physicalVisibleFrame.minX + margin, physicalVisibleFrame.maxX - width - margin)
-        let y = max(physicalVisibleFrame.minY + margin, min(physicalVisibleFrame.minY + margin, physicalVisibleFrame.maxY - height))
-        return CGRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded())
+        let step = max(0, cascadeIndex)
+        let baseX = physicalVisibleFrame.maxX - width - margin
+        let baseY = physicalVisibleFrame.minY + margin
+        let offsetX = baseX - CGFloat(step) * cascadeStepX
+        let offsetY = baseY + CGFloat(step) * cascadeStepY
+        let minX = physicalVisibleFrame.minX + margin
+        let maxX = max(minX, physicalVisibleFrame.maxX - width - margin)
+        let minY = physicalVisibleFrame.minY + margin
+        let maxY = max(minY, physicalVisibleFrame.maxY - height - margin)
+        let clampedX = min(max(offsetX, minX), maxX)
+        let clampedY = min(max(offsetY, minY), maxY)
+        return CGRect(x: clampedX.rounded(), y: clampedY.rounded(), width: width.rounded(), height: height.rounded())
+    }
+
+    /// Resolves the initial frame for a preview window: restores a remembered per-display frame
+    /// (re-locked to `display.aspectRatio` and strictly clamped to physical screens) or computes
+    /// a cascaded default frame on `preferredPhysicalFrame`.
+    static func resolvedInitialFrame(
+        for display: VirtualDisplayInfo,
+        savedFrame: VirtualDisplaySavedFrame?,
+        preset: VirtualDisplayPreviewPreset,
+        hostScaleFactor: CGFloat,
+        physicalVisibleFrames: [CGRect],
+        preferredPhysicalFrame: CGRect,
+        cascadeIndex: Int = 0
+    ) -> CGRect {
+        let frames = physicalVisibleFrames.isEmpty ? [preferredPhysicalFrame] : physicalVisibleFrames
+        if let saved = savedFrame?.cgRect, saved.width >= 100, saved.height >= 60 {
+            let minSize = minimumSize(forAspectRatio: display.aspectRatio)
+            let width = max(minSize.width, saved.width)
+            let height = max(minSize.height, (width / max(0.2, display.aspectRatio)).rounded())
+            let restored = CGRect(x: saved.origin.x, y: saved.origin.y, width: width.rounded(), height: height)
+            return clampToPhysicalScreens(restored, physicalVisibleFrames: frames)
+        }
+        let size = previewSize(
+            for: preset,
+            virtualPixelSize: display.pixelSize,
+            hostScaleFactor: hostScaleFactor,
+            physicalVisibleFrame: preferredPhysicalFrame
+        )
+        let docked = defaultFrame(size: size, in: preferredPhysicalFrame, cascadeIndex: cascadeIndex)
+        return clampToPhysicalScreens(docked, physicalVisibleFrames: frames)
     }
 
     /// Clamps `frame` strictly onto the best-matching physical display's `visibleFrame`,
@@ -333,173 +555,276 @@ nonisolated enum VirtualDisplayPreviewLayout {
     }
 }
 
-/// Pure state transitions for virtual display detection, selection, preview visibility,
-/// and occlusion-based power saving.
-nonisolated struct VirtualDisplayStateTransition: Equatable, Sendable {
+/// Pure multi-display state machine coordinating parallel desktop preview windows,
+/// per-window Freeze Frame pause, occlusion auto-pause, and Popover thumbnail stream sharing.
+nonisolated struct VirtualDisplayMultiStateMachine: Equatable, Sendable {
     var displays: [VirtualDisplayInfo] = []
-    var selectedDisplayID: CGDirectDisplayID?
-    var isPreviewOpen = false
-    var isOccluded = false
+    var openWindows: [CGDirectDisplayID: VirtualDisplayWindowSession] = [:]
+    var popoverStreamStates: [CGDirectDisplayID: VirtualDisplayStreamState] = [:]
+    var isPopoverOpen = false
     var isScreenLocked = false
-    var streamState: VirtualDisplayStreamState = .idle
 
     var hasVirtualDisplays: Bool { !displays.isEmpty }
+    var hasOpenWindows: Bool { !openWindows.isEmpty }
 
-    var selectedDisplay: VirtualDisplayInfo? {
-        guard let selectedDisplayID else { return displays.first }
-        return displays.first { $0.id == selectedDisplayID } ?? displays.first
+    /// Declaratively computes the exact set of `SCStream` sessions needed right now.
+    /// Guarantees at most ONE stream per virtual display: when a desktop window is active,
+    /// the Popover shares its `.desktopFull` `IOSurface` frames instead of opening a second stream;
+    /// closing the Popover immediately drops all thumbnail-only streams.
+    func desiredStreams(hasPermission: Bool) -> [CGDirectDisplayID: VirtualDisplayStreamProfile] {
+        guard hasPermission, !isScreenLocked else { return [:] }
+        var result: [CGDirectDisplayID: VirtualDisplayStreamProfile] = [:]
+        for display in displays {
+            if let window = openWindows[display.id] {
+                if window.isUserPaused {
+                    continue
+                }
+                if window.isOccluded {
+                    if isPopoverOpen {
+                        result[display.id] = .popoverThumbnail
+                    }
+                    continue
+                }
+                result[display.id] = .desktopFull
+            } else if isPopoverOpen {
+                result[display.id] = .popoverThumbnail
+            }
+        }
+        return result
     }
 
-    /// Actions the runtime coordinator should perform after applying a transition.
-    enum Effect: Equatable, Sendable {
-        case none
-        case startStream(CGDirectDisplayID)
-        case stopStreamAndClearFrame
-        case pauseStreamKeepFrame
-        case closePreviewAndClearAll
-    }
-
-    /// Applies an updated list of online virtual displays.
-    /// Never auto-opens the preview window when virtual displays appear.
-    mutating func syncDisplays(_ updated: [VirtualDisplayInfo], isEnabled: Bool) -> Effect {
+    /// Synchronizes online virtual displays; never auto-opens desktop preview windows.
+    /// Returns display IDs that were removed so runtime can immediately drop their streams and frames.
+    @discardableResult
+    mutating func syncDisplays(_ updated: [VirtualDisplayInfo], isEnabled: Bool) -> Set<CGDirectDisplayID> {
         guard isEnabled else {
             return disableAll()
         }
 
-        let previousSelected = selectedDisplayID
+        let oldIDs = Set(displays.map(\.id))
+        let newIDs = Set(updated.map(\.id))
+        let removed = oldIDs.subtracting(newIDs)
         displays = updated
 
-        guard !updated.isEmpty else {
-            selectedDisplayID = nil
-            isPreviewOpen = false
-            isOccluded = false
-            streamState = .idle
-            return .closePreviewAndClearAll
+        for id in removed {
+            openWindows.removeValue(forKey: id)
+            popoverStreamStates.removeValue(forKey: id)
         }
-
-        if let current = selectedDisplayID, updated.contains(where: { $0.id == current }) {
-            // Keep current selection.
-        } else {
-            selectedDisplayID = updated[0].id
+        if updated.isEmpty {
+            isPopoverOpen = false
+            openWindows.removeAll()
+            popoverStreamStates.removeAll()
         }
-
-        guard isPreviewOpen, let activeID = selectedDisplayID else {
-            return .none
-        }
-
-        // Retarget stream if the previously streamed virtual display disappeared or resolution changed.
-        if previousSelected != activeID {
-            if isScreenLocked || isOccluded {
-                streamState = .pausedForOcclusion
-                return .pauseStreamKeepFrame
-            }
-            streamState = .starting
-            return .startStream(activeID)
-        }
-        return .none
+        return removed
     }
 
-    mutating func disableAll() -> Effect {
+    @discardableResult
+    mutating func disableAll() -> Set<CGDirectDisplayID> {
+        let removed = Set(displays.map(\.id)).union(openWindows.keys).union(popoverStreamStates.keys)
         displays = []
-        selectedDisplayID = nil
-        isPreviewOpen = false
-        isOccluded = false
-        streamState = .idle
-        return .closePreviewAndClearAll
+        openWindows.removeAll()
+        popoverStreamStates.removeAll()
+        isPopoverOpen = false
+        return removed
     }
 
-    mutating func openPreview(hasPermission: Bool) -> Effect {
-        guard let target = selectedDisplay else { return .none }
-        selectedDisplayID = target.id
-        isPreviewOpen = true
-        isOccluded = false
+    /// Opens an independent desktop preview window for `displayID` (preserving all other open windows).
+    /// Returns `true` if the window was already open (caller should bring it to front).
+    @discardableResult
+    mutating func openWindow(
+        for displayID: CGDirectDisplayID,
+        defaultAlwaysOnTop: Bool,
+        defaultPreset: VirtualDisplayPreviewPreset,
+        defaultOpacity: Double,
+        hasPermission: Bool
+    ) -> Bool {
+        guard displays.contains(where: { $0.id == displayID }) else { return false }
+        if var existing = openWindows[displayID] {
+            existing.isOccluded = false
+            if !existing.isUserPaused {
+                if !hasPermission {
+                    existing.streamState = .needsPermission
+                } else if isScreenLocked {
+                    existing.streamState = .pausedForOcclusion
+                } else if existing.streamState != .streaming {
+                    existing.streamState = .starting
+                }
+            }
+            openWindows[displayID] = existing
+            return true
+        }
+
+        let initialState: VirtualDisplayStreamState
         if !hasPermission {
-            streamState = .needsPermission
-            return .stopStreamAndClearFrame
+            initialState = .needsPermission
+        } else if isScreenLocked {
+            initialState = .pausedForOcclusion
+        } else {
+            initialState = .starting
         }
-        if isScreenLocked {
-            streamState = .pausedForOcclusion
-            return .pauseStreamKeepFrame
-        }
-        streamState = .starting
-        return .startStream(target.id)
+        openWindows[displayID] = VirtualDisplayWindowSession(
+            displayID: displayID,
+            isUserPaused: false,
+            isOccluded: false,
+            streamState: initialState,
+            alwaysOnTop: defaultAlwaysOnTop,
+            preset: defaultPreset,
+            opacity: defaultOpacity
+        )
+        return false
     }
 
-    mutating func closePreview() -> Effect {
-        isPreviewOpen = false
-        isOccluded = false
-        streamState = .idle
-        return .stopStreamAndClearFrame
+    mutating func closeWindow(for displayID: CGDirectDisplayID) {
+        openWindows.removeValue(forKey: displayID)
     }
 
-    mutating func selectDisplay(_ id: CGDirectDisplayID, hasPermission: Bool) -> Effect {
-        guard displays.contains(where: { $0.id == id }) else { return .none }
-        let changed = selectedDisplayID != id
-        selectedDisplayID = id
-        guard isPreviewOpen, changed else { return .none }
-        if !hasPermission {
-            streamState = .needsPermission
-            return .stopStreamAndClearFrame
+    mutating func closeAllWindows() {
+        openWindows.removeAll()
+    }
+
+    mutating func toggleUserPause(for displayID: CGDirectDisplayID, hasPermission: Bool) {
+        guard var session = openWindows[displayID] else { return }
+        session.isUserPaused.toggle()
+        if session.isUserPaused {
+            session.streamState = .pausedByUser
+        } else if !hasPermission {
+            session.streamState = .needsPermission
+        } else if isScreenLocked || session.isOccluded {
+            session.streamState = .pausedForOcclusion
+        } else {
+            session.streamState = .starting
         }
-        if isScreenLocked || isOccluded {
-            streamState = .pausedForOcclusion
-            return .pauseStreamKeepFrame
+        openWindows[displayID] = session
+    }
+
+    mutating func setAlwaysOnTop(_ alwaysOnTop: Bool, for displayID: CGDirectDisplayID) {
+        guard var session = openWindows[displayID] else { return }
+        session.alwaysOnTop = alwaysOnTop
+        openWindows[displayID] = session
+    }
+
+    mutating func setPreset(_ preset: VirtualDisplayPreviewPreset, for displayID: CGDirectDisplayID) {
+        guard var session = openWindows[displayID] else { return }
+        session.preset = preset
+        openWindows[displayID] = session
+    }
+
+    mutating func setOpacity(_ opacity: Double, for displayID: CGDirectDisplayID) {
+        guard var session = openWindows[displayID] else { return }
+        session.opacity = min(max(opacity, 0.4), 1.0)
+        openWindows[displayID] = session
+    }
+
+    mutating func handleOcclusionTimeout(for displayID: CGDirectDisplayID) {
+        guard var session = openWindows[displayID], session.isOccluded, !session.isUserPaused else { return }
+        if session.streamState == .streaming || session.streamState == .starting {
+            session.streamState = .pausedForOcclusion
+            openWindows[displayID] = session
         }
-        streamState = .starting
-        return .startStream(id)
     }
 
-    mutating func handleOcclusionTimeout() -> Effect {
-        guard isPreviewOpen, isOccluded else { return .none }
-        guard streamState == .streaming || streamState == .starting else { return .none }
-        streamState = .pausedForOcclusion
-        return .pauseStreamKeepFrame
-    }
-
-    mutating func handleBecameVisible(hasPermission: Bool) -> Effect {
-        isOccluded = false
-        guard isPreviewOpen, !isScreenLocked, let target = selectedDisplay else { return .none }
-        guard streamState == .pausedForOcclusion else { return .none }
-        if !hasPermission {
-            streamState = .needsPermission
-            return .stopStreamAndClearFrame
+    mutating func handleWindowBecameVisible(for displayID: CGDirectDisplayID, hasPermission: Bool) {
+        guard var session = openWindows[displayID] else { return }
+        session.isOccluded = false
+        guard !session.isUserPaused, !isScreenLocked else {
+            openWindows[displayID] = session
+            return
         }
-        streamState = .starting
-        return .startStream(target.id)
+        if session.streamState == .pausedForOcclusion || session.streamState == .idle {
+            session.streamState = hasPermission ? .starting : .needsPermission
+        }
+        openWindows[displayID] = session
     }
 
-    mutating func handleScreenLocked() -> Effect {
+    mutating func setPopoverOpen(_ open: Bool, hasPermission: Bool) {
+        isPopoverOpen = open
+        if !open {
+            popoverStreamStates.removeAll()
+            return
+        }
+        for display in displays where openWindows[display.id] == nil {
+            if !hasPermission {
+                popoverStreamStates[display.id] = .needsPermission
+            } else if isScreenLocked {
+                popoverStreamStates[display.id] = .pausedForOcclusion
+            } else if popoverStreamStates[display.id] != .streaming {
+                popoverStreamStates[display.id] = .starting
+            }
+        }
+    }
+
+    mutating func handleScreenLocked() {
         isScreenLocked = true
-        guard isPreviewOpen else { return .none }
-        if streamState == .streaming || streamState == .starting {
-            streamState = .pausedForOcclusion
-            return .pauseStreamKeepFrame
+        for id in openWindows.keys {
+            guard var session = openWindows[id], !session.isUserPaused else { continue }
+            if session.streamState == .streaming || session.streamState == .starting {
+                session.streamState = .pausedForOcclusion
+                openWindows[id] = session
+            }
         }
-        return .none
+        for id in popoverStreamStates.keys {
+            if popoverStreamStates[id] == .streaming || popoverStreamStates[id] == .starting {
+                popoverStreamStates[id] = .pausedForOcclusion
+            }
+        }
     }
 
-    mutating func handleScreenUnlocked(hasPermission: Bool) -> Effect {
+    mutating func handleScreenUnlocked(hasPermission: Bool) {
         isScreenLocked = false
-        guard isPreviewOpen, !isOccluded, let target = selectedDisplay else { return .none }
-        guard streamState == .pausedForOcclusion else { return .none }
-        if !hasPermission {
-            streamState = .needsPermission
-            return .stopStreamAndClearFrame
+        for id in openWindows.keys {
+            guard var session = openWindows[id], !session.isUserPaused, !session.isOccluded else { continue }
+            if session.streamState == .pausedForOcclusion {
+                session.streamState = hasPermission ? .starting : .needsPermission
+                openWindows[id] = session
+            }
         }
-        streamState = .starting
-        return .startStream(target.id)
+        if isPopoverOpen {
+            for display in displays where openWindows[display.id] == nil {
+                popoverStreamStates[display.id] = hasPermission ? .starting : .needsPermission
+            }
+        }
+    }
+
+    mutating func markStreaming(for displayID: CGDirectDisplayID) {
+        if var session = openWindows[displayID], !session.isUserPaused {
+            session.streamState = .streaming
+            openWindows[displayID] = session
+        }
+        if isPopoverOpen {
+            popoverStreamStates[displayID] = .streaming
+        }
+    }
+
+    mutating func markStreamError(_ message: String, for displayID: CGDirectDisplayID) {
+        if var session = openWindows[displayID] {
+            session.streamState = .error(message)
+            openWindows[displayID] = session
+        }
+        if isPopoverOpen {
+            popoverStreamStates[displayID] = .error(message)
+        }
+    }
+
+    mutating func markNeedsPermission(for displayID: CGDirectDisplayID) {
+        if var session = openWindows[displayID] {
+            session.streamState = .needsPermission
+            openWindows[displayID] = session
+        }
+        if isPopoverOpen {
+            popoverStreamStates[displayID] = .needsPermission
+        }
     }
 
     /// Evaluates whether an `SCStreamDelegate.didStopWithError` callback represents an expected
-    /// teardown (virtual display removed, user closed preview, or system stopped during removal)
+    /// teardown (virtual display removed, stream no longer desired, or intentional stop)
     /// rather than a user-facing error.
     static func isExpectedTeardownStop(
         stoppedDisplayID: CGDirectDisplayID,
         remainingOnlineVirtualIDs: Set<CGDirectDisplayID>,
-        isPreviewOpen: Bool,
+        desiredStreamIDs: Set<CGDirectDisplayID>,
         isIntentionalStop: Bool
     ) -> Bool {
-        if isIntentionalStop || !isPreviewOpen {
+        if isIntentionalStop || !desiredStreamIDs.contains(stoppedDisplayID) {
             return true
         }
         return !remainingOnlineVirtualIDs.contains(stoppedDisplayID)
