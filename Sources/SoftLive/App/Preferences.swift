@@ -163,6 +163,10 @@ final class Preferences {
     var shotRecordClickHighlight: Bool { didSet { defaults.set(shotRecordClickHighlight, forKey: Key.shotRecordClickHighlight) } }
     var shotRecordKeystrokes: Bool { didSet { defaults.set(shotRecordKeystrokes, forKey: Key.shotRecordKeystrokes) } }
     var shotRecordHideDesktopIcons: Bool { didSet { defaults.set(shotRecordHideDesktopIcons, forKey: Key.shotRecordHideDesktopIcons) } }
+    var enablesVirtualDisplayMonitor: Bool { didSet { defaults.set(enablesVirtualDisplayMonitor, forKey: Key.enablesVirtualDisplayMonitor) } }
+    var virtualDisplayAlwaysOnTop: Bool { didSet { defaults.set(virtualDisplayAlwaysOnTop, forKey: Key.virtualDisplayAlwaysOnTop) } }
+    var virtualDisplayPreviewPreset: VirtualDisplayPreviewPreset { didSet { defaults.set(virtualDisplayPreviewPreset.rawValue, forKey: Key.virtualDisplayPreviewPreset) } }
+    var virtualDisplayPreviewOpacity: Double { didSet { defaults.set(virtualDisplayPreviewOpacity, forKey: Key.virtualDisplayPreviewOpacity) } }
     var language: AppLanguage {
         didSet {
             defaults.set(language.rawValue, forKey: Key.language)
@@ -209,6 +213,10 @@ final class Preferences {
         static let shotRecordClickHighlight = "shotRecordClickHighlight"
         static let shotRecordKeystrokes = "shotRecordKeystrokes"
         static let shotRecordHideDesktopIcons = "shotRecordHideDesktopIcons"
+        static let enablesVirtualDisplayMonitor = "enablesVirtualDisplayMonitor"
+        static let virtualDisplayAlwaysOnTop = "virtualDisplayAlwaysOnTop"
+        static let virtualDisplayPreviewPreset = "virtualDisplayPreviewPreset"
+        static let virtualDisplayPreviewOpacity = "virtualDisplayPreviewOpacity"
         static let language = "appLanguage"
     }
 
@@ -255,6 +263,10 @@ final class Preferences {
             Key.shotRecordClickHighlight: false,
             Key.shotRecordKeystrokes: false,
             Key.shotRecordHideDesktopIcons: false,
+            Key.enablesVirtualDisplayMonitor: true,
+            Key.virtualDisplayAlwaysOnTop: true,
+            Key.virtualDisplayPreviewPreset: VirtualDisplayPreviewPreset.standard.rawValue,
+            Key.virtualDisplayPreviewOpacity: 1.0,
             Key.language: AppLanguage.system.rawValue,
         ])
         showsStatusBarLyrics = defaults.bool(forKey: Key.statusBar)
@@ -304,6 +316,10 @@ final class Preferences {
         shotRecordClickHighlight = defaults.bool(forKey: Key.shotRecordClickHighlight)
         shotRecordKeystrokes = defaults.bool(forKey: Key.shotRecordKeystrokes)
         shotRecordHideDesktopIcons = defaults.bool(forKey: Key.shotRecordHideDesktopIcons)
+        enablesVirtualDisplayMonitor = defaults.bool(forKey: Key.enablesVirtualDisplayMonitor)
+        virtualDisplayAlwaysOnTop = defaults.bool(forKey: Key.virtualDisplayAlwaysOnTop)
+        virtualDisplayPreviewPreset = defaults.decoded(Key.virtualDisplayPreviewPreset, default: .standard)
+        virtualDisplayPreviewOpacity = min(max(defaults.double(forKey: Key.virtualDisplayPreviewOpacity), 0.4), 1.0)
         let resolvedLanguage: AppLanguage = defaults.decoded(Key.language, default: .system)
         language = resolvedLanguage
         L10n.language = resolvedLanguage

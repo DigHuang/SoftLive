@@ -16,16 +16,20 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var monitor = SystemMonitor(preferences: preferences)
     private lazy var cleaner = DiskCleaner(preferences: preferences)
     private lazy var shotController = ShotController(preferences: preferences)
+    private lazy var virtualDisplayMonitor = VirtualDisplayMonitor(preferences: preferences)
     private var shotCoordinator: ShotCoordinator?
     private lazy var appMenu = AppMenu(
         model: model,
         preferences: preferences,
-        shotController: shotController
+        shotController: shotController,
+        virtualDisplayMonitor: virtualDisplayMonitor
     ) { [weak self] section in
         self?.controlCenterWindow?.show(section: section)
     }
     private var lyricsStatusBar: LyricsStatusBar?
     private var monitorStatusBar: MonitorStatusBar?
+    private var virtualDisplayStatusBar: VirtualDisplayStatusBar?
+    private var virtualDisplayPreviewCoordinator: VirtualDisplayPreviewCoordinator?
     private var desktopLyrics: OverlayPanel?
     private var desktopWidget: OverlayPanel?
     private var controlCenterWindow: ControlCenterWindow?
@@ -42,6 +46,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.controlCenterWindow?.show(section: .monitor)
             }
         )
+        virtualDisplayStatusBar = VirtualDisplayStatusBar(
+            monitor: virtualDisplayMonitor,
+            preferences: preferences,
+            onOpenSettings: { [weak self] in
+                self?.controlCenterWindow?.show(section: .virtualDisplay)
+            }
+        )
+        virtualDisplayPreviewCoordinator = VirtualDisplayPreviewCoordinator(
+            monitor: virtualDisplayMonitor,
+            preferences: preferences
+        )
         lyricsStatusBar = LyricsStatusBar(model: model, preferences: preferences, menu: appMenu.menu)
         desktopLyrics = DesktopLyrics.makePanel(model: model, preferences: preferences, menu: appMenu.menu)
         desktopWidget = DesktopWidget.makePanel(model: model, preferences: preferences, menu: appMenu.menu)
@@ -51,8 +66,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             monitor: monitor,
             cleaner: cleaner,
             shot: shotController,
+            virtualDisplayMonitor: virtualDisplayMonitor,
             preferences: preferences
         )
+        virtualDisplayMonitor.start()
         shotController.start()
         model.start()
     }

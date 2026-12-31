@@ -7,9 +7,10 @@ enum ControlCenterSection: String, CaseIterable, Identifiable, Sendable {
     case monitor
     case cleaner
     case shot
+    case virtualDisplay
     case about
 
-    static let navigationTabs: [ControlCenterSection] = [.player, .monitor, .cleaner, .shot]
+    static let navigationTabs: [ControlCenterSection] = [.player, .monitor, .cleaner, .shot, .virtualDisplay]
 
     var id: String { rawValue }
 
@@ -19,6 +20,7 @@ enum ControlCenterSection: String, CaseIterable, Identifiable, Sendable {
         case .monitor: L10n.tr("监听", "Monitor")
         case .cleaner: L10n.tr("清理", "Cleaner")
         case .shot: "Shot"
+        case .virtualDisplay: L10n.tr("虚拟屏", "Virtual Display")
         case .about: L10n.tr("产品说明", "About")
         }
     }
@@ -29,6 +31,7 @@ enum ControlCenterSection: String, CaseIterable, Identifiable, Sendable {
         case .monitor: "waveform.path.ecg"
         case .cleaner: "internaldrive"
         case .shot: "camera.viewfinder"
+        case .virtualDisplay: "display"
         case .about: "info.circle"
         }
     }
@@ -47,7 +50,7 @@ final class ControlCenterState {
     var windowSize: NSSize = ControlCenterWindow.defaultSize
 }
 
-/// Unified macOS desktop configuration center with a clean left-right split layout (`播放器` / `监听` / `清理` / `Shot` + bottom brand entry for `产品说明`).
+/// Unified macOS desktop configuration center with a clean left-right split layout (`播放器` / `监听` / `清理` / `Shot` / `虚拟屏` + bottom brand entry for `产品说明`).
 /// Supports user window resizing with an enforced minimum size constraint (`740 × 640 pt`) and unloads its SwiftUI subtree when closed.
 final class ControlCenterWindow: NSWindow, NSWindowDelegate {
     static let defaultSize = NSSize(width: 780, height: 680)
@@ -72,6 +75,7 @@ final class ControlCenterWindow: NSWindow, NSWindowDelegate {
         monitor: SystemMonitor,
         cleaner: DiskCleaner? = nil,
         shot: ShotController? = nil,
+        virtualDisplayMonitor: VirtualDisplayMonitor? = nil,
         preferences: Preferences
     ) {
         let resolvedCleaner = cleaner ?? DiskCleaner(preferences: preferences)
@@ -96,6 +100,7 @@ final class ControlCenterWindow: NSWindow, NSWindowDelegate {
             monitor: monitor,
             cleaner: resolvedCleaner,
             shot: shot,
+            virtualDisplayMonitor: virtualDisplayMonitor,
             preferences: preferences,
             state: state
         )
@@ -180,6 +185,7 @@ struct ControlCenterView: View {
     private let monitor: SystemMonitor
     private let cleaner: DiskCleaner
     private let shot: ShotController
+    private let virtualDisplayMonitor: VirtualDisplayMonitor
     private let preferences: Preferences
     private let state: ControlCenterState
 
@@ -190,6 +196,7 @@ struct ControlCenterView: View {
         monitor: SystemMonitor,
         cleaner: DiskCleaner? = nil,
         shot: ShotController? = nil,
+        virtualDisplayMonitor: VirtualDisplayMonitor? = nil,
         preferences: Preferences,
         state: ControlCenterState
     ) {
@@ -197,6 +204,7 @@ struct ControlCenterView: View {
         self.monitor = monitor
         self.cleaner = cleaner ?? DiskCleaner(preferences: preferences)
         self.shot = shot ?? ShotController(preferences: preferences)
+        self.virtualDisplayMonitor = virtualDisplayMonitor ?? VirtualDisplayMonitor(preferences: preferences)
         self.preferences = preferences
         self.state = state
     }
@@ -348,6 +356,10 @@ struct ControlCenterView: View {
             case .shot:
                 scrollableSection {
                     ShotPaneView(shot: shot, preferences: preferences)
+                }
+            case .virtualDisplay:
+                scrollableSection {
+                    VirtualDisplayPaneView(monitor: virtualDisplayMonitor, preferences: preferences)
                 }
             case .about:
                 scrollableSection { aboutProductView }
@@ -580,7 +592,7 @@ struct ControlCenterView: View {
                 ControlCenterForm.rowDivider
                 shortcutRow(
                     title: L10n.tr("切换配置分页", "Switch Control Center tab"),
-                    shortcut: "⌘1–5"
+                    shortcut: "⌘1–6"
                 )
                 ControlCenterForm.rowDivider
                 shortcutRow(

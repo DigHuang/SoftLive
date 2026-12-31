@@ -18,6 +18,7 @@ final class AppMenu: NSObject, NSMenuDelegate {
     private let model: PlaybackModel
     private let preferences: Preferences
     private let shotController: ShotController?
+    private let virtualDisplayMonitor: VirtualDisplayMonitor?
     private var actions: [() -> Void] = []
     private var mainMenuUpdaters: [() -> Void] = []
     private var languageTask: Task<Void, Never>?
@@ -26,11 +27,13 @@ final class AppMenu: NSObject, NSMenuDelegate {
         model: PlaybackModel,
         preferences: Preferences,
         shotController: ShotController? = nil,
+        virtualDisplayMonitor: VirtualDisplayMonitor? = nil,
         onOpenControlCenter: ((ControlCenterSection?) -> Void)? = nil
     ) {
         self.model = model
         self.preferences = preferences
         self.shotController = shotController
+        self.virtualDisplayMonitor = virtualDisplayMonitor
         self.onOpenControlCenter = onOpenControlCenter
         super.init()
         menu.autoenablesItems = false
@@ -47,7 +50,7 @@ final class AppMenu: NSObject, NSMenuDelegate {
     }
 
     /// Builds the application `mainMenu` so standard App (`⌘,`, `⌘H`, `⌘Q`), Edit (`⌘Z`, `⇧⌘Z`, `⌘X`, `⌘C`, `⌘V`, `⌘A`),
-    /// and Window (`⌘W`, `⌘M`, `⌘1–5`) shortcuts work across key windows, inline text fields, and VisionKit Live Text.
+    /// and Window (`⌘W`, `⌘M`, `⌘1–6`) shortcuts work across key windows, inline text fields, and VisionKit Live Text.
     func makeMainMenu() -> NSMenu {
         _ = NSApplication.shared
         let mainMenu = NSMenu()
@@ -293,6 +296,49 @@ final class AppMenu: NSObject, NSMenuDelegate {
             let shotParent = NSMenuItem(title: "Shot", action: nil, keyEquivalent: "")
             shotParent.submenu = shotSubmenu
             menu.addItem(shotParent)
+        }
+
+        if let virtualDisplayMonitor, virtualDisplayMonitor.hasVirtualDisplays {
+            menu.addItem(.separator())
+            let displays = virtualDisplayMonitor.virtualDisplays
+            if displays.count == 1, let only = displays.first {
+                menu.addItem(
+                    item(
+                        L10n.tr("虚拟屏预览", "Virtual Display Preview"),
+                        isOn: virtualDisplayMonitor.isPreviewOpen(for: only.id)
+                    ) { [virtualDisplayMonitor] in
+                        virtualDisplayMonitor.togglePreview(for: only.id)
+                    }
+                )
+            } else {
+                let vdSubmenu = NSMenu()
+                vdSubmenu.autoenablesItems = false
+                for display in displays {
+                    vdSubmenu.addItem(
+                        item(
+                            "\(display.name) (\(display.resolutionLabel))",
+                            isOn: virtualDisplayMonitor.isPreviewOpen(for: display.id)
+                        ) { [virtualDisplayMonitor] in
+                            virtualDisplayMonitor.togglePreview(for: display.id)
+                        }
+                    )
+                }
+                if virtualDisplayMonitor.hasOpenPreviews {
+                    vdSubmenu.addItem(.separator())
+                    vdSubmenu.addItem(
+                        item(L10n.tr("全部隐藏预览窗", "Hide All Preview Windows")) { [virtualDisplayMonitor] in
+                            virtualDisplayMonitor.closeAllPreviews()
+                        }
+                    )
+                }
+                let vdParent = NSMenuItem(
+                    title: L10n.tr("虚拟屏预览", "Virtual Display Preview"),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                vdParent.submenu = vdSubmenu
+                menu.addItem(vdParent)
+            }
         }
 
         menu.addItem(.separator())

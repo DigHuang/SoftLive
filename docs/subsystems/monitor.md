@@ -39,7 +39,15 @@
 - **状态栏（[`MonitorStatusBar`](../../Sources/SoftLive/UI/StatusBar/MonitorStatusBar.swift)）**：提供 `52 × 22 pt`（左侧上下两行紧凑上传/下载网速 + 右侧三柱）与 `20 × 22 pt`（仅三柱）两种尺寸，并通过 `button.toolTip` 实时汇总 `CPU · RAM · Temp · Net`（含 `↑`/`↓` 速率）。默认关闭彩色显示（`Preferences.monitorColoredBars == false`）时使用自适应单色模板渲染（`isTemplate = true`）；仅当某项指标触发用户告警阈值或内存压力告警时关闭模板模式并以 [`SoftLiveTheme`](../../Sources/SoftLive/UI/Theme/SoftLiveTheme.swift) 的琥珀/绯红语义色单独高亮对应柱体。
 - **详情弹窗（[`MonitorPopoverView`](../../Sources/SoftLive/UI/StatusBar/MonitorPopover.swift)）**：采用 `.nonactivatingPanel` + [`FirstMouseHostingView`](../../Sources/SoftLive/UI/Theme/FirstMouseHostingView.swift) 承载单层外框 `.glassEffect(.regular)`（`16 pt` 圆角），内部通过 `0.5 pt` `SoftLiveTheme.hairline` 分割线与 `SoftLiveTheme.insetWell` 浅凹面划分层次，无嵌套实色白卡片；`60` 秒折线图按近期极值自适应 Y 轴跨度（百分比最小跨度 `0.15`，温度最小跨度 `10 °C`）并在 `x = w - 4` 内缩绘制终点圆点；`CPU / RAM / TMP` 标签页默认单色，仅在越过告警阈值时着色；`Top 10` 进程列表数值右对齐边缘，行悬停时在右侧原 `52 pt` 槽位原地切换为 `结束 / Quit` 胶囊并通过 `.onTapGesture` 首击触发绯红 `确认 / Confirm` 二次确认。
 
+## 虚拟屏监测与零拷贝预览
+
+[`VirtualDisplayMonitor`](../../Sources/SoftLive/VirtualDisplay/VirtualDisplayMonitor.swift)、[`VirtualDisplayModels.swift`](../../Sources/SoftLive/VirtualDisplay/VirtualDisplayModels.swift) 与 [`VirtualDisplayStreamEngine`](../../Sources/SoftLive/VirtualDisplay/VirtualDisplayStreamEngine.swift) 提供纯 macOS 原生软件虚拟屏监测与只读预览流：
+
+- **纯原生识别与事件驱动**：通过 `CGDisplayRegisterReconfigurationCallback` 与 `NSApplication.didChangeScreenParametersNotification`（`150 ms` 防抖）事件驱动探测，平时 0 轮询、0 CPU；使用 `CGDisplayIsBuiltin`、`CGDisplayIsOnline`、`CGDisplayMirrorsDisplay` 结合动态加载的 `CoreDisplay_DisplayCreateInfoDictionary`（`kCGDisplayIsVirtualDevice`、`kCGDisplayIsAirPlay`、`kCGDisplayIsDFR`、`CGDisplayCADeviceName`、`IODisplayLocation`）区分软件 `CGVirtualDisplay` 与内置屏、物理外接屏、AirPlay 及 Touch Bar，不依赖任何第三方驱动 CLI 或硬编码名称。
+- **按需 60fps 零拷贝流、多窗共享与自动省电**：检测到虚拟屏时绝不自动弹预览窗或申请录屏权限；声明式状态机（`VirtualDisplayMultiStateMachine.desiredStreams`）保证每块虚拟屏至多维护 1 条 `SCStream`：独立桌面预览窗按原生 1:1 像素 / `60 fps` / `queueDepth = 3` 采集，状态栏 Popover 打开时对已弹出屏直接通过多播帧槽共享同一 `IOSurface` 帧，对未弹出屏启动轻量缩略流（`640 px` 宽、`18 fps`、`queueDepth = 2`）并在 Popover 关闭时立即回收；全部流复用 `ShotCaptureEngine.makeStreamConfiguration`、`completeScreenPixelBuffer` 与 `stopAndDetach`，通过 `OSAllocatedUnfairLock` 最新帧邮箱直出 `IOSurface`（无 `IOSurface` 时回退 `VTCreateCGImageFromCVPixelBuffer`）。静态画面自动跳过 `.idle` 帧；支持单窗独立 `Space` 暂停定格（保留末帧立即停流）、`2 s` 遮挡/最小化及锁屏自动停流，并仅在至少有 1 个桌面预览窗打开时挂载轻量全局鼠标监听，计算光标落入哪块虚拟屏以驱动蓝框高亮；全部虚拟屏销毁时双保险幂等清理并过滤正常销毁错误。
+- **配置与入口**：配置中心拥有独立一级侧栏分页「虚拟屏」（[`VirtualDisplayPaneView`](../../Sources/SoftLive/UI/VirtualDisplay/VirtualDisplayPaneView.swift)，见 [界面与渲染](ui.md)），实时展示多屏并行状态与归位控制，不与系统硬件监控「监听」分页混杂；动态状态栏、Liquid Glass 缩略 Popover 与独立多窗悬浮预览位于 `UI/VirtualDisplay/`。
+
 ## 验证
 
-- `swift test --filter "SystemMetricsTests|SystemSamplersTests"`
+- `swift test --filter "SystemMetricsTests|SystemSamplersTests|VirtualDisplayTests"`
 - 开启状态栏监控后用 `top -l 5 -s 1 -stats pid,cpu,idlew,mem -pid $(pgrep -x SoftLive)` 实测 CPU 与每秒唤醒次数。
